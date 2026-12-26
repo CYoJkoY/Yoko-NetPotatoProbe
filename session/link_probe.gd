@@ -55,19 +55,33 @@ func packet_age(stamp: int, now: int) -> int:
 	return 0 if sample.empty() else int(max(0, now + sample.offset - stamp))
 
 
-func receive(message: Dictionary, now: int) -> String:
+func receive(message: Dictionary, now: int, reply_at: int = -1) -> String:
 	var stamp = message.get("stamp", null)
 	if not stamp is String or stamp.length() > 20 or not stamp.is_valid_integer():
 		return ""
-	if message.type == "ping":
-		return JSON.print({"type": "pong", "stamp": stamp, "remote_ms": now})
-	if message.type == "pong" and pending >= 0 and stamp == str(pending) and now >= pending and now - pending < TIMEOUT_MS:
-		rtt_ms = now - pending
-		var remote = message.get("remote_ms")
-		if rtt_ms <= 1000 and valid_stamp(remote):
-			_samples.append({"at": now, "rtt": rtt_ms, "offset": int(remote) - pending - int(rtt_ms * 0.5)})
-			if _samples.size() > 4:
-				_samples.pop_front()
-		timeout = false
-		pending = -1
+	if message.get("type") == "ping":
+		return JSON.print({"type": "pong", "stamp": stamp, "remote_ms": now,
+			"remote_receive_ms": now, "remote_send_ms": now if reply_at < 0 else reply_at})
+	if message.get("type") != "pong" or pending < 0 or stamp != str(pending) or now < pending or now - pending >= TIMEOUT_MS:
+		return ""
+	var elapsed := now - pending
+	var received = message.get("remote_ms")
+	if message.has("remote_receive_ms") or message.has("remote_send_ms"):
+		received = message.get("remote_receive_ms")
+		var sent = message.get("remote_send_ms")
+		if not valid_stamp(received) or not valid_stamp(sent) or sent < received:
+			return ""
+		elapsed -= int(sent) - int(received)
+		if elapsed < 0:
+			return ""
+	elif message.has("remote_ms") and not valid_stamp(received):
+		return ""
+	rtt_ms = elapsed
+	if received != null and rtt_ms <= 1000:
+		var offset := int(received) - pending - int(rtt_ms * 0.5)
+		_samples.append({"at": now, "rtt": rtt_ms, "offset": offset})
+		if _samples.size() > 4:
+			_samples.pop_front()
+	timeout = false
+	pending = -1
 	return ""

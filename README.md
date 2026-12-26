@@ -84,14 +84,15 @@ Practice data lives in `user://Yoko-NetPotatoProbe/practice`, separately from va
 
 ## Compatibility and network behavior
 
-Version 0.4.24 uses protocol 6. All players need the same build, even when the protocol number matches. Finish any interrupted run on the original build before upgrading.
+Version 0.4.25 uses protocol 6. All players need the same build, even when the protocol number matches. Finish any interrupted run on the original build before upgrading.
 
 - **Before joining:** The guest requests lobby metadata and checks the protocol, game, Mod Loader and compatibility digest. Missing, timed-out or incompatible data stops the join.
 - **After joining:** Peers compare DLC, enabled content, mod IDs, versions and file digests in both directions. Protocol 6 hashes relative paths and file bytes for scripts, assemblies, scenes, resources, JSON and CFG files. Hidden entries and this mod's `verification/` directory are excluded. Even different line endings can matter. External settings and dynamically generated content are not exhaustively covered.
 - **Combat:** The host advances practice in 50 ms steps and sends snapshots every 100 ms. It assigns enemy IDs by simulation step and spawn order and decides damage, health and materials. Clients predict only their own movement for up to 250 ms and reconcile it against acknowledged inputs. Other actors use buffered interpolation. Prediction never becomes a save or handover frame.
 - **Rapid host rejoin:** If the combat host reconnects before the lobby notices the absence, it waits for the room owner to publish a new host term. The host then collects the remaining players' snapshots and confirms the latest consistent frame before continuing. If the update fails, the host retries instead of restarting the wave. At least one player must still have a frame. This path has been tested in simulation, not across Steam clients.
 - **Delivery:** Running snapshots and inputs up to 1,200 bytes, including the room prefix, use Steam's unreliable no-delay mode. A lost frame is skipped rather than retransmitted. Larger packets, handover messages and the final frame use reliable delivery. Each reliable checkpoint request carries its own host snapshot. Peers verify it before writing, even if their display is on a different frame.
-- **Connection:** Steam provides P2P transport. `direct`, `relay` and `unknown` describe the path Steam reports. Round-trip time includes game scheduling. The mod does not run independent NAT traversal or benchmark and force a faster path.
+- **Connection:** Steam provides P2P transport. `direct`, `relay` and `unknown` describe the path Steam reports. The mod does not run independent NAT traversal or benchmark and force a faster path.
+- **Timing:** Both peers timestamp each probe on send and receive. The mod subtracts the time the peer spent handling the ping, but the round trip still includes queueing before the game reads each packet. The lowest recent round trip helps estimate the clock offset for playback and packet age. If one direction takes 30 ms longer than the other, the estimate can still be off by 15 ms.
 
 ### Native combat (development only)
 
@@ -128,10 +129,10 @@ Place the checkout at `mods-unpacked/Yoko-NetPotatoProbe` in a compatible Brotat
 Run the following from the repository root with PowerShell 7 in a clean checkout. Use the version in `manifest.json`:
 
 ```powershell
-./verification/build_test_package.ps1 -ReleaseTag v0.4.24
+./verification/build_test_package.ps1 -ReleaseTag v0.4.25
 ```
 
-The script writes the release ZIP and its SHA-256 file to `dist/`. Omit `-ReleaseTag` for a local `Yoko-NetPotatoProbe-0.4.24-test.zip`. The package root is `mods-unpacked/Yoko-NetPotatoProbe/`. The build checks each file against its source and refuses to overwrite an existing output.
+The script writes the release ZIP and its SHA-256 file to `dist/`. Omit `-ReleaseTag` for a local `Yoko-NetPotatoProbe-0.4.25-test.zip`. The package root is `mods-unpacked/Yoko-NetPotatoProbe/`. The build checks each file against its source and refuses to overwrite an existing output.
 
 The [release workflow](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/blob/main/.github/workflows/release.yml) checks the archive on pull requests without publishing. After a squash merge, push a `vX.Y.Z` tag on the merged commit matching `manifest.json`. GitHub Actions publishes the verified ZIP and checksum as a prerelease. Manual dispatch takes an existing tag. This script-only mod has no Godot import cache or compiled DLL; packaging does not run Brotato or Steam.
 

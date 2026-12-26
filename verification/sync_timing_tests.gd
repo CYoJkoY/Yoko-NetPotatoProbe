@@ -53,7 +53,7 @@ func run_tests() -> void:
 	get_root().add_child(scene)
 	set_current_scene(scene)
 	yield(self, "idle_frame")
-	if not test_contacts() or not test_full_roster() or not test_player_timeline() or not test_jitter_correction() or not test_cadence():
+	if not test_asymmetric_probe() or not test_contacts() or not test_full_roster() or not test_player_timeline() or not test_jitter_correction() or not test_cadence():
 		quit(1)
 		return
 	print("NetPotatoProbe: PASS seven guest contacts, dead source, duplicate events, stale frames and render-rate independence; simulated transport")
@@ -97,8 +97,38 @@ func test_cadence() -> bool:
 func make_probe(now: int) -> Reference:
 	var probe := LinkProbe.new()
 	probe.next_ping(now)
-	probe.receive({"type": "pong", "stamp": str(now), "remote_ms": now + 50020}, now + 40)
+	probe.receive({"type": "pong", "stamp": str(now), "remote_receive_ms": now + 50020, "remote_send_ms": now + 50020}, now + 40)
 	return probe
+
+
+func test_asymmetric_probe() -> bool:
+	for outbound in [10, 25, 40]:
+		var local := LinkProbe.new()
+		var remote := LinkProbe.new()
+		var ping: Dictionary = JSON.parse(local.next_ping(50100)).result
+		var pong: Dictionary = JSON.parse(remote.receive(ping, 100 + outbound, 180 + outbound)).result
+		assert(pong.remote_ms == pong.remote_receive_ms and pong.remote_send_ms - pong.remote_receive_ms == 80)
+		local.receive(pong, 50230)
+		assert(local.rtt_ms == 50 and local.clock_sample(50230).offset == -50000 + outbound - 25)
+		assert(local.packet_age(180, 50230) == 25 + outbound)
+		assert(local.clock_sample(56230).empty())
+	var probe := LinkProbe.new()
+	probe.next_ping(1000)
+	probe.receive({"type": "pong", "stamp": "1000", "remote_ms": 51020}, 1040)
+	probe.next_ping(3000)
+	for pair in [[110, 120], [120, 110], [110.5, 111], [-1, 0], [1, null], [null, 1], [1, "2"]]:
+		probe.receive({"type": "pong", "stamp": "3000", "remote_ms": 53000, "remote_receive_ms": pair[0], "remote_send_ms": pair[1]}, 3005)
+		assert(probe.pending == 3000 and probe.rtt_ms == 40 and probe.clock_sample(3005).offset == 50000)
+	probe.receive({"type": "pong", "stamp": "3000", "remote_send_ms": 53001, "remote_ms": 53000}, 3005)
+	assert(probe.pending == 3000)
+	probe.receive({"type": "pong", "stamp": "3000"}, 3010)
+	assert(probe.rtt_ms == 10 and probe.clock_sample(3010).rtt == 40)
+	probe.observe_route("direct")
+	probe.next_ping(5000)
+	probe.receive({"type": "pong", "stamp": "5000", "remote_receive_ms": 50100, "remote_send_ms": 50150}, 6100)
+	assert(probe.rtt_ms == 1050 and probe.clock_sample(6100).empty() and probe.pending == -1)
+	print("NetPotatoProbe: PASS four timestamps, asymmetric delay, invalid samples and legacy pongs")
+	return true
 
 
 func make_receiver() -> Reference:

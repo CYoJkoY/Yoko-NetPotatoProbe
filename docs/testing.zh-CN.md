@@ -1,8 +1,8 @@
-# NetPotatoProbe 0.4.24 本地测试记录
+# NetPotatoProbe 0.4.25 本地测试记录
 
 本文记录开发版测试包与原版场景的验证流程。GitHub 发布包的文件名和启动方式请以 [英文安装说明](../README.md) 为准。下文中的旧版摘要不适用于 GitHub 发布包。
 
-0.4.24 是**私人联机测试版，不是完整联机模式**。Steam 测试入口提供私人大厅和一波合作练习，正常加载不会自动建房或接收陌生邀请。密钥握手、练习、断线、接替和读档目前只通过模拟网络验证。请所有参与者使用同一份包，不与旧版混用或跨版续局。
+0.4.25 是**私人联机测试版，不是完整联机模式**。Steam 测试入口提供私人大厅和一波合作练习，正常加载不会自动建房或接收陌生邀请。密钥握手、练习、断线、接替和读档目前只通过模拟网络验证。请所有参与者使用同一份包，不与旧版混用或跨版续局。
 
 仅开发环境的双进程测试使用原版单人界面和商店，已完成两次波末结算并进入第三波。模拟仅来宾预写第三波后双方退出，重启能恢复第二波共同商店，再进入第三波，不重复发奖。Steam 测试入口不包含此流程。
 
@@ -16,12 +16,12 @@
 
 ## 从测试包直接进入私人大厅（推荐双机联调）
 
-两台电脑分别登录持有 Brotato、互非好友的 Steam 账号。无需订阅或改动游戏目录。不要替换已有订阅的文件。两人使用同一个可信的 ZIP，**先在解压前**用 PowerShell `Get-FileHash C:\Tests\Yoko-NetPotatoProbe-0.4.24-test.zip` 与发布方提供的 SHA-256 核对。保留原 ZIP，并将其中的 `mods-unpacked/Yoko-NetPotatoProbe` 文件夹解压到 `C:\Tests\Yoko-NetPotatoProbe`。外部启动脚本本身也必须来自已核验的包。
+两台电脑分别登录持有 Brotato、互非好友的 Steam 账号。无需订阅或改动游戏目录。不要替换已有订阅的文件。两人使用同一个可信的 ZIP，**先在解压前**用 PowerShell `Get-FileHash C:\Tests\Yoko-NetPotatoProbe-0.4.25-test.zip` 与发布方提供的 SHA-256 核对。保留原 ZIP，并将其中的 `mods-unpacked/Yoko-NetPotatoProbe` 文件夹解压到 `C:\Tests\Yoko-NetPotatoProbe`。外部启动脚本本身也必须来自已核验的包。
 
 双方记下 Steam 库 → Brotato → 属性 → 通用中的原启动选项，临时替换为下列一行。按实际位置修改路径，将 `<ZIP的SHA256>` 替换为完整的 64 位十六进制摘要，不保留尖括号。
 
 ```text
---disable-mods -s "C:\Tests\Yoko-NetPotatoProbe\verification\steam_tree_smoke.gd" "--netpotato-zip=C:\Tests\Yoko-NetPotatoProbe-0.4.24-test.zip" --netpotato-sha256=<ZIP的SHA256> --netpotato-lobby
+--disable-mods -s "C:\Tests\Yoko-NetPotatoProbe\verification\steam_tree_smoke.gd" "--netpotato-zip=C:\Tests\Yoko-NetPotatoProbe-0.4.25-test.zip" --netpotato-sha256=<ZIP的SHA256> --netpotato-lobby
 ```
 
 从 Steam 启动后直接显示大厅，**不需要按 F6**，不会自动建房。该入口只挂载本 Mod，检查实际游戏、加载器、DLC、启用内容与包内的 Mod 版本和文件；不验证其他工坊 Mod 的自动加载。按下一节第 2 步开始。关闭面板会退房并退出此次测试，重入需重新启动。**测试结束后恢复原启动选项**。不要与下方测试邀请和往返耗时的独立脚本混用。
@@ -52,6 +52,8 @@
 来宾每 50 毫秒发送带时间和序号的方向指令，不等待重传。主机忽略重复、乱序指令，并在半秒没有新输入时停止沿用旧方向。有近期时差样本时，半秒期限包含估算的在途时间；没有样本时从收包算起。主机在快照中回报已应用的序号。来宾从确认位置重演最多五条未确认指令，用 100 毫秒平滑小误差，偏差过大时直接采用主机位置。收到首帧前、倒下或交接期间不预测。断流 250 毫秒后停止预测，随后用 100 毫秒退回确认位置；估计已在途至少 250 毫秒的快照只更新确认状态，不重新开启预测。这能让来宾更早看到自己移动，不会缩短伤害判定的网络往返时间。
 
 ### 来宾画面和主机时钟
+
+探测双方分别记录发包和读包时间。往返耗时扣除对端从读到请求至准备回包的时间，仍包含读包前排队等待。时差估算假定去程和回程各占一半；模拟去程 10 毫秒、回程 40 毫秒、对端处理 80 毫秒时，往返读数应为 50 毫秒，估算时差比真实值少 15 毫秒。反向测试应多 15 毫秒。仅有旧版 `remote_ms` 时沿用原估算，只有应答序号时只更新往返读数。新时间戳缺项、倒序或处理耗时超过往返总耗时均拒收。
 
 练习中的敌人和远端玩家、开发版原版战斗中的敌人按主机时间插值显示。开发版战斗中的每名队友使用各自的采样时钟，独立校准。两台机器不需要同时启动。接收方用近期往返耗时较短的探测结果估算时差；没有可用探测时，按近期快照的到达时间估算。每条时间线最多缓存六帧，目标显示延后量为 100 毫秒加半个往返耗时和两倍到包抖动，最高设为 250 毫秒。这个上限只约束缓冲目标，不保证实际网络延迟。追赶或放慢画面时保留不足一毫秒的进度，避免不同渲染帧率造成累计取整偏差。断流时画面停在最新已知位置，不推算后续行动。
 
@@ -99,7 +101,7 @@
 去掉 `--netpotato-lobby` 即执行单机自动回调测试。替换两个路径及可信来源提供的包摘要，从 Steam 启动，退出后恢复启动选项。测试会初始化游戏的常规自动加载节点，禁用其他 Mod，并手动将已验证的包入口挂到场景树。它不重复调用 Steam 初始化或手动轮询。检查面板清单、建房、房主和席位、邀请入口、关闭退房及节点移除时的清理。成功标记为 `PASS: SteamPlatform identity, automatic room callback, seats=8, clients=1, tree exit cleanup`。此测试不证明工坊自动发现或双机通信。
 
 ```text
---disable-mods -s "C:\Tests\Yoko-NetPotatoProbe\verification\steam_tree_smoke.gd" "--netpotato-zip=C:\Tests\Yoko-NetPotatoProbe-0.4.24-test.zip" --netpotato-sha256=<ZIP的SHA256>
+--disable-mods -s "C:\Tests\Yoko-NetPotatoProbe\verification\steam_tree_smoke.gd" "--netpotato-zip=C:\Tests\Yoko-NetPotatoProbe-0.4.25-test.zip" --netpotato-sha256=<ZIP的SHA256>
 ```
 
 ### 0.4.0 手动回调基线

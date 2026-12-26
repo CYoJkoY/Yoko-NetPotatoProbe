@@ -66,7 +66,7 @@ var _room_key := ""
 # ══════════════════════════════════════════ Extensions ══════════════════════════════════════════ #
 
 func _process(_delta: float) -> void:
-	poll(OS.get_ticks_msec())
+	poll()
 
 
 func _exit_tree() -> void:
@@ -75,7 +75,10 @@ func _exit_tree() -> void:
 
 # ══════════════════════════════════════════ Methods ══════════════════════════════════════════ #
 
-func poll(now: int) -> void:
+func poll(now: int = -1) -> void:
+	var realtime := now < 0
+	if realtime:
+		now = OS.get_ticks_msec()
 	if checking_lobby_id > 0 and now >= check_deadline:
 		_fail_preflight("读取房间兼容信息超时，请重新等待邀请。")
 	if lobby_id <= 0:
@@ -83,7 +86,7 @@ func poll(now: int) -> void:
 	if now >= next_refresh:
 		next_refresh = now + 250
 		_refresh_members(now)
-	_read_packets(now)
+	_read_packets(now, realtime)
 	if checkpoints != null and checkpoints.enemy_stream != null:
 		_poll_enemies(now)
 	if shop_barrier != null and can_sync_shop():
@@ -108,7 +111,7 @@ func poll(now: int) -> void:
 		var probe: Reference = peer_states[peer_id].probe
 		if probe.due(now):
 			probe.observe_route(RouteObservation.read(steam, peer_id).route)
-			send_payload(peer_id, probe.next_ping(now))
+			send_payload(peer_id, probe.next_ping(OS.get_ticks_msec() if realtime else now))
 
 
 func initialize_for_game(steam_binding: Object, platform_user: String, compatibility_manifest: Dictionary) -> bool:
@@ -583,7 +586,7 @@ func shutdown() -> void:
 	steam = null
 
 
-func _read_packets(now: int) -> void:
+func _read_packets(now: int, realtime: bool = false) -> void:
 	for _packet_index in range(32):
 		if lobby_id <= 0:
 			return
@@ -591,6 +594,7 @@ func _read_packets(now: int) -> void:
 		if packet_size <= 0:
 			return
 		var packet: Dictionary = steam.readP2PPacket(min(packet_size, P2P_PACKET_LIMIT), P2P_CHANNEL)
+		var received_at := OS.get_ticks_msec() if realtime else -1
 		if packet.empty():
 			return
 		var peer_id: int = packet.get("remote_steam_id", 0)
@@ -600,10 +604,10 @@ func _read_packets(now: int) -> void:
 		var prefix := str(lobby_id) + ":"
 		var text := payload.get_string_from_utf8()
 		if text.begins_with(prefix):
-			_handle_payload(peer_id, text.substr(prefix.length()), now)
+			_handle_payload(peer_id, text.substr(prefix.length()), now, received_at)
 
 
-func _handle_payload(peer_id: int, payload: String, now: int = 0) -> void:
+func _handle_payload(peer_id: int, payload: String, now: int = 0, received_at: int = -1) -> void:
 	var state := _peer_state(peer_id)
 	var parsed := JSON.parse(payload)
 	if parsed.error != OK or not parsed.result is Dictionary:
@@ -654,7 +658,11 @@ func _handle_payload(peer_id: int, payload: String, now: int = 0) -> void:
 		if state.local_accepted_remote and state.remote_accepted_local:
 			if message.type == "pong":
 				state.probe.observe_route(RouteObservation.read(steam, peer_id).route)
-			var response: String = state.probe.receive(message, now)
+			var reply_at := -1
+			if received_at >= 0:
+				now = received_at
+				reply_at = OS.get_ticks_msec()
+			var response: String = state.probe.receive(message, now, reply_at)
 			if not response.empty():
 				send_payload(peer_id, response)
 		return
