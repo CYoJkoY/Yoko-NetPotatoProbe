@@ -16,6 +16,7 @@ var shop_test := false
 var peer_done := false
 var interrupt_shop := false
 var ignore_receipt := false
+var dropped_motion := false
 
 
 func run_tests() -> void:
@@ -221,6 +222,7 @@ func run_tests() -> void:
 			session._poll_enemies(OS.get_ticks_msec())
 			yield(self, "idle_frame")
 	assert(saw_damage and hit_count == 2 and spawner.enemies.empty())
+	assert(not host_side or dropped_motion)
 	var reward := 1 if host_side else 2
 	assert(arena._active_golds.size() <= 1)
 	if not arena._active_golds.empty():
@@ -445,7 +447,7 @@ func test_wave_shop(session: Node, peer_id: int, arena: Node, previous: Node, ru
 				return false
 			saw_peer = saw_peer or session.checkpoints.player_stream.poses.has(peer_id)
 			if stream.sequence > 0 and not invalid_checked:
-				var message := {"type": EnemyStream.FINISH_PACKET, "epoch": stream._epoch, "checkpoint": stream.checkpoint, "sequence": stream.sequence,
+				var message := {"type": EnemyStream.FINISH_PACKET, "epoch": stream._epoch, "checkpoint": stream.checkpoint, "sequence": stream.sequence, "after_event": stream._last_event_frame,
 					"host_ms": now, "contacts": [], "halfway": stream.halfway, "drop_count": 0, "drops": [], "consumable_count": 0, "consumables": []}
 				assert(not stream.receive_finish(GUEST, message, now))
 				message.epoch = "wrong".sha256_text()
@@ -510,7 +512,17 @@ func test_wave_shop(session: Node, peer_id: int, arena: Node, previous: Node, ru
 func exchange_packets(session: Node, peer_id: int) -> void:
 	for packet in session.steam.sent_packets:
 		assert(packet.peer_id == peer_id)
-		if EnemyStream.HIT_PACKET in packet.data.get_string_from_utf8():
+		var outgoing: String = packet.data.get_string_from_utf8()
+		if EnemyStream.PACKET in outgoing:
+			assert(host_side)
+			var frame: Dictionary = JSON.parse(outgoing.substr(outgoing.find(":") + 1)).result
+			if packet.send_type == session.P2P_SEND_UNRELIABLE_NO_DELAY:
+				assert(frame.contacts.empty() and frame.drops.empty() and frame.consumables.empty())
+				if not dropped_motion:
+					dropped_motion = true
+					print("NetPotatoProbe: skipped replaceable native frame ", frame.sequence)
+					continue
+		if EnemyStream.HIT_PACKET in outgoing:
 			assert(not host_side and packet.send_type == session.P2P_SEND_RELIABLE)
 			hit_count += 1
 		assert(channel.put_packet(packet.data) == OK)

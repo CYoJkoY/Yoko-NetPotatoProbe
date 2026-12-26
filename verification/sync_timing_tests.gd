@@ -187,11 +187,13 @@ func test_contacts() -> bool:
 	assert(guest.bullets[7].position == Vector2(10, 20) and guest.enemies.empty())
 	assert(not guest.receive(HOST, frame, 1101) and hits == [3])
 	var invalid := frame.duplicate(true)
+	invalid.after_event = 1
 	invalid.sequence = 2
 	invalid.host_ms = 51200
 	invalid.contacts[0][4] = 51201
 	assert(not guest.receive(HOST, invalid, 1200) and guest.sequence == 1 and guest._received_contact_serial == 1)
 	var repeated := frame.duplicate(true)
+	repeated.after_event = 1
 	repeated.sequence = 2
 	repeated.host_ms = 51200
 	var oversized := []
@@ -207,6 +209,7 @@ func test_contacts() -> bool:
 	guest.timeline.probe = make_probe(4000)
 	guest._expires = 10000
 	var stale := repeated.duplicate(true)
+	stale.after_event = 2
 	stale.sequence = 3
 	stale.host_ms = 51300
 	stale.contacts = [[str(GUEST), 2, 8, 9, 51299]]
@@ -219,13 +222,16 @@ func test_contacts() -> bool:
 	source._expires = 55000
 	var finish: Dictionary = source.finish_message(54400)
 	finish.sequence = guest.sequence
+	finish.after_event = guest.sequence
 	assert(guest.receive_finish(HOST, JSON.parse(JSON.print(finish)).result, 4400) and hits == [3])
 	assert(not guest.receive_finish(HOST, finish, 4401))
 	var other := make_receiver()
 	other.sequence = source.sequence
+	other._last_event_frame = source.sequence
 	other._epoch = source._epoch
 	other.timeline.probe = make_probe(4000)
 	finish.sequence = source.sequence
+	finish.after_event = source.sequence
 	assert(other.receive_finish(HOST, finish, 4400) and hits == [3, 4])
 	poses[GUEST].contact_until = 54500
 	source._pending_contacts.clear()

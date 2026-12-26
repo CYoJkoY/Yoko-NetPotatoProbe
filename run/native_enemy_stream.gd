@@ -12,9 +12,10 @@ signal closed
 const Store = preload("checkpoint_store.gd")
 const Timeline = preload("enemy_timeline.gd")
 const Bullets = preload("native_bullets.gd")
-const PACKET := "netpotato_enemies_v7"
+const PACKET := "netpotato_enemies_v8"
 const HIT_PACKET := "netpotato_hits_v1"
-const FINISH_PACKET := "netpotato_wave_finish_v3"
+const FINISH_PACKET := "netpotato_wave_finish_v4"
+const REFRESH_FRAMES := 10
 const CONTACT_MAX_AGE_MS := 250
 const MAX_MATERIAL_VALUE := 256
 const MAX_HITS := 128
@@ -33,6 +34,7 @@ var wave_timer: Timer
 var halfway := false
 var checkpoint := ""
 var sequence := 0
+var _last_event_frame := 0
 var enemies := {}
 var bullets := {}
 var bullet_source := Bullets.new()
@@ -182,8 +184,8 @@ func _valid_batch(message: Dictionary, alive: Dictionary) -> bool:
 
 
 func _valid_consumable_batch(message: Dictionary) -> bool:
-	var consumables = message.get("consumables", [])
-	if not consumables is Array or consumables.size() > MAX_COUNT or message.get("consumable_count", _consumable_count) != _consumable_count + consumables.size():
+	var consumables = message.get("consumables")
+	if not consumables is Array or consumables.size() > MAX_COUNT or message.get("consumable_count") != _consumable_count + consumables.size():
 		return false
 	var serials := {}
 	for row in consumables:
@@ -247,13 +249,15 @@ func finish_message(now: int) -> Dictionary:
 	if _source == null or host <= 0 or sequence < 1 or expired(now) or _drop_error or _finished:
 		return {}
 	_collect_consumables(_source.get_ref())
-	return {"type": FINISH_PACKET, "checkpoint": checkpoint, "epoch": _epoch, "sequence": sequence, "host_ms": now, "contacts": _pending_contacts.values(), "halfway": halfway, "drop_count": _drop_count, "drops": _pending_drops.duplicate(), "consumable_count": _consumable_count, "consumables": _pending_consumables.duplicate()}
+	return {"type": FINISH_PACKET, "checkpoint": checkpoint, "epoch": _epoch, "sequence": sequence, "after_event": _last_event_frame, "host_ms": now, "contacts": _pending_contacts.values(), "halfway": halfway, "drop_count": _drop_count, "drops": _pending_drops.duplicate(), "consumable_count": _consumable_count, "consumables": _pending_consumables.duplicate()}
 
 
 func receive_finish(peer_id: int, message: Dictionary, now: int) -> bool:
 	if _finished or host <= 0 or peer_id != host or sequence < 1 or expired(now) or message.get("type") != FINISH_PACKET:
 		return false
-	if message.get("checkpoint") != checkpoint or message.get("epoch") != _epoch or message.get("sequence") != sequence:
+	if message.get("checkpoint") != checkpoint or message.get("epoch") != _epoch or message.get("after_event") != _last_event_frame:
+		return false
+	if not Store.valid_number(message.get("sequence"), sequence) or (_source != null and message.sequence != sequence):
 		return false
 	if not message.get("halfway") is bool or (halfway and not message.halfway):
 		return false
@@ -267,10 +271,11 @@ func receive_finish(peer_id: int, message: Dictionary, now: int) -> bool:
 	if _source == null and (not _valid_batch(message, {}) or not _valid_consumable_batch(message)):
 		return false
 	_finished = true
+	sequence = int(message.sequence)
 	if _source == null:
 		_apply_clock(0, message.halfway)
 		_apply_batch(message.drops)
-		_apply_consumable_batch(message.get("consumables", []))
+		_apply_consumable_batch(message.consumables)
 		_apply_contact(contact)
 	emit_signal("wave_finished", _epoch)
 	return true
@@ -280,6 +285,14 @@ func _apply_clock(remaining_ms: int, reached_half: bool) -> void:
 	var crossed := reached_half and not halfway
 	halfway = reached_half
 	emit_signal("wave_clock", remaining_ms, crossed)
+
+
+static func has_events(frame: Dictionary) -> bool:
+	return not frame.contacts.empty() or not frame.drops.empty() or not frame.consumables.empty()
+
+
+static func replaceable(frame: Dictionary) -> bool:
+	return (int(frame.sequence) - 1) % REFRESH_FRAMES != 0 and not has_events(frame)
 
 
 func sample(now: int) -> Dictionary:
@@ -320,8 +333,11 @@ func sample(now: int) -> Dictionary:
 	var contacts := _pending_contacts.values()
 	_pending_contacts.clear()
 	var remaining := int(ceil(wave_timer.time_left * 1000.0)) if is_instance_valid(wave_timer) else 0
-	return {"type": PACKET, "checkpoint": checkpoint, "catalog": _catalog, "epoch": _epoch, "sequence": sequence, "host_ms": now, "remaining_ms": remaining, "halfway": halfway,
+	var frame := {"type": PACKET, "checkpoint": checkpoint, "catalog": _catalog, "epoch": _epoch, "sequence": sequence, "after_event": _last_event_frame, "host_ms": now, "remaining_ms": remaining, "halfway": halfway,
 		"rows": rows, "bullets": shots, "contacts": contacts, "drop_count": _drop_count, "drops": drops, "consumable_count": _consumable_count, "consumables": consumables}
+	if has_events(frame):
+		_last_event_frame = sequence
+	return frame
 
 
 func collect_contacts(now: int, poses: Dictionary) -> void:
@@ -430,6 +446,8 @@ func receive(peer_id: int, message: Dictionary, now: int) -> bool:
 		return false
 	if expired(now) or not Store.is_digest(message.get("epoch")) or (not _epoch.empty() and _epoch != message.epoch):
 		return false
+	if message.get("after_event") != _last_event_frame:
+		return false
 	if not Store.valid_number(message.get("sequence"), sequence + 1) or not timeline.accepts(message.get("host_ms")) or not message.get("rows") is Array or message.rows.size() > MAX_COUNT:
 		return false
 	if not Store.valid_number(message.get("remaining_ms"), 0) or not message.get("halfway") is bool or (halfway and not message.halfway):
@@ -458,9 +476,11 @@ func receive(peer_id: int, message: Dictionary, now: int) -> bool:
 	_epoch = message.epoch
 	_expires = now + TIMEOUT_MS
 	sequence = int(message.sequence)
+	if has_events(message):
+		_last_event_frame = sequence
 	_apply_clock(int(max(0, message.remaining_ms - age)), message.halfway)
 	_apply_batch(message.drops)
-	_apply_consumable_batch(message.get("consumables", []))
+	_apply_consumable_batch(message.consumables)
 	_apply_contact(contact)
 	emit_signal("frame_received")
 	return true

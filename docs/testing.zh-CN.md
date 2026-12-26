@@ -1,8 +1,8 @@
-# NetPotatoProbe 0.4.26 本地测试记录
+# NetPotatoProbe 0.4.27 本地测试记录
 
 本文记录开发版测试包与原版场景的验证流程。GitHub 发布包的文件名和启动方式请以 [英文安装说明](../README.md) 为准。下文中的旧版摘要不适用于 GitHub 发布包。
 
-0.4.26 是**私人联机测试版，不是完整联机模式**。Steam 测试入口提供私人大厅和一波合作练习，正常加载不会自动建房或接收陌生邀请。密钥握手、练习、断线、接替和读档目前只通过模拟网络验证。请所有参与者使用同一份包，不与旧版混用或跨版续局。
+0.4.27 是**私人联机测试版，不是完整联机模式**。Steam 测试入口提供私人大厅和一波合作练习，正常加载不会自动建房或接收陌生邀请。密钥握手、练习、断线、接替和读档目前只通过模拟网络验证。请所有参与者使用同一份包，不与旧版混用或跨版续局。
 
 仅开发环境的双进程测试使用原版单人界面和商店，已完成两次波末结算并进入第三波。模拟仅来宾预写第三波后双方退出，重启能恢复第二波共同商店，再进入第三波，不重复发奖。Steam 测试入口不包含此流程。
 
@@ -16,12 +16,12 @@
 
 ## 从测试包直接进入私人大厅（推荐双机联调）
 
-两台电脑分别登录持有 Brotato、互非好友的 Steam 账号。无需订阅或改动游戏目录。不要替换已有订阅的文件。两人使用同一个可信的 ZIP，**先在解压前**用 PowerShell `Get-FileHash C:\Tests\Yoko-NetPotatoProbe-0.4.26-test.zip` 与发布方提供的 SHA-256 核对。保留原 ZIP，并将其中的 `mods-unpacked/Yoko-NetPotatoProbe` 文件夹解压到 `C:\Tests\Yoko-NetPotatoProbe`。外部启动脚本本身也必须来自已核验的包。
+两台电脑分别登录持有 Brotato、互非好友的 Steam 账号。无需订阅或改动游戏目录。不要替换已有订阅的文件。两人使用同一个可信的 ZIP，**先在解压前**用 PowerShell `Get-FileHash C:\Tests\Yoko-NetPotatoProbe-0.4.27-test.zip` 与发布方提供的 SHA-256 核对。保留原 ZIP，并将其中的 `mods-unpacked/Yoko-NetPotatoProbe` 文件夹解压到 `C:\Tests\Yoko-NetPotatoProbe`。外部启动脚本本身也必须来自已核验的包。
 
 双方记下 Steam 库 → Brotato → 属性 → 通用中的原启动选项，临时替换为下列一行。按实际位置修改路径，将 `<ZIP的SHA256>` 替换为完整的 64 位十六进制摘要，不保留尖括号。
 
 ```text
---disable-mods -s "C:\Tests\Yoko-NetPotatoProbe\verification\steam_tree_smoke.gd" "--netpotato-zip=C:\Tests\Yoko-NetPotatoProbe-0.4.26-test.zip" --netpotato-sha256=<ZIP的SHA256> --netpotato-lobby
+--disable-mods -s "C:\Tests\Yoko-NetPotatoProbe\verification\steam_tree_smoke.gd" "--netpotato-zip=C:\Tests\Yoko-NetPotatoProbe-0.4.27-test.zip" --netpotato-sha256=<ZIP的SHA256> --netpotato-lobby
 ```
 
 从 Steam 启动后直接显示大厅，**不需要按 F6**，不会自动建房。该入口只挂载本 Mod，检查实际游戏、加载器、DLC、启用内容与包内的 Mod 版本和文件；不验证其他工坊 Mod 的自动加载。按下一节第 2 步开始。关闭面板会退房并退出此次测试，重入需重新启动。**测试结束后恢复原启动选项**。不要与下方测试邀请和往返耗时的独立脚本混用。
@@ -101,7 +101,7 @@
 去掉 `--netpotato-lobby` 即执行单机自动回调测试。替换两个路径及可信来源提供的包摘要，从 Steam 启动，退出后恢复启动选项。测试会初始化游戏的常规自动加载节点，禁用其他 Mod，并手动将已验证的包入口挂到场景树。它不重复调用 Steam 初始化或手动轮询。检查面板清单、建房、房主和席位、邀请入口、关闭退房及节点移除时的清理。成功标记为 `PASS: SteamPlatform identity, automatic room callback, seats=8, clients=1, tree exit cleanup`。此测试不证明工坊自动发现或双机通信。
 
 ```text
---disable-mods -s "C:\Tests\Yoko-NetPotatoProbe\verification\steam_tree_smoke.gd" "--netpotato-zip=C:\Tests\Yoko-NetPotatoProbe-0.4.26-test.zip" --netpotato-sha256=<ZIP的SHA256>
+--disable-mods -s "C:\Tests\Yoko-NetPotatoProbe\verification\steam_tree_smoke.gd" "--netpotato-zip=C:\Tests\Yoko-NetPotatoProbe-0.4.27-test.zip" --netpotato-sha256=<ZIP的SHA256>
 ```
 
 ### 0.4.0 手动回调基线
@@ -191,7 +191,9 @@ Mod 不把密钥原文写入磁盘、日志、大厅元数据或 P2P 消息，�
 
 完整原版场景验证使用开发运行时，先运行 `verification/native_wave_tests.gd`（禁用 Mod）。成功标记为 `PASS full Main, solo HUD, native spawns, remote poses and timeout teardown; simulated transport`：实际加载 `main.tscn` 并设为当前场景，确认单个本地角色、单人 HUD、主机真实刷怪、来宾不重复刷怪、队友位置显示与过期清理，以及超时退出恢复原场景。还检查来宾镜像使用网络出生序号而非主机 `instance_id`，并接收带主机单调时钟时间戳的帧。该测试证明的是模拟传输下的主机权威边界，不证明不同帧率下的确定性模拟、真实网络延迟表现或原版战斗无缝迁移。另验证七个远端位置的序号和超时互不干扰。引擎退出时可能报告资源尚未释放。
 
-双进程战斗验证：在两个终端同时用开发运行器执行 `--no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/native_duo_tests.gd`，分别追加 `--netpotato-loopback-host` 和 `--netpotato-loopback-guest`。仅测试脚本使用 `127.0.0.1:31928` 转送模拟 Steam 数据包。双方各加载独立的原版场景，来宾用原版手枪自动攻击固定敌人，每批命中故意重复投递。第一只敌人从 18 血降至 6 血再被移除。第二只敌人主动追击来宾，验证接触扣血、无敌帧、来宾倒下、主机生命不变以及敌人重新选定主机。两端须分别打印 `PASS loopback host` 和 `PASS loopback guest`。这不是 Steam 通信或路由测试。
+`native_wave_tests.gd` 的 `PASS native packet loss` 检查原版战斗的首帧、第 11 帧刷新、超出 1,200 字节的帧及受击、材料、消耗品事件都使用可靠发送。模拟移动帧先于受击事件抵达、重复受击、连续丢失移动帧及发送失败。来宾必须拒绝跳过事件的结算，但可在缺少第 12 帧时完成结算，之后迟到的子弹不得重新出现。
+
+双进程战斗验证：在两个终端同时用开发运行器执行 `--no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/native_duo_tests.gd`，分别追加 `--netpotato-loopback-host` 和 `--netpotato-loopback-guest`。仅测试脚本使用 `127.0.0.1:31928` 转送模拟 Steam 数据包。主机故意丢弃一帧移动数据，须出现 `skipped replaceable native frame`。双方各加载独立的原版场景，来宾用原版手枪自动攻击固定敌人，每批命中故意重复投递。第一只敌人从 18 血降至 6 血再被移除。第二只敌人主动追击来宾，验证接触扣血、无敌帧、来宾倒下、主机生命不变以及敌人重新选定主机。两端须分别打印 `PASS loopback host` 和 `PASS loopback guest`。这不是 Steam 通信或路由测试。
 
 双进程结算验证：沿用上面的 `native_duo_tests.gd` 主客端参数，去掉 `--disable-mods`，两端各加 `--netpotato-shop-test --netpotato-test-dir=.tmp_azskills-work-<new-name>-checkpoints`，必须分别使用不同的全新目录。两个进程从大厅新建，关闭刷怪、缩短波时、重复投递结束通知，来宾先升级再刷新一次商店，主机先准备。检查两端 `PASS individual shop` 显示实际加载第二、第三波，每波 `shared wave` 相同，金币各自正确，分别出现 `PASS loopback shop host` 和 `PASS loopback shop guest` 且无 `SCRIPT ERROR`。
 

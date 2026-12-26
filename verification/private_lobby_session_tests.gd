@@ -32,6 +32,7 @@ class FakeSteam:
 	var joined := 0
 	var left_lobby := 0
 	var sent_packets := []
+	var reject_packets := false
 	var connection := {}
 	var relationship := 0
 	var requested_room := 0
@@ -109,6 +110,8 @@ class FakeSteam:
 		return incoming.pop_front()
 
 	func sendP2PPacket(peer_id: int, data: PoolByteArray, send_type: int, _channel: int) -> bool:
+		if reject_packets:
+			return false
 		sent_packets.append({"peer_id": peer_id, "data": data, "send_type": send_type})
 		return true
 
