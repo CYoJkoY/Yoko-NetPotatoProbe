@@ -52,11 +52,12 @@ func netp_advance(now: int) -> void:
 		_bullets[birth].global_position = timeline.position(-birth)
 	for birth in _targets:
 		var target: Node2D = _targets[birth]
-		var point: Vector2 = timeline.position(birth)
+		var point: Vector2 = timeline.position(birth, false)
+		target.sprite.position = timeline.visual_offset(birth)
 		if point.x != target.global_position.x:
 			target.sprite.flip_h = point.x < target.global_position.x
 		target.global_position = point
-	if timeline.frames.size() <= 1:
+	if timeline.frames.size() <= 1 and not timeline.compensating:
 		set_process(false)
 
 

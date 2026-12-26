@@ -12,6 +12,7 @@ signal closed
 const Store = preload("checkpoint_store.gd")
 const Timeline = preload("enemy_timeline.gd")
 const Bullets = preload("native_bullets.gd")
+const MotionBaseline = preload("motion_baseline.gd")
 const PACKET := "netpotato_enemies_v8"
 const HIT_PACKET := "netpotato_hits_v1"
 const FINISH_PACKET := "netpotato_wave_finish_v4"
@@ -30,6 +31,7 @@ enum { BIRTH, KIND, POS_X, POS_Y, HEALTH, MAX_HEALTH, FLAGS, CONTACT, FIELDS }
 var host := 0
 var local_peer := 0
 var timeline := Timeline.new()
+var _motion := MotionBaseline.new(BIRTH, POS_X)
 var wave_timer: Timer
 var halfway := false
 var checkpoint := ""
@@ -442,6 +444,16 @@ func _valid_row(row) -> bool:
 	return row[BIRTH] > 0 and row[KIND] < scenes.size() and row[POS_X] <= MAX_COORD and row[POS_Y] <= MAX_COORD and row[MAX_HEALTH] > 0 and row[HEALTH] <= row[MAX_HEALTH] and row[FLAGS] <= 7
 
 
+func wire_frame(frame: Dictionary) -> Dictionary:
+	if not replaceable(frame) or _motion.sequence < 0:
+		_motion.remember(int(frame.sequence), frame.rows)
+		return frame
+	var packet := frame.duplicate()
+	packet.anchor = _motion.sequence
+	packet.rows = _motion.encode(frame.rows)
+	return packet
+
+
 func receive(peer_id: int, message: Dictionary, now: int) -> bool:
 	if _finished or _source != null or host <= 0 or peer_id != host or message.get("type") != PACKET or message.get("checkpoint") != checkpoint or message.get("catalog") != _catalog:
 		return false
@@ -459,8 +471,14 @@ func receive(peer_id: int, message: Dictionary, now: int) -> bool:
 	var shots := {}
 	if not Bullets.decode(message.get("bullets"), shots):
 		return false
+	var rows: Array = message.rows
+	if message.has("anchor"):
+		var expanded = _motion.expand(message.anchor, rows, MAX_COUNT)
+		if expanded == null:
+			return false
+		rows = expanded
 	var next := {}
-	for row in message.rows:
+	for row in rows:
 		if not _valid_row(row) or next.has(int(row[BIRTH])):
 			return false
 		next[int(row[BIRTH])] = {"scene": scenes[int(row[KIND])], "position": Vector2(row[POS_X], row[POS_Y]),
@@ -468,6 +486,11 @@ func receive(peer_id: int, message: Dictionary, now: int) -> bool:
 	var contact := _contact_for_local(message.get("contacts"), int(message.host_ms), now)
 	if contact.empty() or not _valid_batch(message, next) or not _valid_consumable_batch(message):
 		return false
+	if message.has("anchor"):
+		if not replaceable(message):
+			return false
+	else:
+		_motion.remember(int(message.sequence), rows)
 	enemies = next
 	bullets = shots
 	var positions := next if shots.empty() else next.duplicate()

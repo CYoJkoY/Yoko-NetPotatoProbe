@@ -141,8 +141,10 @@ func poll(now: int = -1) -> void:
 
 func _send_practice(accepted: Array, payload: String, now: int) -> bool:
 	var host: bool = live.player == live.host
-	var motion: bool = live.phase == "running" and not live.stalled(now)
-	var managed: bool = _managed_requested and host and motion and _practice_route == null and live.host in live.present
+	var running: bool = live.phase == "running" and not live.stalled(now)
+	var saving: bool = host and running and recovery != null and not payload.empty() and recovery.needs_snapshot(live)
+	var motion: bool = running and (not host or not live.keyframe)
+	var managed: bool = _managed_requested and host and running and _practice_route == null and live.host in live.present
 	if _battle_backend != null and (not managed or _backend_epoch != live.epoch):
 		_close_backend()
 	var bytes := PoolByteArray()
@@ -152,8 +154,7 @@ func _send_practice(accepted: Array, payload: String, now: int) -> bool:
 		bytes = _battle_backend.poll(not payload.empty())
 		if not payload.empty():
 			var raw := (str(lobby_id) + ":" + payload).to_utf8()
-			var saving: bool = recovery != null and recovery.needs_snapshot(live)
-			if saving or not _battle_backend.submit(raw):
+			if saving or not motion or not _battle_backend.submit(raw):
 				bytes = raw
 			else:
 				current = false
@@ -165,9 +166,18 @@ func _send_practice(accepted: Array, payload: String, now: int) -> bool:
 	var broadcast := host and current
 	for peer_id in accepted:
 		if str(peer_id) in live.present and (host or str(peer_id) == live.host):
-			if motion and _practice_route != null and _practice_route.send(peer_id, payload):
+			var probe: Reference = peer_states[peer_id].probe
+			if motion and _practice_route != null and _practice_route.selected and _practice_route.peer == peer_id and bytes.size() <= PracticeRoute.MAX_BYTES:
+				probe = _practice_route.probe
+			if motion and host and not saving and not probe.allow_motion(now):
+				broadcast = false
 				continue
-			if not _send_bytes(peer_id, bytes, delivery):
+			var sent: bool = motion and _practice_route != null and _practice_route.send(peer_id, payload)
+			if not sent:
+				sent = _send_bytes(peer_id, bytes, delivery)
+			if motion and host:
+				probe.motion_result(sent, now)
+			if not sent:
 				broadcast = false
 	return broadcast
 
@@ -679,13 +689,19 @@ func _close_backend() -> void:
 		_backend_epoch = -1
 
 
-func _broadcast_frame(bytes: PoolByteArray, motion: bool) -> bool:
+func _broadcast_frame(bytes: PoolByteArray, motion: bool, now: int) -> bool:
 	if bytes.empty():
 		return true
 	var replaceable := motion and bytes.size() <= P2P_UNRELIABLE_LIMIT
 	var delivery := P2P_SEND_UNRELIABLE_NO_DELAY if replaceable else P2P_SEND_RELIABLE
 	for peer_id in checkpoints.peers:
-		if not _send_bytes(peer_id, bytes, delivery) and not replaceable:
+		var probe: Reference = peer_states[peer_id].probe
+		if motion and not probe.allow_motion(now):
+			continue
+		var sent := _send_bytes(peer_id, bytes, delivery)
+		if motion:
+			probe.motion_result(sent, now)
+		elif not sent:
 			fail_wave(checkpoints, "敌人和材料同步失败，请重新核对共同进度。")
 			return false
 	return true
@@ -705,15 +721,15 @@ func _poll_enemies(now: int) -> void:
 	var frame: Dictionary = checkpoints.enemy_stream.sample(now)
 	if _managed_requested and checkpoints.enemy_stream.host == local_player_id():
 		_open_backend(-1)
-		if not _broadcast_frame(_battle_backend.poll(not frame.empty()), true):
+		if not _broadcast_frame(_battle_backend.poll(not frame.empty()), true, now):
 			return
 	elif _battle_backend != null:
 		_close_backend()
 	if not frame.empty():
-		var bytes := (str(lobby_id) + ":" + JSON.print(frame)).to_utf8()
+		var bytes := (str(lobby_id) + ":" + JSON.print(checkpoints.enemy_stream.wire_frame(frame))).to_utf8()
 		var motion := NativeEnemyStream.replaceable(frame)
 		var queued: bool = motion and _battle_backend != null and _battle_backend.submit(bytes)
-		if not queued and not _broadcast_frame(bytes, motion):
+		if not queued and not _broadcast_frame(bytes, motion, now):
 			return
 	if players != null and not checkpoints.enemy_stream.epoch().empty():
 		var pose: Dictionary = players.sample(now)

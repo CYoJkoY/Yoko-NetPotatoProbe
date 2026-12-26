@@ -12,7 +12,7 @@ The implementation is intentionally isolated under `mods-unpacked/Yoko-NetPotato
 
 - The room owner manages invitations and removals.
 - The combat host advances the shared practice simulation and publishes authoritative snapshots.
-- Clients render buffered remote state and may predict only their own movement; client prediction is never treated as a checkpoint or a handover frame.
+- Clients predict their own movement. Remote sprites can briefly move beyond the last sample; neither estimate is used for checkpoints, damage or handover.
 - Local checkpoint files are durable recovery material on participating PCs, not a cloud backup or an always-on server.
 
 The table below distinguishes observed results from planned or unverified behavior:
@@ -41,9 +41,21 @@ For two players on the **same trusted LAN**, the owner can launch Brotato with `
 
 Steam still carries room management, confirmations and recovery. Each peer independently compares recent RTT, jitter and probe timeouts. A 12 ms score margin avoids switching on small fluctuations. Only replaceable two-player practice traffic up to 1,100 bytes can use the extra LAN connection. A failed or stale candidate falls back to Steam. LAN privacy limitations still apply. This does not force Steam to use a relay or perform NAT hole punching. Loopback tests do not establish performance on a physical LAN.
 
+## Battle updates (protocol 8)
+
+The host sends a reliable full practice state about once a second. Native combat sends one every tenth sample and on contact, drop or consumable events. Each intervening packet describes the current roster relative to that full state, **not** the preceding packet. An unchanged enemy costs one birth ID; a moving enemy needs only its ID and coordinates. New or otherwise changed enemies use complete rows. Omitted enemies disappear. Native bullets still use complete samples. In practice, omitted player rows come from the same anchor.
+
+Guests ignore updates with a missing or stale anchor. Losing one motion packet does not break the next one. Recovery writes use full confirmed state, never a delta. An authority change resets practice baselines. This does not add mid-wave migration to native combat.
+
+- Each guest gets its own motion rate. Probe jitter of 35/80 ms or one/two missed probes reduces delivery to every second/third replaceable sample. A timeout or two consecutive failed sends also triggers the slow rate. Clean replies below 20 ms jitter restore one step at a time. Changing routes resets the rate.
+- Input, reliable refreshes, events and save coordination do not wait for motion slots. The host simulation keeps its normal cadence. This is application-level pacing, not a measurement of available bandwidth.
+- Remote playback adapts to sustained packet spacing, jitter and clock samples. A short gap permits at most 50 ms or 32 pixels of visual lead, fading back to the confirmed position after 200 ms of underrun. Enemy collision bodies do not receive that offset.
+
+**Local measurements, not internet benchmarks.** In a scripted 21-sample native trace with 128 enemies (three quarters moving), pre-compression JSON fell from 75,897 to 43,240 bytes (43.0%). A 100-sample two-player practice trace fell from 38,422 to 36,929 bytes (3.9%) with 81 worker requests, 10 reliable refreshes and 9 small packets. A separate synthetic 75-small/25-large workload made 25 worker requests. These are payload sizes before transport headers and retransmissions, not an RTT improvement. See `verification/sync_timing_tests.gd` and `verification/battle_backend_tests.gd`.
+
 ## Optional Windows snapshot compression
 
-Use the ZIP alone for normal play. Version 0.4.33 uses protocol 7; all players need the same ZIP, but only the combat host needs the optional worker. It compresses replaceable practice snapshots and native development enemy motion. Inputs, recovery writes, shop transactions and reliable combat events stay on the original path. The optional Steam/LAN route comparison takes precedence over compression.
+Use the ZIP alone for normal play. Version 0.4.34 uses protocol 8; all players need the same ZIP, but only the combat host needs the optional worker. It compresses replaceable practice and native enemy motion packets of at least 320 bytes. Each response combines its size and payload in one socket write. Inputs, recovery writes, shop transactions and reliable combat events stay on the original path. The optional Steam/LAN route comparison takes precedence over compression. Small packets can cost less to send directly than to pass through another process; the worker does not guarantee faster frames.
 
 1. Download `NetPotato.Battle.exe` and `NetPotato.Battle.exe.sha256` from the **same release**. The worker targets Windows with .NET Framework 4.7.2 or later. It is separate because mounting a DLL beside a C# script did not register a usable script class in Brotato.
 2. Put the executable in `%APPDATA%\Brotato\Yoko-NetPotatoProbe` for a normal installation, or **beside the ZIP** when using the isolated Steam test. No game files need replacing. Check `Get-FileHash .\NetPotato.Battle.exe -Algorithm SHA256` against the release checksum before running it.
@@ -163,13 +175,13 @@ Practice data lives in `user://Yoko-NetPotatoProbe/practice`, separately from va
 
 ## Compatibility and network behavior
 
-Version 0.4.33 uses protocol 7 for optional compressed snapshots. All players need the same build, even when the protocol number matches. Finish any interrupted run on the original build before upgrading.
+Version 0.4.34 uses protocol 8 for independent motion deltas. All players need the same build, even when the protocol number matches. Finish any interrupted run on the original build before upgrading.
 
 - **Before joining:** The guest requests lobby metadata and checks the protocol, game, Mod Loader and compatibility digest. Missing, timed-out or incompatible data stops the join.
 - **After joining:** Peers compare DLC, enabled content, mod IDs, versions and file digests in both directions. The compatibility check hashes relative paths and file bytes for scripts, assemblies, scenes, resources, JSON and CFG files. Hidden entries and this mod's `verification/` directory are excluded. Even different line endings can matter. External settings and dynamically generated content are not exhaustively covered.
 - **Combat:** The host advances practice in 50 ms steps and sends snapshots every 100 ms. It assigns enemy IDs by simulation step and spawn order and decides damage, health and materials. Clients predict only their own movement for up to 250 ms and reconcile it against acknowledged inputs. Other actors use buffered interpolation. Prediction never becomes a save or handover frame.
 - **Rapid host rejoin:** If the combat host reconnects before the lobby notices the absence, it waits for the room owner to publish a new host term. The host then collects the remaining players' snapshots and confirms the latest consistent frame before continuing. If the update fails, the host retries instead of restarting the wave. At least one player must still have a frame. This path has been tested in simulation, not across Steam clients.
-- **Delivery:** Running snapshots and inputs up to 1,200 bytes, including the room prefix, use Steam's unreliable no-delay mode. A lost frame is skipped rather than retransmitted. Larger packets, handover messages and the final frame use reliable delivery. Each reliable checkpoint request carries its own host snapshot. Peers verify it before writing, even if their display is on a different frame.
+- **Delivery:** Motion deltas and inputs up to 1,200 bytes, including the room prefix, use Steam's unreliable no-delay mode. A lost delta is skipped rather than retransmitted. Larger packets, full refreshes, handover messages and the final frame use reliable delivery. Each reliable checkpoint request carries its own host snapshot. Peers verify it before writing, even if their display is on a different frame.
 - **Connection:** Steam provides P2P transport. `direct`, `relay` and `unknown` describe the path Steam reports. The mod does not run independent NAT traversal or benchmark and force a faster path.
 - **Timing:** Both peers timestamp each probe on send and receive. The mod subtracts the time the peer spent handling the ping, but the round trip still includes queueing before the game reads each packet. The lowest recent round trip helps estimate the clock offset for playback and packet age. If one direction takes 30 ms longer than the other, the estimate can still be off by 15 ms.
 
@@ -225,12 +237,12 @@ Place the checkout at `mods-unpacked/Yoko-NetPotatoProbe` in a compatible Brotat
 Run the following from the repository root with PowerShell 7 in a clean checkout. Use the version in `manifest.json`:
 
 ```powershell
-./verification/build_test_package.ps1 -ReleaseTag v0.4.33
+./verification/build_test_package.ps1 -ReleaseTag v0.4.34
 ./verification/build_battle_worker.ps1
 ./verification/test_battle_worker.ps1
 ```
 
-The first script writes the release ZIP and its SHA-256 file to `dist/`. Omit `-ReleaseTag` for a local `Yoko-NetPotatoProbe-0.4.33-test.zip`. The package root is `mods-unpacked/Yoko-NetPotatoProbe/`. The build checks each file against its source and refuses to overwrite an existing output. The last two commands require Windows. The `.cs.txt` suffix keeps the worker out of the game's own C# project.
+The first script writes the release ZIP and its SHA-256 file to `dist/`. Omit `-ReleaseTag` for a local `Yoko-NetPotatoProbe-0.4.34-test.zip`. The package root is `mods-unpacked/Yoko-NetPotatoProbe/`. The build checks each file against its source and refuses to overwrite an existing output. The last two commands require Windows. The `.cs.txt` suffix keeps the worker out of the game's own C# project.
 
 The [release workflow](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/blob/main/.github/workflows/release.yml) checks the archive and Windows worker on pull requests. The worker test covers the greeting, raw fallback, gzip round trips through 256 KiB and shutdown. After a squash merge, push a `vX.Y.Z` tag on the merged commit matching `manifest.json`. GitHub Actions publishes the ZIP and optional EXE with separate checksums as a prerelease. Manual dispatch takes an existing tag. CI does not run Brotato or connect to Steam.
 

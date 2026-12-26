@@ -7,11 +7,14 @@ const ZIP_ARG := "--netpotato-zip="
 const LIMIT := 262144
 const MARKER := 90
 const RESPONSE_MS := 50
+const MIN_BYTES := 320
 const LOOPBACK := "127.0.0.1"
 
 var ready := false
 var failed := false
 var compressed := 0
+var submitted := 0
+var bypassed := 0
 var _listener := TCP_Server.new()
 var _socket: StreamPeerTCP
 var _token := ""
@@ -83,6 +86,9 @@ func _fallback() -> PoolByteArray:
 
 
 func submit(raw: PoolByteArray) -> bool:
+	if raw.size() < MIN_BYTES:
+		bypassed += 1
+		return false
 	if not ready or not _original.empty() or raw.empty() or raw.size() > LIMIT:
 		return false
 	var frame := StreamPeerBuffer.new()
@@ -93,6 +99,7 @@ func submit(raw: PoolByteArray) -> bool:
 		_fallback()
 		return false
 	_original = raw
+	submitted += 1
 	_deadline = OS.get_ticks_msec() + RESPONSE_MS
 	return true
 

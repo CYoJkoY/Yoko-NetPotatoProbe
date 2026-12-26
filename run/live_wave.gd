@@ -2,6 +2,7 @@ extends Reference
 
 const Wave = preload("practice_wave.gd")
 const Timeline = preload("enemy_timeline.gd")
+const MotionBaseline = preload("motion_baseline.gd")
 const Store = preload("checkpoint_store.gd")
 const Prediction = preload("practice_prediction.gd")
 const LinkProbe = preload("../session/link_probe.gd")
@@ -19,6 +20,10 @@ var host := ""
 var epoch := 0
 var frame := {}
 var timeline := Timeline.new()
+var _motion := MotionBaseline.new(Wave.BIRTH, Wave.POS_X)
+var _key_players := {}
+var _refresh_at := 0
+var keyframe := false
 var present := []
 var phase := "waiting"
 var movement := Vector2.ZERO
@@ -71,6 +76,10 @@ func accept(description: String, local_id: String, launching := false) -> bool:
 	host = data.host
 	epoch = int(data.epoch)
 	timeline = Timeline.new()
+	_motion = MotionBaseline.new(Wave.BIRTH, Wave.POS_X)
+	_key_players = {}
+	_refresh_at = 0
+	keyframe = false
 	phase = "reattaching" if reattaching else "collecting"
 	_before_absence = ""
 	_reports.clear()
@@ -181,7 +190,45 @@ func receive(sender: String, message: Dictionary, now: int, probe: Reference = n
 		_next_send = 0
 
 
+func _remember(snapshot: Dictionary) -> void:
+	_motion.remember(int(snapshot.tick), snapshot.enemies)
+	_key_players = snapshot.players.duplicate(true)
+
+
+func _state(now: int) -> String:
+	keyframe = phase != "running" or now >= _refresh_at
+	var data := {"frame": frame, "host_ms": now, "applied": _applied}
+	if keyframe:
+		if phase == "running":
+			_remember(frame)
+			_refresh_at = now + 1000
+	else:
+		data.anchor = _motion.sequence
+		data.frame = frame.duplicate()
+		data.frame.enemies = _motion.encode(frame.enemies)
+		data.frame.players = {}
+		for member in team:
+			if frame.players[member] != _key_players[member]:
+				data.frame.players[member] = frame.players[member]
+	return _message("base" if phase == "confirming" else "state", data)
+
+
 func _receive_frame(message: Dictionary, now: int, probe: Reference) -> void:
+	if message.has("anchor"):
+		if message.kind != "state" or phase != "running" or not message.get("frame") is Dictionary:
+			return
+		if not message.frame.get("players") is Dictionary or message.frame.players.size() > team.size():
+			return
+		var expanded = _motion.expand(message.anchor, message.frame.get("enemies"), rules.enemy_limit)
+		if expanded == null:
+			return
+		message = message.duplicate()
+		message.frame = message.frame.duplicate()
+		message.frame.enemies = expanded
+		message.frame.players = message.frame.players.duplicate()
+		for member in _key_players:
+			if not message.frame.players.has(member):
+				message.frame.players[member] = _key_players[member].duplicate()
 	if not timeline.accepts(message.get("host_ms")) or not rules.valid(message.get("frame"), team):
 		return
 	if not message.get("applied") is Dictionary or message.applied.size() > team.size() - 1:
@@ -203,6 +250,8 @@ func _receive_frame(message: Dictionary, now: int, probe: Reference) -> void:
 		if phase != "running" or stalled(now):
 			_next_send = 0
 		phase = "finished" if rules.finished(message.frame) else "running"
+		if phase == "running" and not message.has("anchor"):
+			_remember(message.frame)
 	if phase == "running":
 		var previous: Array = frame.players[player] if not frame.empty() else []
 		var applied := int(message.applied.get(player, 0))
@@ -288,4 +337,4 @@ func step(now: int, accepted: Array) -> String:
 	if now < _next_send or not phase in ["running", "confirming", "finished"]:
 		return ""
 	_next_send = Timeline.next_deadline(_next_send, now, Timeline.INTERVAL_MS if phase == "running" else 500)
-	return _message("base" if phase == "confirming" else "state", {"frame": frame, "host_ms": now, "applied": _applied})
+	return _state(now)

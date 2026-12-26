@@ -104,7 +104,7 @@ func netp_pump(steps: int, omit_receiver: int = 0) -> void:
 			for packet in clients[sender].steam.sent_packets:
 				var payload := netp_decode(packet)
 				if payload.get("type") == Live.PACKET:
-					var transient: bool = payload.kind == "input" or (payload.kind == "state" and not clients[sender].live.rules.finished(payload.frame))
+					var transient: bool = payload.kind == "input" or (payload.kind == "state" and payload.has("anchor"))
 					var immediate: bool = transient and packet.data.size() <= Session.P2P_UNRELIABLE_LIMIT
 					assert(packet.send_type == (Session.P2P_SEND_UNRELIABLE_NO_DELAY if immediate else Session.P2P_SEND_RELIABLE))
 				else:
@@ -348,7 +348,7 @@ func netp_test_input_clock() -> void:
 	host.receive(team[1], {"kind": "report", "run": identity, "epoch": 1, "frame": {}, "source": 0}, 1000)
 	host.step(1000, [FIRST + 1])
 	host.receive(team[1], {"kind": "ack", "run": identity, "epoch": 1, "digest": host._baseline}, 1050)
-	host.step(1050, [FIRST + 1])
+	var key = JSON.parse(host.step(1050, [FIRST + 1])).result
 	var probe := Live.LinkProbe.new()
 	probe.next_ping(1000)
 	probe.receive({"type": "pong", "stamp": "1000", "remote_ms": 51025}, 1050)
@@ -375,6 +375,11 @@ func netp_test_input_clock() -> void:
 	assert(guest.accept(Live.descriptor(identity, 1, team[0], team), team[1]))
 	guest.set_present(team)
 	state.host_ms = 51250
+	assert(state.anchor == key.frame.tick)
+	guest.receive(team[0], state, 1490, probe)
+	assert(guest.frame.empty())
+	key.host_ms = 51200
+	guest.receive(team[0], key, 1495, probe)
 	guest.receive(team[0], state, 1500, probe)
 	assert(guest.frame.tick == state.frame.tick and guest._prediction._confirmed_at < 0)
 	guest.movement = Vector2.RIGHT

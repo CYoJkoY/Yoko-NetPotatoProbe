@@ -62,6 +62,7 @@ func run_tests() -> void:
 	var original := JSON.print(progress.saved_run_state)
 	var run := get_root().get_node("RunData")
 	manifest = SessionTests.new().sample_manifest()
+	assert(test_peer_delivery())
 	assert(test_native_delivery())
 	test_roster_guards()
 	var host := make_session(HOST, GUEST)
@@ -107,9 +108,12 @@ func run_tests() -> void:
 	player.global_position += Vector2(140, 0)
 	while arena._entity_spawner.enemies.empty():
 		host._poll_enemies(OS.get_ticks_msec())
+		var startup := find_packet(host, EnemyStream.PACKET)
+		if not startup.empty() and not startup.has("anchor"):
+			guest.steam.incoming.append({"remote_steam_id": HOST, "data": (str(host.lobby_id) + ":" + JSON.print(startup)).to_utf8()})
 		host.steam.sent_packets.clear()
 		yield(self, "physics_frame")
-	while host.steam.sent_packets.empty():
+	while find_packet(host, EnemyStream.PACKET).empty():
 		yield(self, "physics_frame")
 		host._poll_enemies(OS.get_ticks_msec())
 	var count: int = arena._entity_spawner.enemies.size()
@@ -169,7 +173,8 @@ func run_tests() -> void:
 	assert(players.poses[HOST].position == Vector2(pose.x, pose.y))
 	moved.epoch = mirror.epoch()
 	guest._handle_payload(HOST, JSON.print(moved), sample_time)
-	yield(create_timer(0.25), "timeout")
+	while OS.get_ticks_msec() - sample_time < 600:
+		yield(self, "idle_frame")
 	assert(player_view.get_child(0).global_position.distance_to(Vector2(moved.x, moved.y)) < 5.0)
 	players.prune(sample_time + PlayerStream.TIMEOUT_MS)
 	yield(self, "idle_frame")
@@ -401,6 +406,34 @@ func start_arena(session: Node, checkpoint: String) -> Node:
 
 func netp_record_contact(amount: int, damage: Array) -> void:
 	damage.append(amount)
+
+
+func test_peer_delivery() -> bool:
+	var host := make_session(HOST, GUEST)
+	var slow := GUEST + 1
+	host.steam.members.append(slow)
+	host.checkpoints.peers.append(slow)
+	var probe: Reference = host._peer_state(slow).probe
+	probe.motion_result(false, 10)
+	probe.motion_result(false, 20)
+	var counts := {GUEST: 0, slow: 0}
+	for stamp in range(100, 1300, 100):
+		assert(host._broadcast_frame("motion".to_utf8(), true, stamp))
+		for packet in host.steam.sent_packets:
+			assert(packet.send_type == Session.P2P_SEND_UNRELIABLE_NO_DELAY)
+			counts[packet.peer_id] += 1
+		host.steam.sent_packets.clear()
+		assert(host._broadcast_frame("event".to_utf8(), false, stamp))
+		var recipients := []
+		for packet in host.steam.sent_packets:
+			assert(packet.send_type == Session.P2P_SEND_RELIABLE)
+			recipients.append(packet.peer_id)
+		assert(recipients.size() == 2 and GUEST in recipients and slow in recipients)
+		host.steam.sent_packets.clear()
+	assert(counts[GUEST] == 12 and counts[slow] == 4)
+	host.free()
+	print("NetPotatoProbe: PASS native broadcast motion 12/4, reliable events 12/12")
+	return true
 
 
 func test_native_delivery() -> bool:
