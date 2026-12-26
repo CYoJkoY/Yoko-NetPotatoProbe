@@ -5,6 +5,22 @@ const CHARACTER := "res://items/characters/well_rounded/well_rounded_data.tres"
 const PlayerStream = preload("../run/native_player_stream.gd")
 
 
+class EmptySpawner:
+	extends Node
+	signal enemy_respawned(enemy)
+	var enemies := []
+	var bosses := []
+	var _main: Node
+
+
+class BulletBatch:
+	extends "../run/native_bullets.gd"
+	var rows := []
+
+	func sample() -> Array:
+		return rows
+
+
 class MemoryStore:
 	extends "../run/checkpoint_store.gd"
 	var state := {}
@@ -46,6 +62,7 @@ func run_tests() -> void:
 	var original := JSON.print(progress.saved_run_state)
 	var run := get_root().get_node("RunData")
 	manifest = SessionTests.new().sample_manifest()
+	assert(test_native_delivery())
 	test_roster_guards()
 	var host := make_session(HOST, GUEST)
 	var guest := make_session(GUEST, HOST)
@@ -356,6 +373,111 @@ func start_arena(session: Node, checkpoint: String) -> Node:
 	assert(arena._players.size() == 1 and arena._players_ui.size() == 1)
 	assert(arena._players_ui[0].hud_container.is_visible_in_tree())
 	return arena
+
+
+func netp_record_contact(amount: int, damage: Array) -> void:
+	damage.append(amount)
+
+
+func test_native_delivery() -> bool:
+	var host := make_session(HOST, GUEST)
+	var guest := make_session(GUEST, HOST)
+	var spawner := EmptySpawner.new()
+	get_root().add_child(spawner)
+	for session in [host, guest]:
+		var stream := EnemyStream.new()
+		stream.host = HOST
+		stream.local_peer = session.steam.local_id
+		stream.checkpoint = run_id
+		stream._catalog = "delivery".sha256_text()
+		stream._expires = 5000
+		session.checkpoints.enemy_stream = stream
+		session.checkpoints.prepared_wave = run_id
+	var source: Reference = host.checkpoints.enemy_stream
+	var mirror: Reference = guest.checkpoints.enemy_stream
+	source._source = weakref(spawner)
+	source._epoch = "delivery epoch".sha256_text()
+	source.bullet_source = BulletBatch.new()
+	var damage := []
+	mirror.connect("contact_confirmed", self, "netp_record_contact", [damage])
+	host._poll_enemies(100)
+	assert(host.steam.sent_packets.front().send_type == Session.P2P_SEND_RELIABLE)
+	host.steam.deliver_to(guest.steam)
+	guest._read_packets(100)
+	assert(mirror.sequence == 1)
+	host.steam.reject_packets = true
+	host._poll_enemies(200)
+	assert(host.checkpoints.enemy_stream == source and host.steam.sent_packets.empty())
+	host.steam.reject_packets = false
+	source._pending_contacts[GUEST] = [str(GUEST), 1, 9, 4, 290]
+	host._poll_enemies(300)
+	var contact: Dictionary = host.steam.sent_packets.pop_front()
+	assert(contact.send_type == Session.P2P_SEND_RELIABLE)
+	host._poll_enemies(400)
+	assert(host.steam.sent_packets.front().send_type == Session.P2P_SEND_UNRELIABLE_NO_DELAY)
+	host.steam.deliver_to(guest.steam)
+	guest._read_packets(400)
+	assert(mirror.sequence == 1 and damage.empty())
+	assert(not mirror.receive_finish(HOST, source.finish_message(400), 400))
+	for _copy in range(2):
+		guest.steam.incoming.append({"remote_steam_id": HOST, "data": contact.data})
+	guest._read_packets(410)
+	assert(mirror.sequence == 3 and damage == [4])
+	for birth in range(1, 151):
+		source.bullet_source.rows.append([birth, 100, 100])
+	host._poll_enemies(500)
+	var large: Dictionary = host.steam.sent_packets.front()
+	assert(large.data.size() > Session.P2P_UNRELIABLE_LIMIT and large.send_type == Session.P2P_SEND_RELIABLE)
+	host.steam.deliver_to(guest.steam)
+	guest._read_packets(500)
+	assert(mirror.sequence == 5 and mirror.bullets.size() == 150)
+	source.bullet_source.rows.clear()
+	source._pending_drops = [[9, 100, 200, 3, 15, false]]
+	source._drop_count = 1
+	host._poll_enemies(600)
+	source._pending_consumables = [[1, 120, 220, 123456789]]
+	source._consumable_count = 1
+	host._poll_enemies(700)
+	assert(host.steam.sent_packets.size() == 2)
+	for packet in host.steam.sent_packets:
+		assert(packet.send_type == Session.P2P_SEND_RELIABLE)
+	host.steam.deliver_to(guest.steam)
+	guest._read_packets(700)
+	assert(mirror.sequence == 7 and mirror._drop_count == 1 and mirror._consumable_count == 1)
+	for stamp in [800, 900, 1000]:
+		host._poll_enemies(stamp)
+		var packet: Dictionary = host.steam.sent_packets.pop_front()
+		assert(packet.send_type == Session.P2P_SEND_UNRELIABLE_NO_DELAY)
+	host._poll_enemies(1100)
+	assert(host.steam.sent_packets.front().send_type == Session.P2P_SEND_RELIABLE)
+	host.steam.deliver_to(guest.steam)
+	guest._read_packets(1100)
+	assert(mirror.sequence == 11 and mirror.bullets.empty())
+	source.bullet_source.rows.append([151, 100, 100])
+	host._poll_enemies(1200)
+	assert(host.steam.sent_packets.front().send_type == Session.P2P_SEND_UNRELIABLE_NO_DELAY)
+	var finish: Dictionary = source.finish_message(1210)
+	for field in ["after_event", "consumables", "consumable_count"]:
+		var incomplete := finish.duplicate(true)
+		incomplete.erase(field)
+		assert(not mirror.receive_finish(HOST, incomplete, 1210))
+	var stale := finish.duplicate(true)
+	stale.sequence = 6
+	assert(not mirror.receive_finish(HOST, stale, 1210))
+	assert(mirror.receive_finish(HOST, finish, 1210) and mirror.sequence == 12)
+	host.steam.deliver_to(guest.steam)
+	guest._read_packets(1220)
+	assert(mirror.bullets.empty() and not mirror.receive_finish(HOST, finish, 1220))
+	host.steam.reject_packets = true
+	source._pending_contacts[GUEST] = [str(GUEST), 2, 10, 4, 1290]
+	host._poll_enemies(1300)
+	assert(host.checkpoints.enemy_stream == null and host.checkpoints.prepared_wave.empty())
+	guest.close_enemy_stream()
+	host.free()
+	guest.free()
+	spawner.free()
+	print("NetPotatoProbe: PASS native packet loss, event ordering, large frames, refresh and dropped final motion")
+	return true
 
 
 func find_pose(session: Node) -> Dictionary:

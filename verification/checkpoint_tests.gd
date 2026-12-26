@@ -840,7 +840,7 @@ func test_material_batches() -> void:
 		stream._expires = 10000
 		clock_events.clear()
 		stream.connect("wave_clock", self, "netp_record_clock")
-		var frame := {"type": EnemyStream.PACKET, "checkpoint": run_id, "catalog": stream._catalog,
+		var frame := {"type": EnemyStream.PACKET, "checkpoint": run_id, "catalog": stream._catalog, "after_event": 0,
 			"remaining_ms": 4000, "halfway": true,
 			"epoch": "material epoch".sha256_text(), "host_ms": 50000, "contacts": [], "sequence": 1, "rows": [], "bullets": [], "drop_count": 1, "drops": drops,
 			"consumable_count": 1, "consumables": consumables}
@@ -854,10 +854,12 @@ func test_material_batches() -> void:
 		assert(stream._drop_count == 1 and stream._received_births.has(1) and stream._consumable_count == 1 and stream._received_consumable_serials.has(1))
 		assert(not stream.receive(HOST, frame, 101) and stream._drop_count == 1)
 		var repeated := frame.duplicate(true)
+		repeated.after_event = 1
 		repeated.sequence = 2
 		repeated.host_ms += 100
 		assert(not stream.receive(HOST, repeated, 102) and stream.sequence == 1)
 		var next_frame := frame.duplicate(true)
+		next_frame.after_event = 1
 		next_frame.sequence = 2
 		next_frame.drop_count = 1
 		next_frame.drops = []
@@ -876,7 +878,7 @@ func test_material_batches() -> void:
 		stale.epoch = "old launch".sha256_text()
 		assert(not stream.receive(HOST, stale, 102))
 		assert(stream.receive(HOST, next_frame, 103))
-		var finish := {"type": EnemyStream.FINISH_PACKET, "checkpoint": run_id,
+		var finish := {"type": EnemyStream.FINISH_PACKET, "checkpoint": run_id, "after_event": 1,
 			"epoch": frame.epoch, "host_ms": 50100, "contacts": [], "sequence": 2, "halfway": true, "drop_count": 1, "drops": [], "consumable_count": 1, "consumables": []}
 		assert(stream.receive_finish(HOST, finish, 104))
 		assert(not stream.receive_finish(HOST, finish, 105))
@@ -890,7 +892,7 @@ func test_material_batches() -> void:
 	late_stream.sequence = 1
 	clock_events.clear()
 	late_stream.connect("wave_clock", self, "netp_record_clock")
-	var finish_with_last_drop := {"type": EnemyStream.FINISH_PACKET, "checkpoint": run_id,
+	var finish_with_last_drop := {"type": EnemyStream.FINISH_PACKET, "checkpoint": run_id, "after_event": 0,
 		"epoch": "last enemy".sha256_text(), "host_ms": 50000, "contacts": [], "sequence": 1, "halfway": true, "drop_count": 1, "drops": drops,
 		"consumable_count": 1, "consumables": consumables}
 	assert(late_stream.receive_finish(HOST, JSON.parse(JSON.print(finish_with_last_drop)).result, 100))

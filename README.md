@@ -84,7 +84,7 @@ Practice data lives in `user://Yoko-NetPotatoProbe/practice`, separately from va
 
 ## Compatibility and network behavior
 
-Version 0.4.26 uses protocol 6. All players need the same build, even when the protocol number matches. Finish any interrupted run on the original build before upgrading.
+Version 0.4.27 uses protocol 6. All players need the same build, even when the protocol number matches. Finish any interrupted run on the original build before upgrading.
 
 - **Before joining:** The guest requests lobby metadata and checks the protocol, game, Mod Loader and compatibility digest. Missing, timed-out or incompatible data stops the join.
 - **After joining:** Peers compare DLC, enabled content, mod IDs, versions and file digests in both directions. Protocol 6 hashes relative paths and file bytes for scripts, assemblies, scenes, resources, JSON and CFG files. Hidden entries and this mod's `verification/` directory are excluded. Even different line endings can matter. External settings and dynamically generated content are not exhaustively covered.
@@ -100,7 +100,9 @@ Only the host runs enemy AI and ordinary enemy bullets. It maps local `instance_
 
 Guest weapons can request hits against mirrored enemies. The host checks the target's spawn number before applying damage. For enemy contact and ordinary bullets, the host checks recent guest hit areas and retires a bullet on first contact. The affected guest applies armor, dodge and invincibility locally.
 
-This is separate from the Steam practice wave. The local two-process test covers a moving bullet, duplicate packets and damage to one guest. Fast shots can disappear between 100 ms snapshots. Special barrages, evolution puddles and native combat host migration are not covered.
+The host sends the first snapshot and every tenth snapshot after it reliably. It also uses reliable delivery for contact damage, materials, consumables, wave completion and packets over 1,200 bytes (including the room prefix). Other movement snapshots use no-delay delivery so that a lost position does not need to be retransmitted. Each snapshot identifies the last event it depends on. A guest discards movement that arrives before that event, but can finish the wave without the last movement update.
+
+This is separate from the Steam practice wave. The local two-process test deliberately skips a movement snapshot and checks bullet motion, duplicate packets and damage to one guest. It does not measure Steam latency. Fast shots can disappear between 100 ms snapshots. Special barrages, evolution puddles and native combat host migration are not covered.
 
 ### Continue with fewer players (development only)
 
@@ -142,10 +144,10 @@ Place the checkout at `mods-unpacked/Yoko-NetPotatoProbe` in a compatible Brotat
 Run the following from the repository root with PowerShell 7 in a clean checkout. Use the version in `manifest.json`:
 
 ```powershell
-./verification/build_test_package.ps1 -ReleaseTag v0.4.26
+./verification/build_test_package.ps1 -ReleaseTag v0.4.27
 ```
 
-The script writes the release ZIP and its SHA-256 file to `dist/`. Omit `-ReleaseTag` for a local `Yoko-NetPotatoProbe-0.4.26-test.zip`. The package root is `mods-unpacked/Yoko-NetPotatoProbe/`. The build checks each file against its source and refuses to overwrite an existing output.
+The script writes the release ZIP and its SHA-256 file to `dist/`. Omit `-ReleaseTag` for a local `Yoko-NetPotatoProbe-0.4.27-test.zip`. The package root is `mods-unpacked/Yoko-NetPotatoProbe/`. The build checks each file against its source and refuses to overwrite an existing output.
 
 The [release workflow](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/blob/main/.github/workflows/release.yml) checks the archive on pull requests without publishing. After a squash merge, push a `vX.Y.Z` tag on the merged commit matching `manifest.json`. GitHub Actions publishes the verified ZIP and checksum as a prerelease. Manual dispatch takes an existing tag. This script-only mod has no Godot import cache or compiled DLL; packaging does not run Brotato or Steam.
 

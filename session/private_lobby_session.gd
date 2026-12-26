@@ -475,9 +475,11 @@ func _poll_enemies(now: int) -> void:
 		players.prune(now)
 	var frame: Dictionary = checkpoints.enemy_stream.sample(now)
 	if not frame.empty():
-		var payload := JSON.print(frame)
+		var bytes := (str(lobby_id) + ":" + JSON.print(frame)).to_utf8()
+		var replaceable := NativeEnemyStream.replaceable(frame) and bytes.size() <= P2P_UNRELIABLE_LIMIT
+		var delivery := P2P_SEND_UNRELIABLE_NO_DELAY if replaceable else P2P_SEND_RELIABLE
 		for peer_id in checkpoints.peers:
-			if not send_payload(peer_id, payload):
+			if not _send_bytes(peer_id, bytes, delivery) and not replaceable:
 				fail_wave(checkpoints, "敌人和材料同步失败，请重新核对共同进度。")
 				return
 	if players != null and not checkpoints.enemy_stream.epoch().empty():
@@ -740,9 +742,12 @@ func _reject_peer(peer_id: int) -> void:
 
 
 func send_payload(peer_id: int, payload: String, send_type: int = P2P_SEND_RELIABLE) -> bool:
+	return _send_bytes(peer_id, (str(lobby_id) + ":" + payload).to_utf8(), send_type)
+
+
+func _send_bytes(peer_id: int, bytes: PoolByteArray, send_type: int) -> bool:
 	if not _is_lobby_member(peer_id) or _blocked(peer_id) or peer_id == steam.getSteamID():
 		return false
-	var bytes: PoolByteArray = (str(lobby_id) + ":" + payload).to_utf8()
 	if bytes.size() > P2P_PACKET_LIMIT:
 		emit_signal("session_error", "P2P message exceeds packet limit")
 		return false
