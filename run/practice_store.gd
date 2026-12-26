@@ -23,9 +23,13 @@ func _valid_state(state: Dictionary, barrier: String) -> bool:
 
 # ══════════════════════════════════════════ Methods ══════════════════════════════════════════ #
 
-func write_frame(sequence: int, base: String, run_id: String, frame: Dictionary) -> String:
+func write_frame(sequence: int, base: String, run_id: String, frame: Dictionary, expected_id: String = "") -> String:
 	var state := {"run": run_id, "frame": frame.duplicate(true)}
+	if not rules.valid(state.frame, team):
+		return ""
 	var digest := JSON.print(state, "", true).sha256_text()
+	if not expected_id.empty() and _summary({"sequence": sequence, "barrier": digest}).id != expected_id:
+		return ""
 	if base.empty():
 		var latest := 0
 		for entry in candidates():

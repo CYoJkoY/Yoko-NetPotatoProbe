@@ -11,6 +11,7 @@ const MAX_PLAYERS := 8
 const P2P_SEND_UNRELIABLE_NO_DELAY := 1
 const P2P_SEND_RELIABLE := 2
 const P2P_CHANNEL := 19
+const P2P_UNRELIABLE_LIMIT := 1200
 const P2P_PACKET_LIMIT := 262144
 const CompatibilityHandshake = preload("compatibility_handshake.gd")
 const CompatibilityManifest = preload("compatibility_manifest.gd")
@@ -92,8 +93,8 @@ func poll(now: int) -> void:
 		var payload: String = live.step(now, accepted)
 		if not payload.empty():
 			broadcast = live.player == live.host
-			var movement_only: bool = not broadcast and live.phase == "running" and not live.stalled(now)
-			var delivery := P2P_SEND_UNRELIABLE_NO_DELAY if movement_only else P2P_SEND_RELIABLE
+			var replaceable: bool = live.phase == "running" and not live.stalled(now)
+			var delivery := P2P_SEND_UNRELIABLE_NO_DELAY if replaceable else P2P_SEND_RELIABLE
 			for peer_id in accepted:
 				if str(peer_id) in live.present and (live.player == live.host or str(peer_id) == live.host):
 					if not send_payload(peer_id, payload, delivery):
@@ -682,8 +683,10 @@ func send_payload(peer_id: int, payload: String, send_type: int = P2P_SEND_RELIA
 		return false
 	var bytes: PoolByteArray = (str(lobby_id) + ":" + payload).to_utf8()
 	if bytes.size() > P2P_PACKET_LIMIT:
-		emit_signal("session_error", "P2P compatibility message exceeds packet limit")
+		emit_signal("session_error", "P2P message exceeds packet limit")
 		return false
+	if send_type == P2P_SEND_UNRELIABLE_NO_DELAY and bytes.size() > P2P_UNRELIABLE_LIMIT:
+		send_type = P2P_SEND_RELIABLE
 	return steam.sendP2PPacket(peer_id, bytes, send_type, P2P_CHANNEL)
 
 

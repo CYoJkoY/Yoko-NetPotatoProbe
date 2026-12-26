@@ -4,7 +4,7 @@ signal resume_failed(reason)
 
 const Exchange = preload("checkpoint_exchange.gd")
 const PracticeStore = preload("practice_store.gd")
-const PACKET := "practice_checkpoint_v1"
+const PACKET := "practice_checkpoint_v2"
 const INTERVAL := 60
 
 var exchange := Exchange.new()
@@ -68,8 +68,8 @@ func begin(session: Node, now: int, resume: bool) -> bool:
 	return true
 
 
-func _track_write(wave: Reference, request: String, checkpoint: String, now: int) -> void:
-	_saved_tick = wave.frame.tick
+func _track_write(wave: Reference, request: String, checkpoint: String, tick: int, now: int) -> void:
+	_saved_tick = tick
 	_next_tick = _saved_tick + INTERVAL
 	_pending = {"request": request, "id": checkpoint, "epoch": wave.epoch, "deadline": now + Exchange.TIMEOUT_MS, "waiting": exchange.peers.duplicate()}
 	notice = "本机已保存 %d 秒" % int(_saved_tick / float(PracticeStore.Wave.HZ))
@@ -140,10 +140,10 @@ func receive(session: Node, sender: int, packet: Dictionary, now: int) -> void:
 			return
 		_pending.clear()
 		var saved := ""
-		if body.get("digest") == JSON.print(wave.frame, "", true).sha256_text():
-			saved = disk.write_frame(int(body.sequence), body.base, wave.run_id, wave.frame)
+		if body.get("run") == wave.run_id and body.get("frame") is Dictionary:
+			saved = disk.write_frame(int(body.sequence), body.base, wave.run_id, body.frame, body.id)
 		if saved == body.id:
-			_track_write(wave, body.request, saved, now)
+			_track_write(wave, body.request, saved, int(body.frame.tick), now)
 		else:
 			notice = "本机保存失败"
 		session.send_payload(sender, JSON.print(_receipt("saved" if saved == body.id else "failed", body.request, body.id, term)))
@@ -186,8 +186,8 @@ func poll(session: Node, now: int, broadcast: bool) -> void:
 		notice = "本机保存失败"
 		return
 	var write := {"type": "write", "request": request, "id": saved, "context": disk.context_id(), "sequence": sequence,
-		"base": base, "digest": JSON.print(wave.frame, "", true).sha256_text()}
-	_track_write(wave, request, saved, now)
+		"base": base, "run": wave.run_id, "frame": wave.frame}
+	_track_write(wave, request, saved, wave.frame.tick, now)
 	if not _broadcast(session, {"type": PACKET, "epoch": wave.epoch, "body": write}):
 		_pending.clear()
 		notice = "部分保存请求未送达"

@@ -42,7 +42,8 @@ func netp_run_tests() -> void:
 	netp_test_input_cadence()
 	netp_test_disagreement()
 	netp_test_playback()
-	if completed != 13:
+	netp_test_replaceable_snapshot_transport()
+	if completed != 14:
 		quit(1)
 		return
 	print("NetPotatoProbe: END SIMULATION: live wave migration, combat and conflict checks passed")
@@ -79,6 +80,13 @@ func netp_drop(member: int) -> void:
 	members.erase(member)
 
 
+func netp_decode(packet: Dictionary) -> Dictionary:
+	var text: String = packet.data.get_string_from_utf8()
+	var prefix := str(ROOM) + ":"
+	assert(text.begins_with(prefix))
+	return JSON.parse(text.substr(prefix.length())).result
+
+
 func netp_pump(steps: int, omit_receiver: int = 0) -> void:
 	for _step in range(steps):
 		now += 50
@@ -89,10 +97,13 @@ func netp_pump(steps: int, omit_receiver: int = 0) -> void:
 			owner = client.steam.owner_id
 		for sender in members:
 			for packet in clients[sender].steam.sent_packets:
-				if members.size() == 2:
-					var payload = JSON.parse(packet.data.get_string_from_utf8()).result
-					if payload is Dictionary and payload.get("type") == Live.PACKET:
-						assert(packet.send_type == (Session.P2P_SEND_UNRELIABLE_NO_DELAY if payload.kind == "input" else Session.P2P_SEND_RELIABLE))
+				var payload := netp_decode(packet)
+				if payload.get("type") == Live.PACKET:
+					var transient: bool = payload.kind == "input" or (payload.kind == "state" and not clients[sender].live.rules.finished(payload.frame))
+					var immediate: bool = transient and packet.data.size() <= Session.P2P_UNRELIABLE_LIMIT
+					assert(packet.send_type == (Session.P2P_SEND_UNRELIABLE_NO_DELAY if immediate else Session.P2P_SEND_RELIABLE))
+				else:
+					assert(packet.send_type == Session.P2P_SEND_RELIABLE)
 				if packet.peer_id in members and packet.peer_id != omit_receiver:
 					clients[packet.peer_id].steam.incoming.append({"remote_steam_id": sender, "data": packet.data})
 			clients[sender].steam.sent_packets.clear()
@@ -302,6 +313,25 @@ func netp_test_input_clock() -> void:
 	var fresh = JSON.parse(guest.step(1500, [FIRST])).result
 	assert(fresh.number == 3 and guest.local_position(1525) == Wave.position(state.frame.players[team[1]]))
 	print("NetPotatoProbe: PASS 50s clock offset, stale, duplicate, reordered and lost input")
+	completed += 1
+
+
+func netp_test_replaceable_snapshot_transport() -> void:
+	var steam := SessionTests.FakeSteam.new()
+	steam.local_id = FIRST
+	steam.owner_id = FIRST
+	steam.members = [FIRST, FIRST + 1]
+	var session := Session.new()
+	assert(session.initialize(steam, SessionTests.new().sample_manifest()))
+	session.lobby_id = ROOM
+	var small := "x".repeat(Session.P2P_UNRELIABLE_LIMIT - str(ROOM).length() - 1)
+	assert(session.send_payload(FIRST + 1, small, Session.P2P_SEND_UNRELIABLE_NO_DELAY))
+	assert(steam.sent_packets.back().send_type == Session.P2P_SEND_UNRELIABLE_NO_DELAY)
+	assert(session.send_payload(FIRST + 1, small + "x", Session.P2P_SEND_UNRELIABLE_NO_DELAY))
+	assert(steam.sent_packets.back().send_type == Session.P2P_SEND_RELIABLE)
+	session.shutdown()
+	session.free()
+	print("NetPotatoProbe: PASS replaceable snapshot MTU fallback and reliable delivery")
 	completed += 1
 
 
