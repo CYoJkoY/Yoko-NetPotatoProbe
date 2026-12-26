@@ -339,8 +339,18 @@ func test_pooled_bullet(arena: Node) -> bool:
 	stream.collect_contacts(502, poses)
 	assert(stream._pending_contacts.size() == 1 and arena.is_in_pool(bullet))
 	assert(stream._pending_contacts.values()[0] == [str(GUEST), 1, 2, 2, 501])
+	assert(stream.bullet_source.sample().empty())
+	assert(spawn_bullet(arena, point, 0) == bullet)
+	stream.collect_contacts(503, {})
+	assert(stream.bullet_source.birth(bullet) == 3)
+	bullet.stop()
+	assert(spawn_bullet(arena, point + Vector2(20, 0), 0) == bullet)
+	var rows := stream.bullet_source.sample()
+	assert(rows.size() == 2 and rows[0][0] == 4 and rows[1] == [3, round(point.x), round(point.y)])
+	bullet.stop()
+	assert(stream.bullet_source.sample().empty() and stream._pending_contacts.size() == 1)
 	stream.close()
-	print("NetPotatoProbe: PASS pooled bullet rebirth, stale poses and one hit across seven overlapping guests")
+	print("NetPotatoProbe: PASS pooled bullet rebirth, short-lived visual, stale poses and one hit across seven overlapping guests")
 	return true
 
 

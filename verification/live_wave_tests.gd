@@ -36,7 +36,7 @@ func netp_run_tests() -> void:
 		if completed != count - 1:
 			quit(1)
 			return
-	for count in [2, 3, 8]:
+	for count in range(2, 9):
 		netp_test_rapid_rejoin(count)
 		if not members.empty():
 			quit(1)
@@ -48,7 +48,7 @@ func netp_run_tests() -> void:
 	netp_test_disagreement()
 	netp_test_playback()
 	netp_test_replaceable_snapshot_transport()
-	if completed != 17:
+	if completed != 3 * (8 - 2 + 1):
 		quit(1)
 		return
 	print("NetPotatoProbe: END SIMULATION: live wave migration, combat and conflict checks passed")

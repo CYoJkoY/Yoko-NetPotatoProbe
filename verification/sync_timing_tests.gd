@@ -53,11 +53,31 @@ func run_tests() -> void:
 	get_root().add_child(scene)
 	set_current_scene(scene)
 	yield(self, "idle_frame")
-	if not test_asymmetric_probe() or not test_contacts() or not test_full_roster() or not test_player_timeline() or not test_jitter_correction() or not test_cadence():
+	if not test_route_quality() or not test_asymmetric_probe() or not test_contacts() or not test_full_roster() or not test_player_timeline() or not test_jitter_correction() or not test_cadence():
 		quit(1)
 		return
 	print("NetPotatoProbe: PASS seven guest contacts, dead source, duplicate events, stale frames and render-rate independence; simulated transport")
 	quit(0)
+
+
+func test_route_quality() -> bool:
+	var probe := LinkProbe.new()
+	probe.observe_route("direct")
+	for stamp in [1000, 3000, 5000]:
+		probe.next_ping(stamp)
+		if stamp != 5000:
+			probe.receive({"type": "pong", "stamp": str(stamp)}, stamp + (40 if stamp == 1000 else 60))
+	probe.next_ping(11000)
+	assert(probe.timeout and probe.quality().misses == 1 and probe.quality().jitter == 20)
+	probe.observe_route("relay")
+	probe.receive({"type": "pong", "stamp": "11000"}, 11030)
+	assert(probe.quality().switching and probe.quality().samples == 0 and probe.rtt_ms == -1)
+	for stamp in range(13000, 41000, 2000):
+		probe.next_ping(stamp)
+		probe.receive({"type": "pong", "stamp": str(stamp)}, stamp + 30)
+	assert(not probe.quality().switching and probe.quality().samples == 12 and probe.quality().jitter == 0)
+	print("NetPotatoProbe: PASS route reset, stale pong, bounded jitter and probe timeout window")
+	return true
 
 
 func record_hit(damage: int) -> void:

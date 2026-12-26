@@ -341,19 +341,20 @@ func sample(now: int) -> Dictionary:
 
 
 func collect_contacts(now: int, poses: Dictionary) -> void:
-	if _source == null or _finished or poses.empty():
+	if _source == null or _finished:
 		return
+	var spawner = _source.get_ref()
+	if not is_instance_valid(spawner) or not spawner.is_inside_tree() or spawner.is_queued_for_deletion() or spawner.get_tree().paused:
+		return
+	var projectiles := bullet_source.active()
 	var active := {}
 	for peer_id in poses:
 		if not _pending_contacts.has(peer_id) and now < poses[peer_id].get("contact_until", 0):
 			active[peer_id] = poses[peer_id]
 	if active.empty():
 		return
-	var spawner = _source.get_ref()
-	if not is_instance_valid(spawner) or not spawner.is_inside_tree() or spawner.is_queued_for_deletion() or spawner.get_tree().paused:
-		return
 	var target_count := _pending_contacts.size() + active.size()
-	for bullet in bullet_source.active():
+	for bullet in projectiles:
 		var power: int = bullet.get_damage()
 		if power > 0 and power <= MAX_DAMAGE:
 			_collect_contacts(bullet._hitbox._collision, bullet_source.birth(bullet), power, active, now, bullet)
