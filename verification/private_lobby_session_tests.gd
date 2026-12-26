@@ -140,6 +140,7 @@ func _initialize() -> void:
 	netp_test_platform_identity()
 	netp_test_private_room_is_required()
 	netp_test_room_key()
+	netp_test_invitation_codes()
 	netp_test_compatible_peer_completes_both_directions()
 	netp_test_probe_timeout_and_recovery()
 	netp_test_incompatible_peer_is_removed_by_owner()
@@ -360,6 +361,41 @@ func netp_test_room_key() -> void:
 	print("NetPotatoProbe: room key preflight, recheck, challenge binding and cleanup passed")
 
 
+func netp_test_invitation_codes() -> void:
+	var code := PrivateLobbySession.InvitationCode.steam(700, 76561198000000001, RoomKey.generate())
+	var decoded := PrivateLobbySession.InvitationCode.decode(code)
+	assert(decoded.transport == PrivateLobbySession.InvitationCode.STEAM)
+	assert(decoded.room == 700 and decoded.owner == 76561198000000001 and RoomKey.valid(decoded.secret))
+	assert(PrivateLobbySession.InvitationCode.decode(code, int(decoded.expires_at)).empty())
+	assert(PrivateLobbySession.InvitationCode.decode(code, int(decoded.expires_at) - PrivateLobbySession.InvitationCode.VALIDITY_SECONDS - 1).empty())
+	var lan_key := RoomKey.generate()
+	var lan_code := PrivateLobbySession.InvitationCode.lan("192.168.1.20", lan_key)
+	decoded = PrivateLobbySession.InvitationCode.decode(lan_code)
+	assert(decoded.transport == PrivateLobbySession.InvitationCode.LAN)
+	assert(decoded.address == "192.168.1.20" and decoded.port == 27462 and decoded.secret == lan_key)
+	assert(PrivateLobbySession.InvitationCode.decode(lan_code, int(decoded.expires_at)).empty())
+	for malformed in ["", "NP2." + code, code + "!", PrivateLobbySession.InvitationCode.lan("127.0.0.1", lan_key), PrivateLobbySession.InvitationCode.lan("8.8.8.8", lan_key), PrivateLobbySession.InvitationCode.lan("10.0.0.1", lan_key, 1234)]:
+		assert(PrivateLobbySession.InvitationCode.decode(malformed).empty())
+	var steam := FakeSteam.new()
+	steam.owner_id = 76561198000000001
+	var session := PrivateLobbySession.new()
+	assert(session.initialize(steam, sample_manifest()))
+	assert(session.join_invitation_code(lan_code) == "这是 LAN 口令，请切换到 LAN 模式。")
+	var direct := PrivateLobbySession.InvitationCode.steam(700, steam.owner_id, RoomKey.generate())
+	var direct_fields: Dictionary = PrivateLobbySession.InvitationCode.decode(direct)
+	steam.metadata[session.STAMP_KEY] = session.CompatibilityManifest.lobby_stamp(sample_manifest())
+	steam.metadata[RoomKey.METADATA] = RoomKey.stamp(direct_fields.secret, 700)
+	assert(session.join_invitation_code(direct).empty())
+	assert(steam.requested_room == 700 and session.checking_lobby_id == 700)
+	steam.deliver_lobby_update(700)
+	assert(steam.joined == 700)
+	session.leave_room()
+	assert(not direct_fields.secret in JSON.print(session.room_status()))
+	session.shutdown()
+	session.free()
+	print("NetPotatoProbe: Steam/LAN invitation parsing and direct private join preflight passed")
+
+
 func netp_test_invitation_is_opt_in() -> void:
 	var steam := FakeSteam.new()
 	var session := PrivateLobbySession.new()
@@ -496,6 +532,33 @@ func netp_test_lobby_panel() -> void:
 	session.on_lobby_created(1, 700)
 	panel.refresh()
 	assert(layout.get_node("Actions/Invite").visible)
+	assert(layout.get_node("CopyInvitation").visible)
+	panel.on_copy_invitation_pressed()
+	var copied_code: String = OS.clipboard
+	assert(PrivateLobbySession.InvitationCode.decode(copied_code).transport == PrivateLobbySession.InvitationCode.STEAM)
+	session.leave_room()
+	assert(session.room_status().phase == "idle")
+	var copied_fields: Dictionary = PrivateLobbySession.InvitationCode.decode(copied_code)
+	steam.local_id = peer_id
+	steam.metadata[session.STAMP_KEY] = session.CompatibilityManifest.lobby_stamp(sample_manifest())
+	steam.metadata[RoomKey.METADATA] = RoomKey.stamp(copied_fields.secret, 700)
+	layout.get_node("InvitationCode").text = "NP1.invalid"
+	panel.on_join_invitation_pressed()
+	assert(layout.get_node("InvitationCode").text.empty() and session.room_status().phase == "idle")
+	layout.get_node("InvitationCode").text = copied_code
+	panel.on_join_invitation_pressed()
+	assert(steam.requested_room == 700 and session.room_status().phase == "checking")
+	session.leave_room()
+	steam.requested_room = 0
+	layout.get_node("InvitationCode").clear()
+	OS.clipboard = copied_code
+	panel.on_join_invitation_pressed()
+	assert(steam.requested_room == 700 and OS.clipboard.empty())
+	session.leave_room()
+	steam.requested_room = 0
+	steam.local_id = steam.owner_id
+	panel.on_create_pressed()
+	session.on_lobby_created(1, 700)
 	panel.on_key_visibility(true)
 	assert(layout.get_node("OwnerKey/Value").text == session.owner_key())
 	panel.on_key_visibility(false)

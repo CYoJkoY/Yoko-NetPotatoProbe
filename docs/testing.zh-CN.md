@@ -1,12 +1,12 @@
-# NetPotatoProbe 0.4.29 本地测试记录
+# NetPotatoProbe 0.4.31 本地测试记录
 
 本文记录开发版测试包与原版场景的验证流程。GitHub 发布包的文件名和启动方式请以 [英文安装说明](../README.md) 为准。下文中的旧版摘要不适用于 GitHub 发布包。
 
-0.4.29 是**私人联机测试版，不是完整联机模式**。Steam 私人房间和私人 LAN 是两种分开的传输方式；两者都提供兼容清单检查和合作练习入口。Steam 跨机 P2P、真实 NAT 打洞、线路优选和物理局域网仍未验证。请所有参与者使用同一份包，不与旧版混用或跨版续局。
+0.4.31 是**私人联机测试版，不是完整联机模式**。Steam 私人房间和私人 LAN 是两种分开的传输方式；两者都提供兼容清单检查和合作练习入口。Steam 跨机 P2P、真实 NAT 打洞、线路优选和物理局域网仍未验证。请所有参与者使用同一份包，不与旧版混用或跨版续局。
 
 ## 私人局域网实验
 
-主菜单点「在线联机」后，如 ENet 可用，可在大厅顶部选择「LAN · 私人局域网」。房主点「创建 LAN 房间」，将显示的本机私网 IPv4 与房间密钥通过你信任的私有渠道发给来宾。来宾选择 LAN，输入房主 IPv4 和密钥，再点「连接 LAN 房间」。不会公开列房或广播发现。只允许 RFC1918 私网 IPv4，默认 UDP 端口为 `27462`。两边必须使用相同游戏、Mod Loader、DLC、启用内容和 Mod 文件清单。
+主菜单点「在线联机」后，如 ENet 可用，可在大厅顶部选择「LAN · 私人局域网」。房主点「创建 LAN 房间」，再点「复制私人邀请口令」并私下发送。来宾选择 LAN，把口令粘贴到邀请框或直接点「从剪贴板加入」。不会公开列房或广播发现。口令包含 RFC1918 私网 IPv4 地址，默认 UDP 端口为 `27462`。两边必须使用相同游戏、Mod Loader、DLC、启用内容和 Mod 文件清单。旧地址/密钥字段仍可用作备用。
 
 LAN 使用房主转发的星型连接；房主退出会结束会话，不支持 LAN 主机无缝迁移。游戏数据没有加密，密钥握手只核对双方持有同一密钥，不等于加密或身份认证。需要自行允许 Brotato 的 UDP 流量通过系统防火墙；无线客户端隔离、VLAN、多个网卡等条件可能阻止连接。当前双进程自动测试在同一台电脑的 loopback 上运行，不等同于两台电脑的 LAN 验收。
 
@@ -224,6 +224,7 @@ Mod 不把密钥原文写入磁盘、日志、大厅元数据或 P2P 消息，�
 - 正式版独立程序集测试（开发源码 `verification/steam_assembly_smoke.gd`）：将 `NetPotatoAssemblyProbe.cs.txt` 按 `net472` 引用工程 Release 的 `GodotSharp.dll` 编译为 `NetPotatoAssemblyProbe.dll`。将改后缀为 `.cs` 的源文件与 DLL 放入独立 ZIP 内的 `mods-unpacked/Yoko-NetPotatoProbe/verification/`，沿用单机验包参数，替换脚本、ZIP 和摘要。实测内置 `Analytics` C# 服务可用，两个文件均已挂载，但 `load()` 后不能实例化，正式版报告找不到类。仅说明挂载 ZIP 不会自动加载该 DLL，不排除其他受支持的加载机制。测试类和 DLL 不随联机测试包分发。
 - 源码中的 `verification/compatibility_manifest_tests.gd` 与 `verification/private_lobby_session_tests.gd` 是开发版 MainLoop 测试。覆盖清单比较、2–8 个模拟成员的双向握手、延迟与超时恢复、移除标记、原房主重新验证后归还管理权以及双机测试消息流程。检查输出中没有 `SCRIPT ERROR`，不能只看退出码。
 - `verification/lobby_ui_tests.gd` 使用本地 Mod Loader、模拟主菜单节点、原版主题和模拟 Steam。检查快捷键范围、八人列表尺寸、练习场显示、返回管理和关闭退房，不证明正式版键盘输入或跨机通信。
+- `verification/private_lobby_session_tests.gd` 覆盖 `NP1.` Steam/LAN 邀请口令的格式边界、24 小时有效期、Steam 私房兼容性与密钥预检、面板复制、粘贴加入和剪贴板直接加入。口令使用 Base64 编码而非加密；该测试使用模拟 Steam，不证明跨机邀请或实体 LAN 可达性。
 - `--no-window --disable-mods --script res://mods-unpacked/Yoko-NetPotatoProbe/verification/live_wave_tests.gd` 使用真实游戏资源与内存消息队列，逐一模拟 2–8 人。覆盖单边连接失败后重验、移动隔离、部分输入确认、断流校正、时钟相差 50 秒、伤害和材料、部分副本落后、两次主机接替、原房主回归、坏帧拒绝与同帧冲突暂停。成功标记为 `END SIMULATION: live wave migration, combat and conflict checks passed`，不是 Steam 网络验收。
 - `live_wave_tests.gd` 和 `sync_timing_tests.gd` 分别模拟 30、60、144 FPS，检查练习输入每秒 20 次、原版战斗敌人与队友位置五秒各采样 50 次。正常帧间隔的余量计入下次调度，长卡顿后不突发补包。这是本机调度测试，不代表对端每秒实际收到相同数量的包。
 

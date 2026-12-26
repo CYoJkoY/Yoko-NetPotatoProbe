@@ -29,7 +29,7 @@ Non-friend invitation delivery, cross-machine P2P traffic, route comparison, rea
 
 ## Private LAN mode (experimental)
 
-The lobby offers a separate LAN transport when its socket can be opened. The room owner shares a private IPv4 address and the room key out of band; guests enter both in the LAN panel. LAN is limited to RFC1918 IPv4 addresses and UDP port `27462`. It is not publicly listed and does not use broadcast discovery. The same compatibility manifest check runs before a guest is admitted. A joining client must use the same game, loader, DLC, enabled content and Mod files.
+The lobby offers a separate LAN transport when its socket can be opened. After creating a room, the owner can copy one private invitation code; a guest pastes it and selects **Join invitation**. The code carries the private IPv4 endpoint and room secret, so anyone who receives it can attempt to join while the room is open. LAN is limited to RFC1918 IPv4 addresses and UDP port `27462`. It is not publicly listed and does not use broadcast discovery. The same compatibility manifest check runs before a guest is admitted. A joining client must use the same game, loader, DLC, enabled content and Mod files. Manual address/key entry remains available as a fallback.
 
 LAN uses a host-relayed ENet star topology. It has no Internet NAT traversal, no seamless LAN host migration, and no encryption of gameplay packets. The room key is challenge-checked but must be shared privately; this handshake is not a substitute for transport encryption. Windows Firewall, Wi-Fi client isolation, VLAN routing and multiple network adapters can prevent connections. The host must remain online for the LAN session. The LAN identity is local to the installation, not an authenticated Steam identity.
 
@@ -112,14 +112,13 @@ This isolated launch disables other mods. It tests the packaged mod and the game
 
 ### 3. Invite a player
 
-Exchange your **17-digit SteamID64** values privately. Use the ID shown on the panel, not a nickname, friend code, account password or login code. Before joining, the action row shows **Create** on the left and **Wait** on the right. Once a room exists, the owner's first two buttons change to **Invite** and **Remove**.
+Before joining, the action row shows room creation and invitation controls. The owner can share a single invitation code rather than exchanging SteamID64 and a separate room key. The code identifies the private lobby and carries its room key; it does not make the room public.
 
-1. **Owner:** Select **Create**. Hold the reveal button above the action row and privately send the 32-character room key to your guest.
-2. **Guest:** Enter the owner's SteamID64 in the first field and the room key in the masked field. Select **Wait** and tell the owner you are ready.
-3. **Owner:** Enter the guest's SteamID64 and select **Invite**. The guest must be listening for this owner before the invitation is sent.
-4. **Both:** Wait for mutual verification and a round-trip reading for the other player. A sent invitation or a name in the room is not enough. Repeat for each guest before starting.
+1. **Owner:** Select **Create**, then select **Copy private invitation code** and send the clipboard contents privately.
+2. **Guest:** Paste the code into the invitation field or leave it empty and select **Join from clipboard**. Steam lobby metadata and the room key are checked before joining; LAN codes connect to the encoded private IPv4 endpoint.
+3. **Both:** Wait for mutual compatibility verification and a round-trip reading for the other player. Repeat with each guest before starting. Manual SteamID64/key fields and the platform invitation button remain available as fallbacks.
 
-The key alone cannot join a room. The mod requests a private Steam lobby and uses a fresh random key for each room. It stores a room-bound verification value in lobby metadata and checks possession of the key with a challenge. The mod does not write the plain key to logs, checkpoints or lobby metadata. Avoid sharing screenshots of the key or unredacted logs.
+Invitation codes use a versioned `NP1.` representation, expire after 24 hours, and are **encoded, not encrypted**. Treat a code like a bearer credential: anyone who receives it can try to join that room while it remains valid and the room is open. The code is not stored by the Mod, and parsing clears its input field after use. The Mod does not write the plain key to logs, checkpoints or lobby metadata. Avoid sharing screenshots of the code or unredacted logs. Closing the room invalidates its room-bound key; copy a fresh code for each new room.
 
 ### 4. Play or resume
 
@@ -148,7 +147,7 @@ Practice data lives in `user://Yoko-NetPotatoProbe/practice`, separately from va
 
 ## Compatibility and network behavior
 
-Version 0.4.29 uses protocol 6. All players need the same build, even when the protocol number matches. Finish any interrupted run on the original build before upgrading.
+Version 0.4.30 uses protocol 6. All players need the same build, even when the protocol number matches. Finish any interrupted run on the original build before upgrading.
 
 - **Before joining:** The guest requests lobby metadata and checks the protocol, game, Mod Loader and compatibility digest. Missing, timed-out or incompatible data stops the join.
 - **After joining:** Peers compare DLC, enabled content, mod IDs, versions and file digests in both directions. Protocol 6 hashes relative paths and file bytes for scripts, assemblies, scenes, resources, JSON and CFG files. Hidden entries and this mod's `verification/` directory are excluded. Even different line endings can matter. External settings and dynamically generated content are not exhaustively covered.
@@ -210,10 +209,10 @@ Place the checkout at `mods-unpacked/Yoko-NetPotatoProbe` in a compatible Brotat
 Run the following from the repository root with PowerShell 7 in a clean checkout. Use the version in `manifest.json`:
 
 ```powershell
-./verification/build_test_package.ps1 -ReleaseTag v0.4.29
+./verification/build_test_package.ps1 -ReleaseTag v0.4.31
 ```
 
-The script writes the release ZIP and its SHA-256 file to `dist/`. Omit `-ReleaseTag` for a local `Yoko-NetPotatoProbe-0.4.29-test.zip`. The package root is `mods-unpacked/Yoko-NetPotatoProbe/`. The build checks each file against its source and refuses to overwrite an existing output.
+The script writes the release ZIP and its SHA-256 file to `dist/`. Omit `-ReleaseTag` for a local `Yoko-NetPotatoProbe-0.4.31-test.zip`. The package root is `mods-unpacked/Yoko-NetPotatoProbe/`. The build checks each file against its source and refuses to overwrite an existing output.
 
 The [release workflow](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/blob/main/.github/workflows/release.yml) checks the archive on pull requests without publishing. After a squash merge, push a `vX.Y.Z` tag on the merged commit matching `manifest.json`. GitHub Actions publishes the verified ZIP and checksum as a prerelease. Manual dispatch takes an existing tag. This script-only mod has no Godot import cache or compiled DLL; packaging does not run Brotato or Steam.
 

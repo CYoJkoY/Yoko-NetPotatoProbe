@@ -53,6 +53,14 @@ rect_min_size = Vector2( 0, 54 )
 secret = true
 placeholder_text = "来宾输入房主私发的 32 位房间密钥"
 
+[node name="InvitationCode" type="LineEdit" parent="Padding/Layout"]
+rect_min_size = Vector2( 0, 54 )
+placeholder_text = "粘贴私人邀请口令，然后点击一键加入"
+
+[node name="CopyInvitation" type="Button" parent="Padding/Layout"]
+visible = false
+text = "复制私人邀请口令"
+
 [node name="OwnerKey" type="HBoxContainer" parent="Padding/Layout"]
 visible = false
 custom_constants/separation = 14
@@ -71,8 +79,13 @@ size_flags_horizontal = 3
 text = "创建私人房间"
 
 [node name="Wait" type="Button" parent="Padding/Layout/Actions"]
+visible = false
 size_flags_horizontal = 3
 text = "等待此人邀请"
+
+[node name="JoinInvitation" type="Button" parent="Padding/Layout/Actions"]
+size_flags_horizontal = 3
+text = "从剪贴板加入"
 
 [node name="Invite" type="Button" parent="Padding/Layout/Actions"]
 size_flags_horizontal = 3
@@ -133,6 +146,8 @@ text = "关闭"
 [connection signal="focus_exited" from="Padding/Layout/OwnerKey/Reveal" to="." method="on_key_visibility" binds= [ false ]]
 [connection signal="pressed" from="Padding/Layout/Actions/Create" to="." method="on_create_pressed"]
 [connection signal="pressed" from="Padding/Layout/Actions/Wait" to="." method="on_wait_pressed"]
+[connection signal="pressed" from="Padding/Layout/Actions/JoinInvitation" to="." method="on_join_invitation_pressed"]
+[connection signal="pressed" from="Padding/Layout/CopyInvitation" to="." method="on_copy_invitation_pressed"]
 [connection signal="pressed" from="Padding/Layout/Actions/Invite" to="." method="on_invite_pressed"]
 [connection signal="pressed" from="Padding/Layout/Actions/Remove" to="." method="on_remove_pressed"]
 [connection signal="pressed" from="Padding/Layout/Actions/Practice" to="." method="on_practice_pressed"]

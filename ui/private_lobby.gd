@@ -108,6 +108,12 @@ func refresh() -> void:
 	layout.get_node("Identity").text = ("本机 LAN 身份：%s" % state.local_id) if session.lan != null else ("我的 SteamID64：%s" % state.local_id)
 	layout.get_node("Actions/Create").visible = idle
 	layout.get_node("Actions/Wait").visible = idle
+	layout.get_node("Actions/JoinInvitation").visible = idle
+	layout.get_node("Actions/JoinInvitation").text = "从剪贴板加入"
+	layout.get_node("InvitationCode").visible = idle
+	layout.get_node("InvitationCode").placeholder_text = "可粘贴到此处，也可点“从剪贴板加入”"
+	layout.get_node("CopyInvitation").visible = state.owner and not in_arena and (session.lan != null or not session.invitation_code().empty())
+	layout.get_node("CopyInvitation").text = "复制私人邀请口令"
 	layout.get_node("Actions/Invite").visible = state.owner and not in_arena and session.lan == null
 	layout.get_node("Actions/Remove").visible = state.owner and not in_arena
 	layout.get_node("Peer").visible = idle or (state.owner and not in_arena)
@@ -137,9 +143,9 @@ func refresh() -> void:
 		layout.get_node("Phase").text = PHASES[state.phase]
 		if session.lan != null:
 			layout.get_node("Phase").text = "正在连接并校验 LAN 房间" if state.phase == "joining" else PHASES[state.phase]
-			set_member_notice("LAN 房主：私下分享本机 IPv4 地址和密钥。\nLAN 来宾：输入房主私网 IPv4 与密钥后连接。仅允许 RFC1918 私网地址。")
+			set_member_notice("LAN 房主：复制私人邀请口令后发给受邀玩家。\nLAN 来宾：粘贴口令并一键加入；仅允许 RFC1918 私网地址。")
 		else:
-			set_member_notice("房主：建房后私发密钥，等来宾准备好再邀请。\n来宾：填写房主 ID 和密钥，点击等待邀请。")
+			set_member_notice("房主：创建后复制私人邀请口令。\n来宾：粘贴口令并一键加入；旧版手工字段仍可作为备用。")
 		return
 	clear_member_rows()
 	for member in state.members:
@@ -275,6 +281,27 @@ func on_create_pressed() -> void:
 			if session.LanTransport.private_address(address) and address != "127.0.0.1":
 				addresses.append(address)
 		$Padding/Layout/Notice.text = "LAN 地址：%s · UDP 27462。仅向受邀玩家分享地址与密钥。" % addresses.join(" / ")
+	refresh()
+
+
+func on_copy_invitation_pressed() -> void:
+	var code: String = session.invitation_code()
+	if code.empty():
+		$Padding/Layout/Notice.text = "没有可分享的 LAN 私网 IPv4 地址，或房间尚未准备好。请检查网络连接后重试。"
+		return
+	OS.clipboard = code
+	$Padding/Layout/Notice.text = "私人邀请口令已复制。口令是可转发的入房凭证，请只发送给受邀玩家。"
+
+
+func on_join_invitation_pressed() -> void:
+	var code: String = $Padding/Layout/InvitationCode.text.strip_edges()
+	if code.empty():
+		code = OS.clipboard.strip_edges()
+	var reason: String = session.join_invitation_code(code)
+	$Padding/Layout/InvitationCode.clear()
+	$Padding/Layout/Notice.text = "" if reason.empty() else reason
+	if reason.empty():
+		OS.clipboard = ""
 	refresh()
 
 

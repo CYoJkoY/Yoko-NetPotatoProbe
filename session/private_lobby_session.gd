@@ -16,6 +16,7 @@ const P2P_PACKET_LIMIT := 262144
 const CompatibilityHandshake = preload("compatibility_handshake.gd")
 const CompatibilityManifest = preload("compatibility_manifest.gd")
 const RoomKey = preload("room_key.gd")
+const InvitationCode = preload("invitation_code.gd")
 const LinkProbe = preload("link_probe.gd")
 const RouteObservation = preload("route_observation.gd")
 const LanTransport = preload("lan_transport.gd")
@@ -293,6 +294,43 @@ func diagnostic_status(status: Dictionary) -> String:
 
 func owner_key() -> String:
 	return _room_key if is_room_owner() else ""
+
+
+func invitation_code() -> String:
+	if not is_room_owner() or _room_key.empty():
+		return ""
+	if lan != null:
+		var addresses := []
+		for address in IP.get_local_addresses():
+			if InvitationCode._valid_address(address) and address != "127.0.0.1":
+				addresses.append(address)
+		if addresses.empty():
+			return ""
+		addresses.sort()
+		return InvitationCode.lan(addresses[0], _room_key)
+	return InvitationCode.steam(lobby_id, local_player_id(), _room_key)
+
+
+func join_invitation_code(value: String) -> String:
+	var invitation := InvitationCode.decode(value.strip_edges())
+	if invitation.empty():
+		return "邀请口令无效或已损坏。"
+	if invitation.transport == InvitationCode.LAN:
+		if lan == null:
+			return "这是 LAN 口令，请切换到 LAN 模式。"
+		return "" if join_lan(invitation.address, invitation.secret) else "无法连接 LAN 房间，请确认房主在线且口令未失效。"
+	if lan != null:
+		return "这是 Steam 口令，请切换到 Steam 模式。"
+	if not _idle_session() or invitation.owner == local_player_id():
+		return "当前无法加入该 Steam 房间。"
+	_room_key = invitation.secret
+	invited_by = invitation.owner
+	checking_lobby_id = invitation.room
+	check_deadline = OS.get_ticks_msec() + PREFLIGHT_MS
+	if not steam.requestLobbyData(invitation.room):
+		_fail_preflight("Steam 无法读取该私人房间，请重新复制口令。")
+		return "Steam 无法读取该私人房间，请重新复制口令。"
+	return ""
 
 
 func wait_for_invite(owner_id: int, secret: String) -> bool:
@@ -964,7 +1002,7 @@ func on_lobby_data_update(success: int, room: int, member: int) -> void:
 	if checking_lobby_id <= 0 or room != checking_lobby_id or member != room:
 		return
 	if success != 1 or OS.get_ticks_msec() >= check_deadline:
-		_fail_preflight("无法读取私人房间信息，请重新等待邀请。")
+		_fail_preflight("无法读取私人房间信息，请重新复制口令或等待房主邀请。")
 		return
 	var mismatch := CompatibilityManifest.lobby_mismatch(local_manifest, steam.getLobbyData(room, STAMP_KEY))
 	if not mismatch.empty():
@@ -974,7 +1012,7 @@ func on_lobby_data_update(success: int, room: int, member: int) -> void:
 		_fail_preflight("你已被清退出此房间。")
 		return
 	if not RoomKey.matches(RoomKey.stamp(_room_key, room), steam.getLobbyData(room, RoomKey.METADATA)):
-		_fail_preflight("房间密钥不匹配，请确认后重新等待邀请。")
+		_fail_preflight("邀请口令已失效或房间不匹配，请向房主索取新口令。")
 		return
 	checking_lobby_id = 0
 	check_deadline = 0
