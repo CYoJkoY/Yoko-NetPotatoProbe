@@ -80,7 +80,7 @@ func hud(now: int) -> String:
 		return "等待房间确认接替主机"
 	if live.phase == "conflict":
 		return "副本不一致，已暂停练习"
-	if live.phase in ["collecting", "confirming"]:
+	if live.phase in ["reattaching", "collecting", "confirming"]:
 		return "正在同步战场，等待成员确认"
 	if live.stalled(now):
 		return "正在等待主机响应，暂不切换主机"

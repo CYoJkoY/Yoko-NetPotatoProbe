@@ -58,6 +58,7 @@ var recovery: Reference
 var shop_barrier: Reference
 var practice_folder := "user://Yoko-NetPotatoProbe/practice"
 var _description := ""
+var _next_reattach := 0
 var _room_key := ""
 
 
@@ -283,7 +284,7 @@ func _refresh_members(now: int) -> void:
 		next_owner_attempt = now + 3000
 		if not steam.setLobbyOwner(lobby_id, creator_id):
 			emit_signal("session_error", "Could not restore room ownership")
-	_refresh_wave()
+	_refresh_wave(now)
 
 
 func is_room_owner() -> bool:
@@ -351,7 +352,7 @@ func _launch_wave(identity: String, team: Array, restored: Dictionary) -> bool:
 	var local_id := str(steam.getSteamID())
 	var description := LiveWave.descriptor(identity, 1, local_id, team)
 	var wave := LiveWave.new()
-	if not wave.accept(description, local_id):
+	if not wave.accept(description, local_id, true):
 		return false
 	if not restored.empty():
 		if not wave.rules.valid(restored, team) or wave.rules.finished(restored):
@@ -365,7 +366,7 @@ func _launch_wave(identity: String, team: Array, restored: Dictionary) -> bool:
 	return true
 
 
-func _refresh_wave() -> void:
+func _refresh_wave(now: int) -> void:
 	if checkpoints != null and checkpoints.enemy_stream != null:
 		return
 	var description: String = steam.getLobbyData(lobby_id, LiveWave.KEY)
@@ -384,13 +385,29 @@ func _refresh_wave() -> void:
 		if _is_lobby_member(int(member)) and not _blocked(int(member)):
 			present.append(member)
 	live.set_present(present)
-	if live.host in present or not is_room_owner() or description != _description or present.empty():
+	if description != _description or present.empty():
+		return
+	if live.phase == "reattaching":
+		var owner: int = steam.getLobbyOwner(lobby_id)
+		if owner == steam.getSteamID():
+			_advance_wave_term(local_id)
+		elif owner in compatible_peers() and now >= _next_reattach:
+			_next_reattach = now + 1000
+			send_payload(owner, JSON.print({"type": LiveWave.PACKET, "kind": "reattach", "run": live.run_id, "epoch": live.epoch}))
+		return
+	if live.host in present or not is_room_owner():
 		return
 	var successor: String = present[0]
 	if successor != local_id and not int(successor) in compatible_peers():
 		return
+	_advance_wave_term(successor)
+
+
+func _advance_wave_term(successor: String) -> void:
+	if not is_room_owner() or not successor in live.present or steam.getLobbyData(lobby_id, LiveWave.KEY) != _description:
+		return
 	var next := LiveWave.descriptor(live.run_id, live.epoch + 1, successor, live.team)
-	if steam.setLobbyData(lobby_id, LiveWave.KEY, next) and live.accept(next, local_id):
+	if steam.setLobbyData(lobby_id, LiveWave.KEY, next) and live.accept(next, live.player):
 		_description = next
 
 
@@ -537,6 +554,7 @@ func leave_room() -> void:
 	recovery = null
 	live = null
 	_description = ""
+	_next_reattach = 0
 	if creating or pending_lobby_id > 0:
 		cancelling = true
 		return
@@ -610,7 +628,11 @@ func _handle_payload(peer_id: int, payload: String, now: int = 0) -> void:
 		return
 	if message.get("type") == LiveWave.PACKET:
 		if live != null and state.local_accepted_remote and state.remote_accepted_local and _is_lobby_member(peer_id) and not _blocked(peer_id):
-			live.receive(str(peer_id), message, now, state.probe)
+			if message.get("kind") == "reattach":
+				if str(peer_id) == live.host and message.get("run") == live.run_id and message.get("epoch") == live.epoch:
+					_advance_wave_term(live.host)
+			else:
+				live.receive(str(peer_id), message, now, state.probe)
 		return
 	if message.get("type") in [CheckpointExchange.REQUEST, CheckpointExchange.RESPONSE]:
 		if _checkpoint_roster_valid() and (checkpoints.enemy_stream == null or message.type == CheckpointExchange.REQUEST):
@@ -643,10 +665,18 @@ func _handle_payload(peer_id: int, payload: String, now: int = 0) -> void:
 		var proof := RoomKey.proof(_room_key, lobby_id, steam.getSteamID(), peer_id, message.challenge, evaluation.accepted)
 		if proof.empty():
 			return
+		var reconnect: bool = evaluation.accepted and state.has("remote_challenge") and state.remote_challenge != message.challenge
+		if reconnect:
+			state.probe = LinkProbe.new()
+			state.remote_accepted_local = false
+			if message.get("request_offer") == true:
+				state.challenge = RoomKey.generate()
+		if evaluation.accepted:
+			state.remote_challenge = message.challenge
 		state.local_accepted_remote = evaluation.accepted
 		peer_states[peer_id] = state
 		send_payload(peer_id, CompatibilityHandshake.create_decision(evaluation.accepted, evaluation.reasons, proof))
-		if evaluation.accepted and message.get("request_offer") == true and state.remote_accepted_local:
+		if reconnect or (evaluation.accepted and message.get("request_offer") == true and state.remote_accepted_local):
 			send_payload(peer_id, CompatibilityHandshake.create_offer(local_manifest, state.challenge))
 		_emit_peer_state(peer_id, evaluation.reasons)
 		if not evaluation.accepted:
