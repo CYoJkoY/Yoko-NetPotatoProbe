@@ -49,6 +49,9 @@ func _process(_delta: float) -> void:
 func _exit_tree() -> void:
 	if is_instance_valid(session) and session.initialized:
 		session.leave_room()
+	var progress = get_node_or_null("/root/ProgressData")
+	if progress != null and progress.has_method("netp_cancel_isolation"):
+		progress.netp_cancel_isolation()
 
 
 # ══════════════════════════════════════════ Methods ══════════════════════════════════════════ #
@@ -161,6 +164,8 @@ func _poll_native_resume() -> void:
 		return
 	if not native_return_pending:
 		native_return_pending = true
+		return
+	if not get_node("/root/ProgressData").netp_end_isolation():
 		return
 	native_pending = false
 	native_return_pending = false

@@ -24,13 +24,17 @@ func open_slot(session: Node, slot: int, create: bool, folder: String, reduced: 
 	var identity := ("native-dev-v1:" + str(slot)).sha256_text()
 	if not session.open_checkpoints(identity, folder):
 		return "请确认所有成员均已通过校验。"
+	if not ProgressData.netp_begin_isolation(previous):
+		return "无法安全隔离原版进度，请先退出正在运行的联机局。"
 	var store: Reference = session.checkpoints.store
 	if reduced:
 		if create or not session.begin_roster_recovery(OS.get_ticks_msec()):
+			ProgressData.netp_end_isolation()
 			return "减员续局需要原队伍中的至少两人和空白目标槽。"
 		_branch = session.roster_recovery
 	elif create:
 		if store.has_local_files():
+			ProgressData.netp_end_isolation()
 			return "此槽已有本地进度，请继续对局或更换槽位。"
 		RunData.reset()
 		RunData.current_wave = 1
@@ -39,12 +43,15 @@ func open_slot(session: Node, slot: int, create: bool, folder: String, reduced: 
 		RunData.add_weapon(load("res://weapons/ranged/pistol/1/pistol_data.tres"), 0, true)
 		RunData.current_background = ItemService.backgrounds[0]
 		if Adapter.save_wave_boundary(session, 1, identity, "").empty():
+			ProgressData.netp_end_isolation()
 			return "无法写入首波进度，请检查本地存档。"
 	elif store.candidates().empty():
+		ProgressData.netp_end_isolation()
 		return "此槽没有可用进度，请核对成员、版本与槽位。"
 	if begin(session):
 		return ""
 	session.roster_recovery = null
+	ProgressData.netp_end_isolation()
 	return "当前场景无法继续原版对局。"
 
 
@@ -80,6 +87,7 @@ func _exit_tree() -> void:
 		_session.roster_recovery = null
 	if not _committed and _exchange != null and _exchange.enemy_stream == null:
 		_exchange.cancel_transition()
+		ProgressData.call_deferred("netp_end_isolation")
 
 
 func _fail(reason: String) -> void:

@@ -2,7 +2,7 @@ extends "res://singletons/run_data.gd"
 
 
 func add_item_to_item_count(item: ItemParentData):
-	if not ProgressData.has_method("netp_run_active") or not ProgressData.netp_run_active():
+	if not ProgressData.has_method("netp_progress_isolated") or not ProgressData.netp_progress_isolated():
 		.add_item_to_item_count(item)
 
 

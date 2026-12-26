@@ -2,6 +2,114 @@ extends "res://singletons/progress_data.gd"
 
 var _netp_shop: WeakRef
 var _netp_arena: WeakRef
+var _netp_saved_progress: Dictionary = {}
+var _netp_saved_run: Dictionary = {}
+var _netp_previous: WeakRef
+var _netp_cancelling := false
+
+const NETP_PROGRESS_FIELDS := [
+	"data",
+	"killed_enemies",
+	"killed_by_enemies",
+	"items_bought",
+	"challenges_completed",
+	"zones_unlocked",
+	"characters_unlocked",
+	"upgrades_unlocked",
+	"consumables_unlocked",
+	"weapons_unlocked",
+	"items_unlocked",
+	"systems_unlocked",
+	"difficulties_unlocked",
+	"active_update_data",
+	"deactivated_update_data",
+	"active_dlc_stats",
+	"deactivated_dlc_stats",
+	"saved_run_state",
+	"last_saved_run_state"
+]
+
+
+func netp_begin_isolation(previous: Node) -> bool:
+	if not OS.has_feature("editor") or not DebugService.disable_saving or netp_progress_isolated() or netp_run_active():
+		return false
+	if not is_instance_valid(previous) or previous != get_tree().current_scene or previous.is_queued_for_deletion():
+		return false
+	for field in NETP_PROGRESS_FIELDS:
+		var value = get(field)
+		_netp_saved_progress[field] = value
+		if value is Dictionary or value is Array:
+			set(field, netp_copy_containers(value))
+	for property in RunData.get_property_list():
+		if int(property.usage) & PROPERTY_USAGE_SCRIPT_VARIABLE == 0:
+			continue
+		var value = RunData.get(property.name)
+		_netp_saved_run[property.name] = value
+		if value is Dictionary or value is Array:
+			RunData.set(property.name, netp_copy_containers(value))
+	_netp_previous = weakref(previous)
+	return true
+
+
+func netp_copy_containers(value):
+	if value is Dictionary:
+		var copy := {}
+		for key in value:
+			copy[key] = netp_copy_containers(value[key])
+		return copy
+	if value is Array:
+		var copy := []
+		for entry in value:
+			copy.append(netp_copy_containers(entry))
+		return copy
+	return value
+
+
+func netp_end_isolation() -> bool:
+	if netp_run_active():
+		return false
+	var previous = _netp_previous.get_ref() if _netp_previous != null else null
+	if is_instance_valid(previous) and previous.has_node("NetPotatoResume"):
+		return false
+	if not netp_progress_isolated():
+		return true
+	for field in _netp_saved_progress:
+		set(field, _netp_saved_progress[field])
+	for field in _netp_saved_run:
+		RunData.set(field, _netp_saved_run[field])
+	_netp_saved_progress.clear()
+	_netp_saved_run.clear()
+	_netp_previous = null
+	_netp_cancelling = false
+	ItemService.init_unlocked_pool()
+	return true
+
+
+func netp_cancel_isolation() -> void:
+	if not netp_progress_isolated():
+		return
+	_netp_cancelling = true
+	for reference in [_netp_arena, _netp_shop]:
+		var view = reference.get_ref() if reference != null else null
+		if is_instance_valid(view) and view.is_inside_tree():
+			view.queue_free()
+	var previous = _netp_previous.get_ref() if _netp_previous != null else null
+	if is_instance_valid(previous) and previous.has_node("NetPotatoResume"):
+		previous.get_node("NetPotatoResume").queue_free()
+
+
+func _process(_delta: float) -> void:
+	if not netp_progress_isolated():
+		return
+	var previous = _netp_previous.get_ref() if _netp_previous != null else null
+	if not is_instance_valid(previous) or not previous.is_inside_tree() or previous.is_queued_for_deletion():
+		netp_cancel_isolation()
+	if _netp_cancelling:
+		netp_end_isolation()
+
+
+func netp_progress_isolated() -> bool:
+	return not _netp_saved_progress.empty()
 
 
 func netp_run_active() -> bool:
@@ -61,11 +169,17 @@ func netp_start_wave(session: Node, exchange: Reference, previous: WeakRef, chec
 
 
 func save_run_state(shop_items := [], reroll_count := [], paid_reroll_count := [], initial_free_rerolls := [], free_rerolls := [], item_steals := []) -> void:
-	if netp_run_active():
+	if netp_run_active() or netp_progress_isolated():
 		return
 	.save_run_state(shop_items, reroll_count, paid_reroll_count, initial_free_rerolls, free_rerolls, item_steals)
 
 
+func save() -> void:
+	if netp_run_active() or netp_progress_isolated():
+		return
+	.save()
+
+
 func reset_and_save_run_state(run_state: Dictionary) -> void:
-	if not netp_run_active():
+	if not netp_run_active() and not netp_progress_isolated():
 		.reset_and_save_run_state(run_state)
