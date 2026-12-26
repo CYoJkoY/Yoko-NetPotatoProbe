@@ -577,6 +577,17 @@ func netp_test_probe_timeout_and_recovery() -> void:
 	session.poll(15050)
 	session._handle_payload(200, JSON.print({"type": "pong", "stamp": "15050"}), 15071)
 	assert("direct:21ms" in RoomEvidence.netp_sample(session))
+	var ping := JSON.print({"type": "ping", "stamp": "15100"})
+	steam.incoming.append({"remote_steam_id": 200, "data": ("700:" + ping).to_utf8()})
+	var before := OS.get_ticks_msec()
+	session._read_packets(0, true)
+	var pong: Dictionary = JSON.parse(steam.sent_packets.back().data.get_string_from_utf8().substr(4)).result
+	assert(pong.type == "pong" and pong.stamp == "15100" and pong.remote_receive_ms >= before)
+	assert(pong.remote_send_ms >= pong.remote_receive_ms and pong.remote_send_ms <= OS.get_ticks_msec())
+	if before >= 5:
+		session._handle_payload(200, ping, 0, before - 5)
+		pong = JSON.parse(steam.sent_packets.back().data.get_string_from_utf8().substr(4)).result
+		assert(pong.remote_receive_ms == before - 5 and pong.remote_send_ms >= before)
 	print("NetPotatoProbe: PASS route changes discard stale and in-flight timings")
 	session.shutdown()
 	session.free()
