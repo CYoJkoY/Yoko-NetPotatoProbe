@@ -2,6 +2,7 @@ extends Reference
 
 const INTERVAL_MS := 2000
 const TIMEOUT_MS := 6000
+const WINDOW := 12
 
 var next_at := 0
 var pending := -1
@@ -9,12 +10,18 @@ var rtt_ms := -1
 var timeout := false
 var route := "unknown"
 var _samples := []
+var _results := []
+var _switching := false
+var last_reply := -1
 
 
 func observe_route(current: String) -> void:
 	if route == current:
 		return
+	_switching = _switching or route != "unknown"
 	route = current
+	_results.clear()
+	last_reply = -1
 	_samples.clear()
 	pending = -1
 	rtt_ms = -1
@@ -27,10 +34,48 @@ func due(now: int) -> bool:
 
 # ══════════════════════════════════════════ Methods ══════════════════════════════════════════ #
 
+func _record(result: int) -> void:
+	_results.append(result)
+	if _results.size() > WINDOW:
+		_results.pop_front()
+
+
+func quality() -> Dictionary:
+	var misses := 0
+	var variation := 0
+	var pairs := 0
+	var previous := -1
+	for result in _results:
+		if result < 0:
+			misses += 1
+		elif previous >= 0:
+			variation += abs(int(result) - previous)
+			pairs += 1
+		previous = result
+	return {"switching": _switching, "samples": _results.size(), "misses": misses,
+		"jitter": int(round(float(variation) / pairs)) if pairs > 0 else -1}
+
+
+func route_cost(now: int) -> int:
+	if timeout or last_reply < 0 or now < last_reply or now - last_reply > INTERVAL_MS + 1000:
+		return -1
+	var total := 0
+	var valid := 0
+	for result in _results:
+		if result >= 0:
+			total += result
+			valid += 1
+	if valid < 3:
+		return -1
+	var stats := quality()
+	return int(round(float(total) / valid)) + int(max(0, stats.jitter)) + int(1000.0 * stats.misses / stats.samples)
+
+
 func next_ping(now: int) -> String:
 	if not due(now):
 		return ""
 	if pending >= 0:
+		_record(-1)
 		timeout = true
 		rtt_ms = -1
 	next_at = now + INTERVAL_MS
@@ -82,6 +127,9 @@ func receive(message: Dictionary, now: int, reply_at: int = -1) -> String:
 		_samples.append({"at": now, "rtt": rtt_ms, "offset": offset})
 		if _samples.size() > 4:
 			_samples.pop_front()
+	_record(rtt_ms)
+	last_reply = now
+	_switching = false
 	timeout = false
 	pending = -1
 	return ""

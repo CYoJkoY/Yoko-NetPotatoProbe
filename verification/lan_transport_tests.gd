@@ -18,6 +18,8 @@ func run() -> void:
 	var host := LanTransport.new()
 	var guest := LanTransport.new()
 	assert(host.open("", 10000000000000001, secret, manifest))
+	secret = LanTransport.RoomKey.generate()
+	assert(host.rotate_key(secret))
 	assert(guest.open("127.0.0.1", 10000000000000002, secret, manifest))
 	var deadline := OS.get_ticks_msec() + 5000
 	while OS.get_ticks_msec() < deadline and guest.error.empty():
@@ -31,6 +33,7 @@ func run() -> void:
 		guest.poll(OS.get_ticks_msec())
 		OS.delay_msec(5)
 	assert(host.members.size() == 2 and guest.members.size() == 2)
+	assert(not guest.rotate_key(secret) and not host.rotate_key(LanTransport.RoomKey.generate()))
 	var message := "lan-payload".to_utf8()
 	assert(guest.send(host.local_id, message, true))
 	deadline = OS.get_ticks_msec() + 1000

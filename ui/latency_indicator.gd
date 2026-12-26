@@ -1,6 +1,7 @@
 extends HBoxContainer
 
 const ATLAS_PATH := "res://mods-unpacked/Yoko-NetPotatoProbe/ui/icons/signal_states.png"
+const ROUTES := {"unknown": "线路未知", "relay": "Steam 中继", "direct": "直连", "lan": "局域网直连"}
 const COLORS := [Color("5bda80"), Color("f6ca4f"), Color("f25c63"), Color("f25c63"), Color("a8abb2")]
 const PENDING := 4
 
@@ -18,7 +19,7 @@ var _textures := []
 
 func _init() -> void:
 	pause_mode = Node.PAUSE_MODE_PROCESS
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mouse_filter = Control.MOUSE_FILTER_PASS
 	add_constant_override("separation", 8)
 	_target = Label.new()
 	_target.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -90,6 +91,17 @@ func set_reading(rtt_ms: int, timed_out: bool = false, ready: bool = true, local
 	hint_tooltip = "本机是当前主机，无网络往返" if local_host else ("主机响应超时" if timed_out else ("等待有效往返测量" if state == PENDING else "往返延迟：%d 毫秒" % rtt_ms))
 
 
+func set_quality(quality: Dictionary) -> void:
+	if quality.empty():
+		return
+	if quality.switching:
+		hint_tooltip += "\n线路已变化，正在重新测速。"
+	if quality.samples > 0:
+		hint_tooltip += "\n最近 %d 次探测，%d 次超时。" % [quality.samples, quality.misses]
+	if quality.jitter >= 0:
+		hint_tooltip += "\n往返延迟平均波动：%d ms" % quality.jitter
+
+
 func bind_session(lobby: Node) -> void:
 	session = lobby
 	target = "主机"
@@ -106,6 +118,7 @@ func refresh_host() -> void:
 		set_reading(-1)
 		return
 	var host: int = session.room_owner_id()
+	target = "主机"
 	if session.live != null:
 		host = int(session.live.host)
 	elif session.checkpoints != null and session.checkpoints.enemy_stream != null:
@@ -115,6 +128,9 @@ func refresh_host() -> void:
 		return
 	for member in status.members:
 		if member.id == host:
+			if member.ready:
+				target += " · " + ROUTES[member.get("route", "unknown")]
 			set_reading(member.rtt_ms, member.timeout, member.ready)
+			set_quality(member.get("quality", {}))
 			return
 	set_reading(-1, true)

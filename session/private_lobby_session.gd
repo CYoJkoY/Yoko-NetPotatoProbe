@@ -19,6 +19,7 @@ const RoomKey = preload("room_key.gd")
 const InvitationCode = preload("invitation_code.gd")
 const LinkProbe = preload("link_probe.gd")
 const RouteObservation = preload("route_observation.gd")
+const PracticeRoute = preload("practice_route.gd")
 const LanTransport = preload("lan_transport.gd")
 const CheckpointExchange = preload("../run/checkpoint_exchange.gd")
 const RosterRecovery = preload("../run/roster_recovery.gd")
@@ -66,6 +67,9 @@ var practice_folder := "user://Yoko-NetPotatoProbe/practice"
 var _description := ""
 var _next_reattach := 0
 var _room_key := ""
+var _route_target := PracticeRoute.requested()
+var _practice_route: Reference
+var _attempted_run := ""
 
 
 # azskills-layout
@@ -114,6 +118,8 @@ func poll(now: int = -1) -> void:
 	var broadcast := false
 	if live != null:
 		var accepted := compatible_peers()
+		if not _route_target.empty() and lan == null:
+			_poll_practice_route(accepted, now)
 		var payload: String = live.step(now, accepted)
 		if not payload.empty():
 			broadcast = live.player == live.host
@@ -121,6 +127,8 @@ func poll(now: int = -1) -> void:
 			var delivery := P2P_SEND_UNRELIABLE_NO_DELAY if replaceable else P2P_SEND_RELIABLE
 			for peer_id in accepted:
 				if str(peer_id) in live.present and (live.player == live.host or str(peer_id) == live.host):
+					if replaceable and _practice_route != null and _practice_route.send(peer_id, payload):
+						continue
 					if not send_payload(peer_id, payload, delivery):
 						broadcast = false
 		if broadcast and recovery == null and live.team == live.present and accepted.size() + 1 == live.team.size():
@@ -132,6 +140,29 @@ func poll(now: int = -1) -> void:
 		if probe.due(now):
 			probe.observe_route("lan" if lan != null else RouteObservation.read(steam, peer_id).route)
 			send_payload(peer_id, probe.next_ping(OS.get_ticks_msec() if realtime else now))
+
+
+func _close_practice_route() -> void:
+	if _practice_route != null:
+		_practice_route.transport.close()
+		_practice_route = null
+
+
+func _poll_practice_route(accepted: Array, now: int) -> void:
+	if _practice_route == null and _attempted_run == live.run_id:
+		return
+	if live.team.size() != 2 or accepted.size() != 1 or not str(accepted[0]) in live.team or not _roster_matches(accepted) or _blocked(accepted[0]):
+		_close_practice_route()
+		return
+	if _practice_route != null and (_practice_route.owner != room_owner_id() or _practice_route.peer != accepted[0] or _attempted_run != live.run_id):
+		_close_practice_route()
+	if _practice_route == null and _attempted_run != live.run_id:
+		_attempted_run = live.run_id
+		var candidate := PracticeRoute.new()
+		if candidate.open(self, _route_target, accepted[0]):
+			_practice_route = candidate
+	if _practice_route != null and not _practice_route.poll(self, now):
+		_close_practice_route()
 
 
 func initialize_for_game(steam_binding: Object, platform_user: String, compatibility_manifest: Dictionary) -> bool:
@@ -242,9 +273,12 @@ func room_status() -> Dictionary:
 			var route_state := {"route": "lan", "source": "private LAN", "active": true, "proven": true} if lan != null and peer_id in accepted else (RouteObservation.read(steam, peer_id) if peer_id in accepted else {"route": "unknown", "source": "unverified", "active": false, "proven": false})
 			var probe: Reference = peer_states[peer_id].probe
 			probe.observe_route(route_state.route)
+			if _practice_route != null and _practice_route.selected and _practice_route.peer == peer_id:
+				probe = _practice_route.probe
+				route_state = {"route": "lan", "source": "practice LAN", "proven": true}
 			status.members.append({"id": peer_id, "owner": peer_id == owner_id, "ready": peer_id in accepted,
 				"route": route_state.route, "route_source": route_state.source, "route_proven": route_state.proven,
-				"rtt_ms": probe.rtt_ms, "timeout": probe.timeout})
+				"rtt_ms": probe.rtt_ms, "timeout": probe.timeout, "quality": probe.quality()})
 	return status
 
 
@@ -294,6 +328,25 @@ func diagnostic_status(status: Dictionary) -> String:
 
 func owner_key() -> String:
 	return _room_key if is_room_owner() else ""
+
+
+func can_rotate_invitation() -> bool:
+	return is_room_owner() and live == null and checkpoints == null and not is_resuming() and _room_members() == [local_player_id()] and peer_states.empty()
+
+
+func rotate_invitation() -> bool:
+	if not can_rotate_invitation():
+		return false
+	var replacement := RoomKey.generate()
+	if not RoomKey.valid(replacement):
+		return false
+	if lan != null:
+		if not lan.rotate_key(replacement):
+			return false
+	elif not steam.setLobbyData(lobby_id, RoomKey.METADATA, RoomKey.stamp(replacement, lobby_id)):
+		return false
+	_room_key = replacement
+	return true
 
 
 func invitation_code() -> String:
@@ -371,6 +424,7 @@ func _blocked(peer_id: int) -> bool:
 
 
 func _forget_peer(peer_id: int) -> void:
+	_close_practice_route()
 	close_enemy_stream()
 	roster_recovery = null
 	checkpoints = null
@@ -683,6 +737,8 @@ func shared_checkpoint(now: int) -> Dictionary:
 
 
 func leave_room() -> void:
+	_close_practice_route()
+	_attempted_run = ""
 	_room_key = ""
 	native_source = null
 	roster_recovery = null
