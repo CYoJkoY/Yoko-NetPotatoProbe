@@ -41,6 +41,7 @@ func run_tests() -> void:
 	yield(self, "idle_frame")
 	var progress := get_root().get_node("ProgressData")
 	var original := JSON.print(progress.saved_run_state)
+	var original_progress_data := JSON.print(progress.data)
 	var run := get_root().get_node("RunData")
 	if not shop_test:
 		initialize_run(run)
@@ -120,6 +121,9 @@ func run_tests() -> void:
 			exchange_packets(session, peer_id)
 			yield(self, "idle_frame")
 		assert(run.current_wave == (3 if resuming else 1) and run.wave_in_progress and progress.netp_run_active())
+		get_root().get_node("ChallengeService").register_jungle_kill("netpotato-isolation-test")
+		progress.save()
+		assert(JSON.print(progress.data) == original_progress_data and JSON.print(progress.saved_run_state) == original)
 		assert(current_scene._players.size() == 1 and current_scene._players_ui.size() == 1)
 		assert(run.get_player_weapons(0).size() == 1)
 		if reduced:
@@ -135,6 +139,7 @@ func run_tests() -> void:
 		assert(session.checkpoints.enemy_stream.checkpoint == restored and session.checkpoints.player_stream.checkpoint == restored)
 		print("NetPotatoProbe: resumed Main wave=3, local saved gold=", run.get_player_gold(0), ", shared wave=", restored)
 		yield(finish_duo(session, peer_id, previous, progress, run, original, panel), "completed")
+		assert(JSON.print(progress.data) == original_progress_data and not progress.netp_progress_isolated())
 		peer.disconnect_from_host()
 		print("NetPotatoProbe: PASS loopback restart ", "host" if host_side else "guest", "; not Steam")
 		quit(0)
@@ -161,6 +166,7 @@ func run_tests() -> void:
 			quit(0)
 			return
 		yield(finish_duo(session, peer_id, previous, progress, run, original, panel), "completed")
+		assert(JSON.print(progress.data) == original_progress_data and not progress.netp_progress_isolated())
 		peer.disconnect_from_host()
 		print("NetPotatoProbe: PASS loopback shop ", "host" if host_side else "guest", "; not Steam")
 		quit(0)
