@@ -1,0 +1,153 @@
+extends Reference
+
+const FLAG := "--netpotato-managed-battle"
+const EXECUTABLE := "NetPotato.Battle.exe"
+const DIGEST_ARG := "--netpotato-worker-sha256="
+const ZIP_ARG := "--netpotato-zip="
+const LIMIT := 262144
+const MARKER := 90
+const RESPONSE_MS := 50
+const LOOPBACK := "127.0.0.1"
+
+var ready := false
+var failed := false
+var compressed := 0
+var _listener := TCP_Server.new()
+var _socket: StreamPeerTCP
+var _token := ""
+var _deadline := 0
+var _original := PoolByteArray()
+var _incoming := PoolByteArray()
+
+
+# ══════════════════════════════════════════ Methods ══════════════════════════════════════════ #
+
+static func unpack(packet: PoolByteArray) -> PoolByteArray:
+	if packet.empty() or packet[0] != MARKER:
+		return packet
+	if packet.size() < 22 or packet.size() > LIMIT or packet[4] != 31 or packet[5] != 139:
+		return PoolByteArray()
+	var length := packet[1] | (packet[2] << 8) | (packet[3] << 16)
+	if length > LIMIT or length <= packet.size():
+		return PoolByteArray()
+	var raw := packet.subarray(4, packet.size() - 1).decompress(length, File.COMPRESSION_GZIP)
+	return raw if raw.size() == length else PoolByteArray()
+
+
+func start() -> void:
+	var folder := OS.get_user_data_dir().plus_file("Yoko-NetPotatoProbe")
+	var digest := ""
+	for argument in OS.get_cmdline_args():
+		if argument.begins_with(DIGEST_ARG):
+			digest = argument.substr(DIGEST_ARG.length()).to_lower()
+		elif argument.begins_with(ZIP_ARG):
+			folder = argument.substr(ZIP_ARG.length()).get_base_dir()
+	if OS.has_feature("editor"):
+		folder = ProjectSettings.globalize_path("res://mods-unpacked/Yoko-NetPotatoProbe/dist")
+	var path := folder.plus_file(EXECUTABLE)
+	if OS.get_name() != "Windows" or not path.is_abs_path() or not File.new().file_exists(path):
+		_fallback()
+		return
+	if not OS.has_feature("editor") and (digest.length() != 64 or File.new().get_sha256(path) != digest):
+		_fallback()
+		return
+	_token = Crypto.new().generate_random_bytes(16).hex_encode()
+	if _token.length() != 32:
+		_fallback()
+		return
+	var port := 49152 + (int(_token.hash()) & 16383)
+	if _listener.listen(port, LOOPBACK) != OK or OS.execute(path, [str(port), _token], false) <= 0:
+		_fallback()
+		return
+	_deadline = OS.get_ticks_msec() + 3000
+
+
+func close() -> void:
+	_listener.stop()
+	if _socket != null:
+		_socket.disconnect_from_host()
+		_socket = null
+	ready = false
+	_token = ""
+	_original = PoolByteArray()
+	_incoming = PoolByteArray()
+	_deadline = 0
+
+
+func _fallback() -> PoolByteArray:
+	var raw := _original
+	close()
+	failed = true
+	print("NetPotatoProbe: managed battle unavailable; using original packets")
+	return raw
+
+
+func submit(raw: PoolByteArray) -> bool:
+	if not ready or not _original.empty() or raw.empty() or raw.size() > LIMIT:
+		return false
+	var frame := StreamPeerBuffer.new()
+	frame.put_u32(raw.size())
+	frame.put_data(raw)
+	var sent := _socket.put_partial_data(frame.data_array)
+	if sent[0] != OK or sent[1] != raw.size() + 4:
+		_fallback()
+		return false
+	_original = raw
+	_deadline = OS.get_ticks_msec() + RESPONSE_MS
+	return true
+
+
+func poll(flush: bool = false) -> PoolByteArray:
+	if failed or _deadline == 0:
+		return PoolByteArray()
+	if OS.get_ticks_msec() >= _deadline:
+		return _fallback()
+	if _socket == null:
+		if not _listener.is_connection_available():
+			return PoolByteArray()
+		_socket = _listener.take_connection()
+		_listener.stop()
+		_socket.set_no_delay(true)
+	if _socket.get_status() != StreamPeerTCP.STATUS_CONNECTED:
+		return _fallback()
+	var available := _socket.get_available_bytes()
+	if available <= 0:
+		if flush and ready:
+			return _fallback()
+		return PoolByteArray()
+	var limit := _original.size() if ready else 32
+	if _incoming.size() + available > limit:
+		return _fallback()
+	var result := _socket.get_partial_data(available)
+	if result[0] != OK:
+		return _fallback()
+	_incoming.append_array(result[1])
+	if not ready:
+		if _incoming.size() == 32:
+			if _incoming.get_string_from_ascii() != _token:
+				return _fallback()
+			_token = ""
+			_incoming = PoolByteArray()
+			ready = true
+			_deadline = 0
+			print("NetPotatoProbe: managed battle connected")
+		return PoolByteArray()
+	if _incoming.size() < 4:
+		return _fallback() if flush else PoolByteArray()
+	var size := _incoming[0] | (_incoming[1] << 8) | (_incoming[2] << 16) | (_incoming[3] << 24)
+	if size + 4 > _original.size() or _incoming.size() > size + 4:
+		return _fallback()
+	if _incoming.size() < size + 4:
+		return _fallback() if flush else PoolByteArray()
+	var packet := _original
+	if size > 0:
+		packet = _incoming
+		packet[0] = MARKER
+		packet[1] = _original.size() & 255
+		packet[2] = (_original.size() >> 8) & 255
+		packet[3] = _original.size() >> 16
+		compressed += 1
+	_original = PoolByteArray()
+	_incoming = PoolByteArray()
+	_deadline = 0
+	return packet

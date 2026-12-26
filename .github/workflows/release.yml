@@ -86,9 +86,32 @@ jobs:
           compression-level: 0
           retention-days: 30
 
+  worker:
+    name: Verify optional Windows battle worker
+    runs-on: windows-2025
+    needs: build
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+          persist-credentials: false
+      - name: Compile and exercise local packet exchange
+        shell: pwsh
+        run: |
+          ./verification/build_battle_worker.ps1
+          ./verification/test_battle_worker.ps1
+      - uses: actions/upload-artifact@v6
+        with:
+          name: BattleWorker-${{ needs.build.outputs.tag }}
+          path: |
+            dist/NetPotato.Battle.exe
+            dist/NetPotato.Battle.exe.sha256
+          if-no-files-found: error
+          retention-days: 30
+
   release:
     name: Publish GitHub prerelease
-    needs: build
+    needs: [build, worker]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     permissions:
@@ -97,6 +120,9 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           name: NetPotatoProbe-${{ needs.build.outputs.tag }}
+      - uses: actions/download-artifact@v7
+        with:
+          name: BattleWorker-${{ needs.build.outputs.tag }}
       - name: Publish verified assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -105,6 +131,7 @@ jobs:
         run: |
           set -euo pipefail
           sha256sum --check "$ZIP.sha256"
-          gh release create "$TAG" "$ZIP" "$ZIP.sha256" --repo "$GITHUB_REPOSITORY" \
+          sha256sum --check NetPotato.Battle.exe.sha256
+          gh release create "$TAG" "$ZIP" "$ZIP.sha256" NetPotato.Battle.exe NetPotato.Battle.exe.sha256 --repo "$GITHUB_REPOSITORY" \
             --verify-tag --prerelease --generate-notes --title "NetPotatoProbe $TAG" \
-            --notes "Experimental private Steam/LAN co-op build with measured host RTT and three-bar connection indicators. Not a complete online run. Use the ZIP below, not the source archive. See the [setup guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md) before launching."
+            --notes "Use the ZIP for private Steam/LAN practice (protocol 7). The Windows worker is optional, off by default and tested locally only. It compresses host snapshots, not inputs or saves. All players need the same mod ZIP. See the [setup guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md) before launching."

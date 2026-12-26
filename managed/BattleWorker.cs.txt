@@ -1,0 +1,62 @@
+using System;
+using System.IO;
+using System.IO.Compression;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+
+internal static class BattleWorker
+{
+    private const int Limit = 262144;
+
+    private static int Main(string[] arguments)
+    {
+        int port;
+        if (arguments.Length != 2 || !int.TryParse(arguments[0], out port) ||
+            port < 49152 || port > 65535 || arguments[1].Length != 32)
+            return 1;
+
+        try
+        {
+            using (var client = new TcpClient(AddressFamily.InterNetwork))
+            {
+                client.NoDelay = true;
+                client.ReceiveTimeout = 30000;
+                client.SendTimeout = 2000;
+                client.Connect(IPAddress.Loopback, port);
+                using (var stream = client.GetStream())
+                using (var reader = new BinaryReader(stream))
+                using (var writer = new BinaryWriter(stream))
+                using (var output = new MemoryStream())
+                {
+                    writer.Write(Encoding.ASCII.GetBytes(arguments[1]));
+                    var frame = new byte[Limit];
+                    while (true)
+                    {
+                        int length = reader.ReadInt32();
+                        if (length < 1 || length > Limit)
+                            return 2;
+                        int offset = 0;
+                        while (offset < length)
+                        {
+                            int count = stream.Read(frame, offset, length - offset);
+                            if (count == 0)
+                                return 0;
+                            offset += count;
+                        }
+                        output.SetLength(0);
+                        using (var gzip = new GZipStream(output, CompressionLevel.Fastest, true))
+                            gzip.Write(frame, 0, length);
+                        int size = output.Length + 4 < length ? (int)output.Length : 0;
+                        writer.Write(size);
+                        if (size > 0)
+                            writer.Write(output.GetBuffer(), 0, size);
+                    }
+                }
+            }
+        }
+        catch (EndOfStreamException) { return 0; }
+        catch (IOException) { return 3; }
+        catch (SocketException) { return 4; }
+    }
+}

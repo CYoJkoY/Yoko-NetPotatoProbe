@@ -80,6 +80,32 @@ func netp_start() -> void:
 		netp_fail("Practice rules or textures unavailable in this game build")
 		return
 	print("NetPotatoProbe: practice rules and textures loaded")
+	if OS.get_cmdline_args().has(session.BattleBackend.FLAG) and not OS.get_cmdline_args().has("--netpotato-lobby"):
+		var worker = session.BattleBackend.new()
+		worker.start()
+		while not worker.ready and not worker.failed and not finished:
+			worker.poll()
+			yield(self, "idle_frame")
+		var wave = session.LiveWave.new()
+		var members := ["76561198000000001", "76561198000000002"]
+		if not wave.accept(wave.descriptor("worker-test".sha256_text(), 1, members[0], members), members[0], true):
+			worker.close()
+			netp_fail("Practice frame initialization failed")
+			return
+		var raw: PoolByteArray = ("123:" + wave._message("state", {"frame": wave.frame, "host_ms": 0, "applied": {}})).to_utf8()
+		if not worker.submit(raw):
+			worker.close()
+			netp_fail("Worker did not accept the practice snapshot")
+			return
+		var response: PoolByteArray = worker.poll()
+		while response.empty() and not finished:
+			yield(self, "idle_frame")
+			response = worker.poll()
+		worker.close()
+		if worker.compressed != 1 or worker.unpack(response) != raw:
+			netp_fail("Worker snapshot mismatch")
+			return
+		print("NetPotatoProbe: PASS Steam export managed practice snapshot ", raw.size(), " -> ", response.size())
 	var evidence = load(MOD_ROOT + "verification/room_evidence.gd")
 	if evidence == null or not evidence.can_instance() or not evidence.netp_sample(session).empty():
 		netp_fail("Missing or invalid room evidence script; use the matching test ZIP")

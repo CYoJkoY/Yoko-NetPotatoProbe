@@ -1,8 +1,15 @@
-# NetPotatoProbe 0.4.32 本地测试记录
+# NetPotatoProbe 0.4.33 本地测试记录
 
 本文记录开发版测试包与原版场景的验证流程。GitHub 发布包的文件名和启动方式请以 [英文安装说明](../README.md) 为准。下文中的旧版摘要不适用于 GitHub 发布包。
 
-0.4.32 是**私人联机测试版，不是完整联机模式**。Steam 私人房间和私人 LAN 均提供兼容清单检查和合作练习入口。Steam 跨机 P2P、真实 NAT 打洞、跨机线路优选和物理局域网仍未验证。请所有参与者使用同一份包，不与旧版混用或跨版续局。
+0.4.33 是**私人联机测试版，不是完整联机模式**。Steam 私人房间和私人 LAN 均提供兼容清单检查和合作练习入口。Steam 跨机 P2P、真实 NAT 打洞、跨机线路优选和物理局域网仍未验证。请所有参与者使用同一份包，不与旧版混用或跨版续局。
+
+### 可选的 C# 快照压缩（协议 7）
+
+- Windows 下在仓库根目录执行 `./verification/build_battle_worker.ps1` 和 `./verification/test_battle_worker.ps1`。前者只向 `dist` 输出单独的 EXE 和摘要，拒绝覆盖现有文件；后者覆盖握手、短帧原样回退、最大帧压缩回读和关闭套接字后退出。
+- 开发环境使用 `--no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/battle_backend_tests.gd`。验证字节一致、超时、断开后只回发一次，并记录 100 次压缩耗时。该脚本立即轮询，不包含实际画面帧间隔。
+- `native_duo_tests.gd` 双端均加 `--netpotato-expect-compressed`，只给主机加 `--netpotato-managed-battle`。检查双方 `PASS managed motion packets` 和战斗结束标记。`lan_duo_tests.gd` 只给主机加 `--netpotato-managed-battle`，检查主机主动断开组件后仍到达 tick 80、来宾正常退出和端口复用。两组均检查无 `SCRIPT ERROR` 和残余 `NetPotato.Battle` 进程。
+- 正式版按英文 README 核对独立 EXE 摘要并设置两个启动参数。单机验包不带 `--netpotato-lobby` 时，额外检查 `PASS Steam export managed practice snapshot`。这是本机练习帧往返，不能替代双机验收。
 
 房主独处且未开局时可点击「作废旧口令」，再复制新口令。测试时确认旧口令不再有效、剪贴板中无关文本未被覆盖。此操作不能移除聊天记录或剪贴板历史中的副本。口令并非加密消息。
 
