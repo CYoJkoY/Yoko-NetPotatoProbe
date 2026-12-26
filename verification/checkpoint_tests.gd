@@ -67,6 +67,10 @@ func run_tests() -> void:
 	var full := Store.new()
 	assert(full.configure(run_id, str(HOST), full_roster(), manifest))
 	print("NetPotatoProbe: eight-seat test context ", full.context_id())
+	for roster in [members, members + [str(HOST - 1)]]:
+		var native := Store.new()
+		assert(native.configure("native-dev-v1:1".sha256_text(), str(HOST), roster, manifest))
+		print("NetPotatoProbe: native slot 1 roster=", roster.size(), " context ", native.context_id())
 	test_material_batches()
 	test_enemy_clock()
 	for argument in OS.get_cmdline_args():

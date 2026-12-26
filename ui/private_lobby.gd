@@ -82,6 +82,7 @@ func refresh() -> void:
 	layout.get_node("Actions/Resume").visible = active_wave == null and state.owner and not state.members.empty()
 	layout.get_node("Actions/Resume").disabled = session.is_resuming()
 	layout.get_node("Native").visible = _can_open_native()
+	layout.get_node("Native/Reduced").visible = session.RosterRecovery.eligible(session.native_source, session.compatible_peers())
 	layout.get_node("Actions/Practice").text = "房间管理" if in_arena else ("返回练习" if active_wave != null else "开始练习")
 	layout.get_node("Identity").text = "我的 SteamID64：%s" % state.local_id
 	layout.get_node("Actions/Create").visible = idle
@@ -205,12 +206,12 @@ func on_resume_pressed() -> void:
 	refresh()
 
 
-func on_native_pressed(create: bool) -> void:
+func on_native_pressed(create: bool, reduced: bool = false) -> void:
 	if not _can_open_native() or get_parent() != get_tree().current_scene:
 		return
 	var resume: Node = load("res://mods-unpacked/Yoko-NetPotatoProbe/run/native_resume.gd").new()
 	var slot := int($Padding/Layout/Native/Slot.value)
-	var reason: String = resume.open_slot(session, slot, create, native_folder)
+	var reason: String = resume.open_slot(session, slot, create, native_folder, reduced)
 	if not reason.empty():
 		resume.free()
 		$Padding/Layout/Notice.text = reason

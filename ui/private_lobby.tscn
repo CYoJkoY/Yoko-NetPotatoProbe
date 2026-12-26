@@ -103,6 +103,11 @@ text = "新建原版对局"
 size_flags_horizontal = 3
 text = "继续原版对局"
 
+[node name="Reduced" type="Button" parent="Padding/Layout/Native"]
+visible = false
+size_flags_horizontal = 3
+text = "减员续局至空槽"
+
 [node name="Notice" type="Label" parent="Padding/Layout"]
 rect_min_size = Vector2( 0, 90 )
 autowrap = true
@@ -124,4 +129,5 @@ text = "关闭"
 [connection signal="pressed" from="Padding/Layout/Actions/Resume" to="." method="on_resume_pressed"]
 [connection signal="pressed" from="Padding/Layout/Native/Start" to="." method="on_native_pressed" binds= [ true ]]
 [connection signal="pressed" from="Padding/Layout/Native/Resume" to="." method="on_native_pressed" binds= [ false ]]
+[connection signal="pressed" from="Padding/Layout/Native/Reduced" to="." method="on_native_pressed" binds= [ false, true ]]
 [connection signal="pressed" from="Padding/Layout/Leave" to="." method="hide"]

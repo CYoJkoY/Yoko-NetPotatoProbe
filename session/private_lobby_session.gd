@@ -19,6 +19,7 @@ const RoomKey = preload("room_key.gd")
 const LinkProbe = preload("link_probe.gd")
 const RouteObservation = preload("route_observation.gd")
 const CheckpointExchange = preload("../run/checkpoint_exchange.gd")
+const RosterRecovery = preload("../run/roster_recovery.gd")
 const LiveWave = preload("../run/live_wave.gd")
 const PracticeRecovery = preload("../run/practice_recovery.gd")
 const OFFER_RETRY_MS := 3000
@@ -53,6 +54,8 @@ var creator_id := 0
 var next_owner_attempt := 0
 var next_refresh := 0
 var checkpoints: Reference
+var native_source: Reference
+var roster_recovery: Reference
 var live: Reference
 var recovery: Reference
 var shop_barrier: Reference
@@ -251,6 +254,7 @@ func _blocked(peer_id: int) -> bool:
 
 func _forget_peer(peer_id: int) -> void:
 	close_enemy_stream()
+	roster_recovery = null
 	checkpoints = null
 	shop_barrier = null
 	var interrupted := is_resuming()
@@ -427,7 +431,18 @@ func open_checkpoints(run_id: String, folder: String = CheckpointExchange.Store.
 	var exchange := CheckpointExchange.new()
 	if not exchange.configure(run_id, steam.getSteamID(), compatible_peers(), local_manifest, folder):
 		return false
+	roster_recovery = null
 	checkpoints = exchange
+	return true
+
+
+func begin_roster_recovery(now: int) -> bool:
+	if roster_recovery != null or not can_use_run_checkpoints() or shop_barrier != null:
+		return false
+	var attempt := RosterRecovery.new()
+	if not attempt.configure(native_source, checkpoints, now):
+		return false
+	roster_recovery = attempt
 	return true
 
 
@@ -549,6 +564,8 @@ func shared_checkpoint(now: int) -> Dictionary:
 
 func leave_room() -> void:
 	_room_key = ""
+	native_source = null
+	roster_recovery = null
 	close_enemy_stream()
 	checking_lobby_id = 0
 	check_deadline = 0
@@ -613,6 +630,12 @@ func _handle_payload(peer_id: int, payload: String, now: int = 0, received_at: i
 	if parsed.error != OK or not parsed.result is Dictionary:
 		return
 	var message: Dictionary = parsed.result
+	if message.get("type") == RosterRecovery.PACKET:
+		if roster_recovery != null and roster_recovery.target == checkpoints and _checkpoint_roster_valid():
+			var reply: String = roster_recovery.receive(peer_id, message, now)
+			if not reply.empty():
+				send_payload(peer_id, reply)
+		return
 	if message.get("type") in [NativeEnemyStream.PACKET, NativeEnemyStream.HIT_PACKET, NativeEnemyStream.FINISH_PACKET]:
 		if _checkpoint_roster_valid() and peer_id in checkpoints.peers and checkpoints.enemy_stream != null and checkpoints.prepared_wave == checkpoints.enemy_stream.checkpoint:
 			if message.type == NativeEnemyStream.HIT_PACKET:

@@ -17,6 +17,19 @@ class MemoryStore:
 		return state if checkpoint_id == identity else {}
 
 
+class DestinationStore:
+	extends "../run/checkpoint_store.gd"
+	var occupied := false
+	var writes := 0
+
+	func has_local_files() -> bool:
+		return occupied
+
+	func save_candidate(_sequence: int, _barrier: String, _state: Dictionary, _shared_base: String) -> Dictionary:
+		writes += 1
+		return {"id": "copy".sha256_text()}
+
+
 func run_tests() -> void:
 	if not OS.has_feature("editor") or Engine.has_singleton("Steam") or not OS.get_cmdline_args().has("--disable-mods"):
 		quit(1)
@@ -33,6 +46,7 @@ func run_tests() -> void:
 	var original := JSON.print(progress.saved_run_state)
 	var run := get_root().get_node("RunData")
 	manifest = SessionTests.new().sample_manifest()
+	test_roster_guards()
 	var host := make_session(HOST, GUEST)
 	var guest := make_session(GUEST, HOST)
 	var adapter: Script = load("res://mods-unpacked/Yoko-NetPotatoProbe/run/solo_run_adapter.gd")
@@ -73,6 +87,11 @@ func run_tests() -> void:
 	var count: int = arena._entity_spawner.enemies.size()
 	assert(count > 0)
 	var first_position: Vector2 = arena._entity_spawner.enemies.front().global_position.round()
+	var host_enemy_instance: int = arena._entity_spawner.enemies.front().get_instance_id()
+	var birth: int = host.checkpoints.enemy_stream._births[host_enemy_instance]
+	var frame := find_packet(host, EnemyStream.PACKET)
+	assert(birth > 0 and birth != host_enemy_instance and frame.rows.front()[0] == birth)
+	assert(frame.host_ms > 0)
 	var pose: Dictionary = find_pose(host)
 	assert(not pose.empty() and Vector2(pose.x, pose.y) == player.global_position.round())
 	test_native_targets(arena, host.checkpoints.player_stream, checkpoint)
@@ -89,6 +108,9 @@ func run_tests() -> void:
 	assert(not arena._wave_timer.half_wave_timer.is_connected("timeout", arena, "_on_HalfWaveTimer_timeout"))
 	var mirror: Reference = guest.checkpoints.enemy_stream
 	assert(mirror.enemies.size() == count)
+	assert(arena._entity_spawner.enemies.empty())
+	assert(mirror.enemies.has(birth) and not mirror.enemies.has(host_enemy_instance))
+	assert(not mirror.timeline.frames.empty() and mirror.timeline.frames.back().stamp == frame.host_ms)
 	assert(mirror._expires <= OS.get_ticks_msec() + mirror.TIMEOUT_MS)
 	var view: Node = arena._entities_container.get_node("RemoteEnemies")
 	assert(view.get_child_count() == count and view.get_child(0) is KinematicBody2D)
@@ -144,6 +166,62 @@ func run_tests() -> void:
 	guest.free()
 	print("NetPotatoProbe: PASS full Main, solo HUD, native spawns, remote poses and timeout teardown; simulated transport")
 	quit(0)
+
+
+func test_roster_guards() -> void:
+	var session := make_session(HOST, GUEST)
+	var departed := HOST - 1
+	var old := Session.CheckpointExchange.new()
+	var original := MemoryStore.new()
+	old.store = original
+	original.state = {"wave": 1}
+	assert(old.configure(run_id, HOST, [GUEST, departed], manifest, folder))
+	session.native_source = old
+	assert(not Session.RosterRecovery.eligible(old, []))
+	assert(not Session.RosterRecovery.eligible(old, old.peers))
+	assert(not Session.RosterRecovery.eligible(old, [GUEST + 1]))
+	var destination := DestinationStore.new()
+	assert(destination.configure(run_id, str(HOST), [str(HOST), str(GUEST)], manifest))
+	session.checkpoints.store = destination
+	session.steam.members.append(departed)
+	assert(not session.begin_roster_recovery(100))
+	session.steam.members.erase(departed)
+	destination.occupied = true
+	assert(not session.begin_roster_recovery(100))
+	destination.occupied = false
+	assert(session.begin_roster_recovery(100))
+	var attempt: Reference = session.roster_recovery
+	var request: Dictionary = JSON.parse(attempt.source.query(101)).result
+	var response: Dictionary = JSON.parse(old.receive(GUEST, request, 102)).result
+	var packet := {"type": Session.RosterRecovery.PACKET, "destination": original.context_id(), "body": response}
+	session._handle_payload(GUEST, JSON.print(packet), 103)
+	assert(not attempt.source.ready(103))
+	packet.destination = destination.context_id()
+	session._handle_payload(departed, JSON.print(packet), 104)
+	assert(not attempt.source.ready(104))
+	session._handle_payload(GUEST, JSON.print(packet), 105)
+	assert(attempt.confirm(original.identity, 106) and destination.writes == 0)
+	request = JSON.parse(attempt.source.query(107)).result
+	packet.body.prepared_wave = original.identity
+	session._handle_payload(GUEST, JSON.print(packet), 108)
+	assert(not attempt.source.ready(108))
+	packet.body = JSON.parse(old.receive(GUEST, request, 109)).result
+	session._handle_payload(GUEST, JSON.print(packet), 110)
+	assert(attempt.confirm(original.identity, 111) and destination.writes == 0)
+	request = JSON.parse(attempt.source.query(112)).result
+	old.prepared_wave = original.identity
+	packet.body = JSON.parse(old.receive(GUEST, request, 113)).result
+	session._handle_payload(GUEST, JSON.print(packet), 114)
+	assert(attempt.source.everyone_prepared(original.identity, 115))
+	destination.occupied = true
+	assert(not attempt.confirm(original.identity, 116))
+	destination.occupied = false
+	assert(not attempt.confirm(original.identity, attempt.deadline))
+	assert(destination.writes == 0)
+	session.leave_room()
+	assert(session.native_source == null and session.roster_recovery == null)
+	session.free()
+	print("NetPotatoProbe: PASS reduced roster membership, slot, consent, stale reply and timeout guards")
 
 
 func test_finish_barrier(host: Node, guest: Node, checkpoint: String) -> bool:
@@ -281,11 +359,16 @@ func start_arena(session: Node, checkpoint: String) -> Node:
 
 
 func find_pose(session: Node) -> Dictionary:
+	return find_packet(session, PlayerStream.PACKET)
+
+
+func find_packet(session: Node, kind: String) -> Dictionary:
 	for packet in session.steam.sent_packets:
 		var text: String = packet.data.get_string_from_utf8()
 		var decoded = JSON.parse(text.substr(text.find(":") + 1)).result
-		if decoded is Dictionary and decoded.get("type") == PlayerStream.PACKET:
-			assert(packet.send_type == session.P2P_SEND_UNRELIABLE_NO_DELAY)
+		if decoded is Dictionary and decoded.get("type") == kind:
+			if kind == PlayerStream.PACKET:
+				assert(packet.send_type == session.P2P_SEND_UNRELIABLE_NO_DELAY)
 			return decoded
 	return {}
 
