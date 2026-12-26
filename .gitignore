@@ -1,0 +1,14 @@
+/dist/
+/.godot/
+/.import/
+/.mono/
+/.vs/
+/.vscode/
+/.idea/
+*.log
+*.zip
+*.tmp
+*.bak
+*.user
+.DS_Store
+Thumbs.db

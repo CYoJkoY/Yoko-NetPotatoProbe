@@ -1,0 +1,266 @@
+extends SceneTree
+
+const EnemyStream = preload("../run/native_enemy_stream.gd")
+const PlayerStream = preload("../run/native_player_stream.gd")
+const LinkProbe = preload("../session/link_probe.gd")
+const HOST := 100
+const GUEST := 200
+
+var hits := []
+
+class Spawner:
+	extends Node
+	signal enemy_respawned(enemy)
+	var enemies := []
+	var bosses := []
+	var _main: Node
+
+
+class PoseSource:
+	extends Node2D
+	var dead := false
+	var _hurtbox := {"_collision": null}
+
+
+class ContactEnemy:
+	extends Node
+	var dead := false
+	var _pending_die := false
+	var _is_charmed := false
+	var current_stats := {"health": 10}
+	var _hitbox: Node
+
+
+class ContactBox:
+	extends Area2D
+	var active := true
+	var deals_damage := true
+	var is_healing := false
+	var damage := 3
+	var _collision: CollisionShape2D
+
+	func is_disabled() -> bool:
+		return _collision.disabled
+
+
+func _init() -> void:
+	call_deferred("run_tests")
+
+
+func run_tests() -> void:
+	create_timer(10.0).connect("timeout", self, "quit", [1])
+	var scene := Node.new()
+	get_root().add_child(scene)
+	set_current_scene(scene)
+	yield(self, "idle_frame")
+	if not test_contacts() or not test_full_roster() or not test_player_timeline() or not test_jitter_correction() or not test_cadence():
+		quit(1)
+		return
+	print("NetPotatoProbe: PASS seven guest contacts, dead source, duplicate events, stale frames and render-rate independence; simulated transport")
+	quit(0)
+
+
+func record_hit(damage: int) -> void:
+	hits.append(damage)
+
+
+func test_cadence() -> bool:
+	var spawner := Spawner.new()
+	get_root().add_child(spawner)
+	var player := PoseSource.new()
+	var shape := CollisionShape2D.new()
+	shape.disabled = true
+	player._hurtbox._collision = shape
+	player.add_child(shape)
+	get_root().add_child(player)
+	for rate in [30, 60, 144]:
+		var players := PlayerStream.new()
+		assert(players.configure("sample rate".sha256_text(), player, [HOST]))
+		var enemies := EnemyStream.new()
+		enemies._source = weakref(spawner)
+		for index in range(rate * 5):
+			var stamp := 1000 + int(index * 1000.0 / rate)
+			var pose := players.sample(stamp)
+			var state := enemies.sample(stamp)
+			assert(pose.empty() == state.empty())
+			if not pose.empty():
+				assert(pose.sample_ms == stamp and state.host_ms == stamp and pose.sequence == state.sequence)
+		assert(enemies.sequence == 50)
+		assert(enemies.sample(7210).sequence == 51 and enemies.sample(7211).empty())
+		assert(players.sample(7210).sequence == 51 and players.sample(7211).empty())
+	player.free()
+	spawner.free()
+	print("NetPotatoProbe: PASS native enemy and player cadence at 30/60/144 FPS, no post-stall burst")
+	return true
+
+
+func make_probe(now: int) -> Reference:
+	var probe := LinkProbe.new()
+	probe.next_ping(now)
+	probe.receive({"type": "pong", "stamp": str(now), "remote_ms": now + 50020}, now + 40)
+	return probe
+
+
+func make_receiver() -> Reference:
+	var stream := EnemyStream.new()
+	stream.host = HOST
+	stream.local_peer = GUEST
+	stream.checkpoint = "timing wave".sha256_text()
+	stream._catalog = "timing catalog".sha256_text()
+	stream._expires = 10000
+	stream.timeline.probe = make_probe(900)
+	stream.connect("contact_confirmed", self, "record_hit")
+	return stream
+
+
+func test_contacts() -> bool:
+	var spawner := Spawner.new()
+	get_root().add_child(spawner)
+	var shape := CollisionShape2D.new()
+	shape.shape = CircleShape2D.new()
+	shape.shape.radius = 10
+	var enemy := ContactEnemy.new()
+	var hitbox := ContactBox.new()
+	hitbox.collision_layer = 4
+	hitbox._collision = shape
+	enemy._hitbox = hitbox
+	spawner.add_child(enemy)
+	enemy.add_child(hitbox)
+	hitbox.add_child(shape)
+	spawner.enemies.append(enemy)
+	var circle := CircleShape2D.new()
+	circle.radius = 10
+	var poses := {GUEST: {"circle": circle, "transform": Transform2D.IDENTITY, "contact_until": 51300}}
+	var source := EnemyStream.new()
+	source.host = HOST
+	source.checkpoint = "timing wave".sha256_text()
+	source._catalog = "timing catalog".sha256_text()
+	source._epoch = "timing epoch".sha256_text()
+	source._source = weakref(spawner)
+	source._births[enemy.get_instance_id()] = 7
+	shape.position = Vector2(100, 0)
+	source.collect_contacts(51080, poses)
+	assert(source._pending_contacts.empty())
+	shape.position = Vector2(0, 0)
+	source.collect_contacts(51090, poses)
+	assert(source._pending_contacts.size() == 1 and source._contact_serial == 1)
+	source.collect_contacts(51095, poses)
+	assert(source._contact_serial == 1)
+	shape.position = Vector2(100, 0)
+	source.collect_contacts(51099, poses)
+	spawner.enemies.clear()
+	var frame: Dictionary = source.sample(51100)
+	assert(frame.rows.empty() and frame.contacts == [[str(GUEST), 1, 7, 3, 51090]] and source._pending_contacts.empty())
+	var guest := make_receiver()
+	assert(guest.receive(HOST, JSON.parse(JSON.print(frame)).result, 1100) and hits == [3])
+	assert(not guest.receive(HOST, frame, 1101) and hits == [3])
+	var invalid := frame.duplicate(true)
+	invalid.sequence = 2
+	invalid.host_ms = 51200
+	invalid.contacts[0][4] = 51201
+	assert(not guest.receive(HOST, invalid, 1200) and guest.sequence == 1 and guest._received_contact_serial == 1)
+	var repeated := frame.duplicate(true)
+	repeated.sequence = 2
+	repeated.host_ms = 51200
+	assert(guest.receive(HOST, repeated, 1200) and hits == [3])
+	guest.timeline.probe = make_probe(4000)
+	guest._expires = 10000
+	var stale := repeated.duplicate(true)
+	stale.sequence = 3
+	stale.host_ms = 51300
+	stale.contacts = [[str(GUEST), 2, 8, 9, 51299]]
+	assert(not guest.receive(HOST, stale, 4400) and guest.sequence == 2 and hits == [3])
+	stale.host_ms = 54400
+	assert(guest.receive(HOST, stale, 4400) and hits == [3] and guest._received_contact_serial == 2)
+	shape.position = Vector2.ZERO
+	poses[GUEST].contact_until = 54500
+	source._collect_contacts(shape, 8, 4, poses, 54390)
+	source._expires = 55000
+	var finish: Dictionary = source.finish_message(54400)
+	finish.sequence = guest.sequence
+	assert(guest.receive_finish(HOST, JSON.parse(JSON.print(finish)).result, 4400) and hits == [3])
+	assert(not guest.receive_finish(HOST, finish, 4401))
+	var other := make_receiver()
+	other.sequence = source.sequence
+	other._epoch = source._epoch
+	other.timeline.probe = make_probe(4000)
+	finish.sequence = source.sequence
+	assert(other.receive_finish(HOST, finish, 4400) and hits == [3, 4])
+	poses[GUEST].contact_until = 54500
+	source._pending_contacts.clear()
+	source._collect_contacts(shape, 9, 4, poses, 54500)
+	assert(source._pending_contacts.empty())
+	source.close()
+	spawner.free()
+	return true
+
+
+func test_player_timeline() -> bool:
+	var player := Node2D.new()
+	get_root().add_child(player)
+	for rate in [30, 60, 144]:
+		var stream := PlayerStream.new()
+		assert(stream.configure("poses".sha256_text(), player, [HOST]))
+		var probe := make_probe(900)
+		var packet := {"type": PlayerStream.PACKET, "checkpoint": stream.checkpoint, "sequence": 1, "sample_ms": 51000, "x": 0, "y": 0, "alive": true}
+		assert(stream.receive(HOST, packet, 1020, probe))
+		packet.sequence = 2
+		packet.sample_ms = 51100
+		packet.x = 100
+		assert(stream.receive(HOST, packet, 1120, probe))
+		for tick in range(int(0.04 * rate) + 1):
+			stream.render_position(HOST, 1120 + int(1000.0 * tick / rate))
+		assert(stream.render_position(HOST, 1160).is_equal_approx(Vector2(40, 0)))
+		assert(stream.poses[HOST].position == Vector2(100, 0))
+		packet.sequence = 3
+		packet.sample_ms = 51050
+		assert(not stream.receive(HOST, packet, 1200, probe) and stream._sequences[HOST] == 2)
+		assert(stream.render_position(HOST, 1500) == Vector2(100, 0))
+		stream.prune(2620)
+		assert(stream.poses.empty() and stream._timelines.empty())
+	player.free()
+	return true
+
+
+func test_full_roster() -> bool:
+	var source := EnemyStream.new()
+	var shape := CollisionShape2D.new()
+	shape.shape = CircleShape2D.new()
+	shape.shape.radius = 10
+	get_root().add_child(shape)
+	var poses := {}
+	for index in range(7):
+		var circle := CircleShape2D.new()
+		circle.radius = 10
+		poses[GUEST + index] = {"circle": circle, "transform": Transform2D(0.0, Vector2(index, 0)), "contact_until": 51150}
+	source._collect_contacts(shape, 11, 2, poses, 51050)
+	source._collect_contacts(shape, 12, 6, poses, 51060)
+	var events := source._pending_contacts.values()
+	assert(events.size() == 7 and source._contact_serial == 7)
+	for peer_id in poses:
+		var guest := make_receiver()
+		guest.local_peer = peer_id
+		var contact: Dictionary = guest._contact_for_local(events, 51100, 1120)
+		assert(contact.damage == 2 and contact.serial == source._pending_contacts[peer_id][1])
+		guest._apply_contact(contact)
+		assert(guest._contact_for_local(events, 51100, 1121).damage == 0)
+	shape.free()
+	return true
+
+
+func test_jitter_correction() -> bool:
+	for rate in [30, 60, 144]:
+		var timeline := EnemyStream.Timeline.new()
+		timeline.probe = make_probe(900)
+		for stamp in [50800, 50900, 51000]:
+			timeline.push(stamp, stamp - 50000, {1: {"position": Vector2(stamp - 50800, 0)}})
+		assert(timeline.playback(1000) == 50880)
+		timeline.push(51100, 1001, {1: {"position": Vector2(300, 0)}})
+		for tick in range(1, int(0.1 * rate) + 1):
+			timeline.playback(1000 + int(1000.0 * tick / rate))
+		assert(timeline.playback(1100) == 50960 and timeline.position(1).is_equal_approx(Vector2(160, 0)))
+		timeline.probe = null
+		for tick in range(1, int(0.1 * rate) + 1):
+			timeline.playback(1100 + int(1000.0 * tick / rate))
+		assert(timeline.playback(1200) == 51080 and timeline.position(1).is_equal_approx(Vector2(280, 0)))
+	return true

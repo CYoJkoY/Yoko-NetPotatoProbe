@@ -1,0 +1,129 @@
+extends Node
+
+const Adapter = preload("solo_run_adapter.gd")
+const Store = preload("checkpoint_store.gd")
+const Vanilla = preload("vanilla_run_adapter.gd")
+const TIMEOUT_MS := 30000
+const RETRY_MS := 500
+
+var _session: Node
+var _exchange: Reference
+var _checkpoint := ""
+var _deadline := 0
+var _retry := 0
+var _committed := false
+
+
+func open_slot(session: Node, slot: int, create: bool, folder: String) -> String:
+	if slot < 1 or slot > 99 or not OS.has_feature("editor") or not DebugService.disable_saving or not ProgressData.has_method("netp_start_wave"):
+		return "原版联机实验未启用。"
+	var previous := RunData.get_tree().current_scene
+	if previous == null or previous is Main or previous.has_node("NetPotatoResume") or previous.is_queued_for_deletion() or not _safe_boundary():
+		return "当前场景无法开始原版对局。"
+	var identity := ("native-dev-v1:" + str(slot)).sha256_text()
+	if not session.open_checkpoints(identity, folder):
+		return "请确认所有成员均已通过校验。"
+	var store: Reference = session.checkpoints.store
+	if create:
+		if store.has_local_files():
+			return "此槽已有本地进度，请继续对局或更换槽位。"
+		RunData.reset()
+		RunData.current_wave = 1
+		RunData.current_zone = 0
+		RunData.add_character(load("res://items/characters/well_rounded/well_rounded_data.tres"), 0)
+		RunData.add_weapon(load("res://weapons/ranged/pistol/1/pistol_data.tres"), 0, true)
+		RunData.current_background = ItemService.backgrounds[0]
+		if Adapter.save_wave_boundary(session, 1, identity, "").empty():
+			return "无法写入首波进度，请检查本地存档。"
+	elif store.candidates().empty():
+		return "此槽没有可用进度，请核对成员、版本与槽位。"
+	return "" if begin(session) else "当前场景无法继续原版对局。"
+
+
+func begin(session: Node) -> bool:
+	if _exchange != null or not _available(session):
+		return false
+	var previous := RunData.get_tree().current_scene
+	if previous == null or previous is Main or previous.is_queued_for_deletion() or previous.has_node("NetPotatoResume"):
+		return false
+	_session = session
+	_exchange = session.checkpoints
+	_exchange.cancel_transition()
+	_deadline = OS.get_ticks_msec() + TIMEOUT_MS
+	name = "NetPotatoResume"
+	previous.add_child(self)
+	return true
+
+
+func _available(session: Node) -> bool:
+	if not OS.has_feature("editor") or not DebugService.disable_saving or not ProgressData.has_method("netp_start_wave"):
+		return false
+	if not is_instance_valid(session) or session.is_queued_for_deletion() or not session.can_use_run_checkpoints() or session.shop_barrier != null:
+		return false
+	return _safe_boundary()
+
+
+func _safe_boundary() -> bool:
+	return not ProgressData.netp_run_active() and not RunData.get_tree().paused and Vanilla.at_solo_boundary(RunData, true)
+
+
+func _exit_tree() -> void:
+	if not _committed and _exchange != null and _exchange.enemy_stream == null:
+		_exchange.cancel_transition()
+
+
+func _fail(reason: String) -> void:
+	set_process(false)
+	queue_free()
+	if is_instance_valid(_session) and _session.checkpoints == _exchange and _exchange.enemy_stream == null:
+		_session.fail_wave(_exchange, reason)
+
+
+func _process(_delta: float) -> void:
+	var now := OS.get_ticks_msec()
+	if not _available(_session) or _session.checkpoints != _exchange or get_parent() != get_tree().current_scene or get_parent().is_queued_for_deletion():
+		_fail("续局已中断，房间成员或游戏场景发生变化。")
+		return
+	if now >= _deadline:
+		_fail("核对共同进度超时，请确认所有队友都在续局。")
+		return
+	if _exchange.ready(now):
+		var shared: Dictionary = _session.shared_checkpoint(now)
+		if shared.empty() or (not _checkpoint.empty() and shared.id != _checkpoint):
+			_fail("未找到一致的共同进度，请检查队伍和存档。")
+			return
+		if _checkpoint.empty():
+			var state := Adapter.restore(_exchange.store, shared.id)
+			if not _supported(state):
+				_fail("本地进度不可用或不支持此波次。")
+				return
+			if Store.boundary_phase(state) == Store.SHOP:
+				var shop := Adapter.open_shared_shop(_session, now, get_parent())
+				if shop == null:
+					_fail("无法恢复共同商店进度。")
+					return
+				shop.connect("netp_wave_ready", ProgressData, "netp_on_wave_ready", [shop, weakref(get_parent())], CONNECT_ONESHOT)
+				_committed = true
+				queue_free()
+				return
+			_checkpoint = shared.id
+			_exchange.prepared_wave = _checkpoint
+			_retry = now
+		elif _exchange.everyone_prepared(_checkpoint, now):
+			if not Adapter.restore_shared_boundary(_session, now):
+				_fail("无法加载本地波次进度。")
+				return
+			_committed = true
+			queue_free()
+			ProgressData.netp_start_wave(_session, _exchange, weakref(get_parent()), _checkpoint)
+			return
+		_exchange.invalidate_query()
+	if now >= _retry:
+		_retry = now + RETRY_MS
+		_session.query_checkpoints(now, true)
+
+
+func _supported(state: Dictionary) -> bool:
+	if state.empty() or not Vanilla.valid_native_state(state) or state.is_endless_run or state.current_zone != 0 or state.current_difficulty != 0:
+		return false
+	return state.current_wave <= state.nb_of_waves and state.current_wave <= ZoneService.get_zone_data(0).waves_data.size()

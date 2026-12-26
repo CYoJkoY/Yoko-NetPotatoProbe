@@ -1,0 +1,15 @@
+{
+  "name": "NetPotatoProbe",
+  "namespace": "Yoko",
+  "version_number": "0.4.21",
+  "description": "Private Steam lobby and one-wave co-op practice with host handover and local checkpoint recovery. Press F6 on the main menu. Experimental; not a full run.",
+  "website_url": "",
+  "dependencies": [],
+  "extra": {
+    "g\u006fdot": {
+      "authors": ["Yoko"],
+      "compatible_game_version": ["1.2.0.8"],
+      "compatible_mod_loader_version": ["6.3.0"]
+    }
+  }
+}

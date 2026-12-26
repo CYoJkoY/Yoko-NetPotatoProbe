@@ -1,0 +1,694 @@
+extends MainLoop
+
+const CompatibilityHandshake = preload("../session/compatibility_handshake.gd")
+const RoomKey = preload("../session/room_key.gd")
+const PrivateLobbySession = preload("../session/private_lobby_session.gd")
+const PrivateLobbySpike = preload("private_lobby_spike.gd")
+const RoomEvidence = preload("room_evidence.gd")
+const LobbyPanel = preload("../ui/private_lobby.tscn")
+const RouteObservation = preload("../session/route_observation.gd")
+
+
+class FakeSteam:
+	signal lobby_created
+	signal lobby_joined
+	signal lobby_invite
+	signal lobby_data_update
+	signal p2p_session_request
+	signal p2p_session_connect_fail
+
+	var local_id := 100
+	var online := true
+	var owner_id := 100
+	var lobby_type := -1
+	var lobby_id := 0
+	var members := []
+	var created_type := -1
+	var created_limit := 0
+	var member_limit := 8
+	var invited_peer := 0
+	var metadata := {}
+	var incoming := []
+	var joined := 0
+	var left_lobby := 0
+	var sent_packets := []
+	var connection := {}
+	var relationship := 0
+	var requested_room := 0
+	var request_ok := true
+	var failed_key := ""
+
+	func deliver_lobby_update(room_id: int, success := 1, member_id := 0) -> void:
+		var event := "lobby_data_update"
+		assert(has_signal(event) and not get_signal_connection_list(event).empty())
+		emit_signal(event, success, room_id, room_id if member_id == 0 else member_id)
+
+	func requestLobbyData(room_id: int) -> bool:
+		requested_room = room_id
+		return request_ok
+
+	func getFriendRelationship(_peer_id: int) -> int:
+		return relationship
+
+	func createLobby(room_type: int, member_limit: int) -> void:
+		created_type = room_type
+		created_limit = member_limit
+
+	func inviteUserToLobby(_room_id: int, peer_id: int) -> bool:
+		invited_peer = peer_id
+		return true
+
+	func joinLobby(room_id: int) -> void:
+		joined = room_id
+
+	func getSteamID() -> int:
+		return local_id
+
+	func loggedOn() -> bool:
+		return online
+
+	func getLobbyOwner(_room_id: int) -> int:
+		return owner_id
+
+	func setLobbyOwner(_room_id: int, peer_id: int) -> bool:
+		owner_id = peer_id
+		return true
+
+	func setLobbyType(_room_id: int, room_type: int) -> bool:
+		lobby_type = room_type
+		return true
+
+	func getLobbyData(_room_id: int, key: String) -> String:
+		return metadata.get(key, "")
+
+	func setLobbyData(_room_id: int, key: String, value: String) -> bool:
+		if key == failed_key:
+			return false
+		metadata[key] = value
+		return true
+
+	func getLobbyMemberLimit(_room_id: int) -> int:
+		return member_limit
+
+	func getNumLobbyMembers(_room_id: int) -> int:
+		return members.size()
+
+	func getLobbyMemberByIndex(_room_id: int, index: int) -> int:
+		return members[index]
+
+	func leaveLobby(room_id: int) -> void:
+		left_lobby = room_id
+
+	func getAvailableP2PPacketSize(_channel: int) -> int:
+		return 0 if incoming.empty() else incoming[0].data.size()
+
+	func getP2PSessionState(_peer_id: int) -> Dictionary:
+		return connection
+
+	func readP2PPacket(_packet_size: int, _channel: int) -> Dictionary:
+		return incoming.pop_front()
+
+	func sendP2PPacket(peer_id: int, data: PoolByteArray, send_type: int, _channel: int) -> bool:
+		sent_packets.append({"peer_id": peer_id, "data": data, "send_type": send_type})
+		return true
+
+	func acceptP2PSessionWithUser(_peer_id: int) -> bool:
+		return true
+
+	func closeP2PChannelWithUser(_peer_id: int, _channel: int) -> bool:
+		return true
+
+	func run_callbacks() -> void:
+		pass
+
+	func closeP2PSessionWithUser(_peer_id: int) -> bool:
+		return true
+
+	func deliver_to(receiver: Reference) -> void:
+		for packet in sent_packets:
+			assert(packet.peer_id == receiver.local_id)
+			receiver.incoming.append({"remote_steam_id": local_id, "data": packet.data})
+		sent_packets.clear()
+
+
+# ══════════════════════════════════════════ Extensions ══════════════════════════════════════════ #
+
+func _initialize() -> void:
+	netp_test_platform_identity()
+	netp_test_private_room_is_required()
+	netp_test_room_key()
+	netp_test_compatible_peer_completes_both_directions()
+	netp_test_probe_timeout_and_recovery()
+	netp_test_incompatible_peer_is_removed_by_owner()
+	netp_test_invitation_is_opt_in()
+	netp_test_preflight()
+	netp_test_cancel_in_flight()
+	netp_test_lobby_panel()
+	netp_test_multiclient_exchange()
+	netp_test_owner_returns_after_revalidation()
+	netp_test_probe_exchange()
+	netp_test_route_observation_is_conservative()
+	print("NetPotatoProbe: private lobby session tests complete")
+
+
+func _idle(_delta: float) -> bool:
+	return true
+
+
+# ══════════════════════════════════════════ Methods ══════════════════════════════════════════ #
+
+func netp_test_probe_exchange() -> void:
+	print("NetPotatoProbe: BEGIN SIMULATION (FakeSteam, no network)")
+	var host := PrivateLobbySpike.new()
+	var guest := PrivateLobbySpike.new()
+	for spike in [host, guest]:
+		spike.steam = FakeSteam.new()
+		spike.steam.member_limit = 2
+		spike.steam.members = [100, 200]
+		spike.callback_method = "run_callbacks"
+		spike.deadline = OS.get_ticks_msec() + 90000
+	host.role = "host"
+	host.peer_id = 200
+	guest.role = "guest"
+	guest.peer_id = 100
+	guest.steam.local_id = 200
+	host.on_lobby_created(1, 700)
+	assert(host.steam.invited_peer == 200)
+	guest.on_lobby_invite(100, 700, guest.APP_ID)
+	assert(guest.steam.joined == 700)
+	guest.on_lobby_joined(700, 0, false, 1)
+	host.steam.incoming.append({"remote_steam_id": 200, "data": ("699:" + host.PING).to_utf8()})
+	assert(not host.poll() and not host.received_ping)
+	assert(not guest.poll() and guest.sent_ping)
+	guest.steam.deliver_to(host.steam)
+	assert(not host.poll() and host.received_ping)
+	host.steam.deliver_to(guest.steam)
+	assert(not guest.poll() and guest.measuring and guest.linger_until == 0)
+	assert(guest.sample_started >= 0)
+	guest._receive_sample(guest.ECHO + "3", guest.sample_started + 30)
+	assert(guest.samples.empty())
+	guest.steam.connection = {"connection_active": 1, "using_relay": 0}
+	host.steam.connection = {"connection_active": 1, "using_relay": 1}
+	for _step in range(30):
+		guest.steam.deliver_to(host.steam)
+		host.next_sample_at = 0
+		if host.poll():
+			break
+		host.steam.deliver_to(guest.steam)
+		guest.next_sample_at = 0
+		assert(not guest.poll())
+	assert(host.finished and OS.exit_code == 0 and host.sent_done and host.remote_done)
+	assert(guest.linger_until > 0 and guest.sent_done and guest.remote_done)
+	assert(guest.samples.size() == guest.SAMPLE_COUNT and host.samples.size() == host.SAMPLE_COUNT)
+	assert(guest.samples[0].begins_with("unknown:") and guest.samples[1].begins_with("direct:") and host.samples[0].begins_with("relay:"))
+	assert(guest.RoomEvidence.relationship_for(guest.steam, 100) == "none")
+	guest.steam.relationship = 3
+	assert(guest.RoomEvidence.relationship_for(guest.steam, 100) == "friend")
+	guest.steam.relationship = 2
+	assert(guest.RoomEvidence.relationship_for(guest.steam, 100) == "unknown")
+	guest.linger_until = 1
+	assert(guest.poll() and OS.exit_code == 0)
+	host.close()
+	guest.close()
+	assert(host.steam.left_lobby == 700 and guest.steam.left_lobby == 700)
+	print("NetPotatoProbe: END SIMULATION")
+
+
+func netp_test_route_observation_is_conservative() -> void:
+	var steam := FakeSteam.new()
+	assert(RouteObservation.read(steam, 200).route == RouteObservation.UNKNOWN)
+	steam.connection = {"connection_active": 1}
+	assert(RouteObservation.read(steam, 200).route == RouteObservation.UNKNOWN)
+	steam.connection.using_relay = 1
+	var relay := RouteObservation.read(steam, 200)
+	assert(relay.route == RouteObservation.RELAY and relay.proven and relay.source == "Steam P2P session state")
+	steam.connection.using_relay = 0
+	assert(RouteObservation.read(steam, 200).route == RouteObservation.DIRECT)
+	steam.connection.connection_active = 0
+	assert(RouteObservation.read(steam, 200).route == RouteObservation.UNKNOWN)
+	steam.connection = {"connection_active": true, "using_relay": false}
+	assert(RouteObservation.read(steam, 200).route == RouteObservation.DIRECT)
+	for invalid in [null, "0", -1, 2]:
+		steam.connection = {"connection_active": 1, "using_relay": invalid}
+		assert(not RouteObservation.read(steam, 200).proven)
+		steam.connection = {"connection_active": invalid, "using_relay": 0}
+		assert(RouteObservation.read(steam, 200).route == RouteObservation.UNKNOWN)
+	assert(RouteObservation.read(Reference.new(), 200).route == RouteObservation.UNKNOWN)
+	print("NetPotatoProbe: conservative Steam route observation passed")
+
+
+func netp_test_platform_identity() -> void:
+	var steam := FakeSteam.new()
+	var session := PrivateLobbySession.new()
+	var manifest := sample_manifest()
+	assert(not session.initialize_for_game(steam, "user", manifest))
+	assert(not session.initialize_for_game(steam, "101", manifest))
+	steam.online = false
+	assert(not session.initialize_for_game(steam, "100", manifest))
+	assert(not session.initialized and not session.create_private_room())
+	steam.online = true
+	assert(session.initialize_for_game(steam, "100", manifest))
+	assert(session.create_private_room())
+	session.on_lobby_created(1, 700)
+	assert(session.is_room_owner())
+	session.shutdown()
+	assert(steam.left_lobby == 700)
+	for signal_name in session.STEAM_SIGNALS:
+		assert(not steam.is_connected(signal_name, session, "on_%s" % signal_name))
+	session.free()
+	print("NetPotatoProbe: platform identity and callback cleanup passed")
+
+
+func netp_test_private_room_is_required() -> void:
+	var steam := FakeSteam.new()
+	var session := PrivateLobbySession.new()
+	assert(session.initialize(steam, sample_manifest()))
+	assert(session.create_private_room())
+	assert(not session.create_private_room())
+	assert(steam.created_type == 0)
+	assert(steam.created_limit == 8)
+	session.on_lobby_created(1, 700)
+	assert(session.lobby_id == 700)
+	assert(steam.lobby_type == 0)
+	assert(session.invite_player(200))
+	assert(steam.invited_peer == 200)
+	session.on_lobby_joined(701, 0, false, 1)
+	assert(session.lobby_id == 700 and steam.left_lobby == 0)
+	session.shutdown()
+	session.free()
+
+
+static func netp_wait(session: Node, owner: int, room: int) -> bool:
+	var key := RoomKey.generate()
+	session.steam.metadata[RoomKey.METADATA] = RoomKey.stamp(key, room)
+	return session.wait_for_invite(owner, key)
+
+
+static func netp_offer(session: Node, peer_id: int) -> void:
+	if session._room_key.empty():
+		session._room_key = RoomKey.generate()
+	session._handle_payload(peer_id, CompatibilityHandshake.create_offer(session.local_manifest, RoomKey.generate()))
+
+
+static func netp_decision(session: Node, peer_id: int) -> String:
+	var proof := RoomKey.proof(session._room_key, session.lobby_id, peer_id, session.steam.local_id, session.peer_states[peer_id].challenge, true)
+	return CompatibilityHandshake.create_decision(true, PoolStringArray(), proof)
+
+
+func netp_test_room_key() -> void:
+	var steam := FakeSteam.new()
+	var session := PrivateLobbySession.new()
+	assert(session.initialize(steam, sample_manifest()))
+	steam.failed_key = RoomKey.METADATA
+	assert(session.create_private_room())
+	session.on_lobby_created(1, 699)
+	assert(steam.left_lobby == 699 and session._room_key.empty())
+	steam.failed_key = ""
+	steam.members = [100, 200]
+	assert(session.create_private_room())
+	session.on_lobby_created(1, 700)
+	var key := session.owner_key()
+	assert(RoomKey.valid(key) and not key in JSON.print(steam.metadata))
+	assert(not key in JSON.print(session.room_status()))
+	netp_offer(session, 200)
+	var stale := netp_decision(session, 200)
+	session._forget_peer(200)
+	netp_offer(session, 200)
+	session._handle_payload(200, stale)
+	assert(session.compatible_peers().empty())
+	var nonce: String = session.peer_states[200].challenge
+	for invalid in ["", steam.metadata[RoomKey.METADATA], RoomKey.proof(key, 700, 100, 200, nonce, true), RoomKey.proof(key, 701, 200, 100, nonce, true), RoomKey.proof(RoomKey.generate(), 700, 200, 100, nonce, true)]:
+		session._handle_payload(200, CompatibilityHandshake.create_decision(true, PoolStringArray(), invalid))
+		assert(session.compatible_peers().empty())
+	session._handle_payload(200, netp_decision(session, 200))
+	assert(session.compatible_peers() == [200])
+	for packet in steam.sent_packets:
+		assert(not key in packet.data.get_string_from_utf8())
+	session.leave_room()
+	assert(session._room_key.empty())
+	steam.owner_id = 200
+	steam.metadata[session.CREATOR_KEY] = "200"
+	assert(not session.wait_for_invite(200, ""))
+	assert(not session.wait_for_invite(200, "z" + key.substr(1)))
+	assert(session.wait_for_invite(200, RoomKey.generate()))
+	session.on_lobby_invite(200, 700, session.APP_ID)
+	steam.deliver_lobby_update(700)
+	assert(steam.joined == 0 and session._room_key.empty())
+	assert(session.wait_for_invite(200, key))
+	session.on_lobby_invite(200, 700, session.APP_ID)
+	steam.deliver_lobby_update(700)
+	assert(steam.joined == 700)
+	steam.metadata.erase(RoomKey.METADATA)
+	session.on_lobby_joined(700, 0, false, 1)
+	assert(session.lobby_id == 0 and session._room_key.empty())
+	session.shutdown()
+	session.free()
+	print("NetPotatoProbe: room key preflight, recheck, challenge binding and cleanup passed")
+
+
+func netp_test_invitation_is_opt_in() -> void:
+	var steam := FakeSteam.new()
+	var session := PrivateLobbySession.new()
+	assert(session.initialize(steam, sample_manifest()))
+	for signal_name in session.STEAM_SIGNALS:
+		assert(steam.is_connected(signal_name, session, "on_%s" % signal_name))
+	session.on_lobby_invite(200, 701, session.APP_ID)
+	assert(steam.joined == 0)
+	assert(netp_wait(session, 200, 701))
+	session.on_lobby_invite(300, 701, session.APP_ID)
+	session.on_lobby_invite(200, 701, 42)
+	assert(steam.joined == 0)
+	session.on_lobby_invite(200, 701, session.APP_ID)
+	steam.metadata[session.STAMP_KEY] = session.CompatibilityManifest.lobby_stamp(sample_manifest())
+	assert(steam.requested_room == 701 and steam.joined == 0)
+	steam.deliver_lobby_update(701)
+	assert(steam.joined == 701)
+	session.on_lobby_joined(701, 0, false, 1)
+	assert(session.lobby_id == 0)
+	assert(steam.left_lobby == 701)
+	steam.metadata[session.CREATOR_KEY] = "100"
+	assert(netp_wait(session, 200, 702))
+	session.on_lobby_invite(200, 702, session.APP_ID)
+	steam.deliver_lobby_update(702)
+	session.on_lobby_joined(702, 0, false, 1)
+	assert(session.lobby_id == 0 and steam.left_lobby == 702)
+	session.shutdown()
+	session.free()
+
+
+func netp_test_preflight() -> void:
+	var steam := FakeSteam.new()
+	var session := PrivateLobbySession.new()
+	assert(session.initialize(steam, sample_manifest()))
+	steam.failed_key = session.STAMP_KEY
+	assert(session.create_private_room())
+	session.on_lobby_created(1, 699)
+	assert(session.lobby_id == 0 and steam.left_lobby == 699)
+	steam.failed_key = ""
+	steam.owner_id = 200
+	steam.metadata[session.CREATOR_KEY] = "200"
+	var stamp := PrivateLobbySession.CompatibilityManifest.lobby_stamp(sample_manifest())
+	var changed := sample_manifest()
+	changed.mods[0].content = "changed".sha256_text()
+	for invalid in ["", "[]", stamp.replace("1.2.0.8", "1.2.0.7"), stamp.replace("6.3.0", "6.2.0"), PrivateLobbySession.CompatibilityManifest.lobby_stamp(changed)]:
+		steam.metadata[session.STAMP_KEY] = invalid
+		assert(netp_wait(session, 200, 700))
+		session.on_lobby_invite(200, 700, session.APP_ID)
+		assert(session.room_status().phase == "checking")
+		steam.deliver_lobby_update(700)
+		assert(steam.joined == 0 and session.room_status().phase == "idle")
+	steam.metadata[session.STAMP_KEY] = stamp
+	for outcome in ["cancel", "timeout", "failed", "denied", "blocked"]:
+		steam.request_ok = outcome != "denied"
+		assert(netp_wait(session, 200, 700))
+		session.on_lobby_invite(200, 700, session.APP_ID)
+		if outcome == "cancel":
+			session.leave_room()
+		elif outcome == "timeout":
+			session.poll(session.check_deadline)
+		elif outcome == "failed":
+			steam.deliver_lobby_update(700, 0)
+		elif outcome == "blocked":
+			steam.metadata[session.BLOCK_PREFIX + "100"] = "1"
+		steam.deliver_lobby_update(700)
+		assert(steam.joined == 0 and session.room_status().phase == "idle")
+	steam.metadata.erase(session.BLOCK_PREFIX + "100")
+	assert(netp_wait(session, 200, 700))
+	session.on_lobby_invite(200, 700, session.APP_ID)
+	steam.deliver_lobby_update(701)
+	steam.deliver_lobby_update(700, 1, 200)
+	assert(steam.joined == 0 and session.room_status().phase == "checking")
+	steam.deliver_lobby_update(700)
+	assert(steam.joined == 700 and session.room_status().phase == "joining")
+	steam.metadata[session.STAMP_KEY] = ""
+	session.on_lobby_joined(700, 0, false, 1)
+	assert(steam.left_lobby == 700 and session.lobby_id == 0)
+	session.shutdown()
+	session.free()
+	print("NetPotatoProbe: simulated preflight rejection and cancellation passed")
+
+
+func netp_test_cancel_in_flight() -> void:
+	var steam := FakeSteam.new()
+	var session := PrivateLobbySession.new()
+	assert(session.initialize(steam, sample_manifest()))
+	assert(session.create_private_room())
+	session.leave_room()
+	assert(session.room_status().phase == "cancelling")
+	assert(not session.create_private_room())
+	session.on_lobby_created(1, 700)
+	assert(steam.left_lobby == 700 and session.room_status().phase == "idle")
+	steam.metadata[session.STAMP_KEY] = session.CompatibilityManifest.lobby_stamp(sample_manifest())
+	assert(netp_wait(session, 200, 701))
+	session.on_lobby_invite(200, 701, session.APP_ID)
+	steam.deliver_lobby_update(701)
+	session.leave_room()
+	session.on_lobby_joined(702, 0, false, 1)
+	assert(steam.left_lobby == 700 and session.room_status().phase == "cancelling")
+	session.on_lobby_joined(701, 0, false, 1)
+	assert(steam.left_lobby == 701 and session.room_status().phase == "idle")
+	session.shutdown()
+	session.free()
+
+
+func netp_test_lobby_panel() -> void:
+	var steam := FakeSteam.new()
+	steam.local_id = 76561198000000001
+	steam.owner_id = steam.local_id
+	var peer_id := steam.local_id + 1
+	steam.members = [steam.local_id, peer_id]
+	var session := PrivateLobbySession.new()
+	assert(session.initialize(steam, sample_manifest()))
+	var panel := LobbyPanel.instance()
+	panel.bind_session(session)
+	var layout := panel.get_node("Padding/Layout")
+	assert(not layout.get_node("Native").visible)
+	assert(layout.get_node("Actions/Create").visible)
+	assert(not layout.get_node("Actions/Remove").visible)
+	for invalid in ["", "1234", "7656119800000000a", str(steam.local_id)]:
+		layout.get_node("Peer").text = invalid
+		panel.on_wait_pressed()
+		assert(session.invited_by == 0)
+	layout.get_node("Peer").text = str(peer_id)
+	panel.on_wait_pressed()
+	assert(session.invited_by == 0 and layout.get_node("Key").secret)
+	layout.get_node("Key").text = RoomKey.generate()
+	panel.on_wait_pressed()
+	assert(layout.get_node("Key").text.empty())
+	assert(session.invited_by == peer_id)
+	session.leave_room()
+	panel.on_create_pressed()
+	assert(steam.created_type == 0 and steam.created_limit == 8)
+	session.on_lobby_created(1, 700)
+	panel.refresh()
+	assert(layout.get_node("Actions/Invite").visible)
+	panel.on_key_visibility(true)
+	assert(layout.get_node("OwnerKey/Value").text == session.owner_key())
+	panel.on_key_visibility(false)
+	assert(layout.get_node("OwnerKey/Value").text.empty())
+	panel.on_invite_pressed()
+	assert(steam.invited_peer == peer_id)
+	session.poll(1)
+	steam.connection = {"connection_active": 1, "using_relay": 1}
+	netp_offer(session, peer_id)
+	assert(not "校验通过" in layout.get_node("Members").text)
+	session._handle_payload(peer_id, netp_decision(session, peer_id))
+	assert("双向校验通过" in layout.get_node("Members").text)
+	assert("Steam 中继" in layout.get_node("Members").text)
+	steam.connection.using_relay = 0
+	steam.owner_id = peer_id
+	panel.refresh()
+	assert("直连" in layout.get_node("Members").text)
+	assert(not layout.get_node("Actions/Remove").visible)
+	panel.on_remove_pressed()
+	assert(session.compatible_peers() == [peer_id])
+	steam.owner_id = steam.local_id
+	panel.on_remove_pressed()
+	assert(session.compatible_peers().empty())
+	panel.free()
+	session.shutdown()
+	session.free()
+
+
+func netp_test_compatible_peer_completes_both_directions() -> void:
+	var steam := FakeSteam.new()
+	steam.lobby_id = 700
+	steam.members = [100, 200]
+	var session := PrivateLobbySession.new()
+	assert(session.initialize(steam, sample_manifest()))
+	session.lobby_id = 700
+	netp_offer(session, 200)
+	var accepted_offer: String = steam.sent_packets[0].data.get_string_from_utf8()
+	assert(accepted_offer.begins_with("700:"))
+	assert(CompatibilityHandshake.read_decision(accepted_offer.substr(4)).accepted)
+	session._handle_payload(200, netp_decision(session, 200))
+	assert(session.compatible_peers() == [200])
+	session.shutdown()
+	assert(not steam.is_connected("lobby_created", session, "on_lobby_created"))
+	assert(session.lobby_id == 0)
+	session.free()
+
+
+func netp_test_probe_timeout_and_recovery() -> void:
+	var steam := FakeSteam.new()
+	steam.members = [100, 200]
+	var session := PrivateLobbySession.new()
+	assert(session.initialize(steam, sample_manifest()))
+	session.lobby_id = 700
+	session.poll(0)
+	session._handle_payload(200, JSON.print({"type": "ping", "stamp": "1"}))
+	assert(steam.sent_packets.size() == 1)
+	session.poll(3000)
+	assert(steam.sent_packets.size() == 2)
+	netp_offer(session, 200)
+	session._handle_payload(200, netp_decision(session, 200))
+	session.poll(3050)
+	session.poll(9050)
+	assert(session.room_status().members[0].timeout)
+	session._handle_payload(200, JSON.print({"type": "pong", "stamp": "3050"}), 9060)
+	assert(session.room_status().members[0].rtt_ms == -1)
+	session._handle_payload(200, JSON.print({"type": "pong", "stamp": "9050"}), 9082)
+	assert(not session.room_status().members[0].timeout)
+	assert(session.room_status().members[0].rtt_ms == 32)
+	steam.connection = {"connection_active": 1, "using_relay": 0}
+	assert(session.room_status().members[0].rtt_ms == -1)
+	session.poll(11050)
+	steam.connection.using_relay = 1
+	session._handle_payload(200, JSON.print({"type": "pong", "stamp": "11050"}), 11100)
+	assert(session.room_status().members[0].rtt_ms == -1)
+	assert(RoomEvidence.netp_sample(session).empty())
+	session.poll(13050)
+	session._handle_payload(200, JSON.print({"type": "pong", "stamp": "13050"}), 13118)
+	assert("relay:68ms" in RoomEvidence.netp_sample(session))
+	steam.connection.using_relay = 0
+	assert(RoomEvidence.netp_sample(session).empty())
+	assert("direct:pending" in session.diagnostic_status(session.room_status()))
+	session.poll(15050)
+	session._handle_payload(200, JSON.print({"type": "pong", "stamp": "15050"}), 15071)
+	assert("direct:21ms" in RoomEvidence.netp_sample(session))
+	print("NetPotatoProbe: PASS route changes discard stale and in-flight timings")
+	session.shutdown()
+	session.free()
+
+
+func netp_test_incompatible_peer_is_removed_by_owner() -> void:
+	var steam := FakeSteam.new()
+	steam.lobby_id = 700
+	steam.members = [100, 200]
+	var session := PrivateLobbySession.new()
+	assert(session.initialize(steam, sample_manifest()))
+	session.lobby_id = 700
+	var remote_manifest := sample_manifest()
+	remote_manifest.game_version = "1.2.0.7"
+	session._room_key = RoomKey.generate()
+	session._handle_payload(200, CompatibilityHandshake.create_offer(remote_manifest, RoomKey.generate()))
+	assert(not session.invite_player(200))
+	assert(steam.metadata[session.BLOCK_PREFIX + "200"] == "1")
+	assert(session.compatible_peers().empty())
+	session.shutdown()
+	session.free()
+
+
+func netp_test_multiclient_exchange() -> void:
+	for count in range(2, 9):
+		var sessions := {}
+		var members := []
+		var metadata := {}
+		var creator := 76561198000000001
+		var room := 109775240000000001
+		for index in range(count):
+			var peer_id: int = creator + index
+			members.append(peer_id)
+			var steam := FakeSteam.new()
+			steam.owner_id = creator
+			steam.local_id = peer_id
+			steam.members = members
+			steam.metadata = metadata
+			var session := PrivateLobbySession.new()
+			sessions[peer_id] = session
+			assert(session.initialize(steam, sample_manifest()))
+			if index == 0:
+				assert(session.create_private_room())
+				session.on_lobby_created(1, room)
+			else:
+				assert(session.wait_for_invite(creator, sessions[creator].owner_key()))
+				session.on_lobby_invite(creator, room, session.APP_ID)
+				steam.deliver_lobby_update(room)
+				session.on_lobby_joined(room, 0, false, 1)
+			assert(session.lobby_id == room)
+		for step in range(5):
+			for peer_id in members:
+				var session = sessions[peer_id]
+				session.poll(step * 10)
+				if step < 2:
+					assert(session.compatible_peers().empty())
+				if step < 4:
+					assert(RoomEvidence.netp_sample(session).empty())
+			for sender in members:
+				for packet in sessions[sender].steam.sent_packets:
+					sessions[packet.peer_id].steam.incoming.append({"remote_steam_id": sender, "data": packet.data})
+				sessions[sender].steam.sent_packets.clear()
+		var shared := ""
+		var seats := []
+		for session in sessions.values():
+			assert(session.compatible_peers().size() == count - 1)
+			for member in session.room_status().members:
+				assert(member.rtt_ms == 20 and not member.timeout)
+			var sample := RoomEvidence.netp_sample(session)
+			assert(sample.begins_with("SIMULATED room_sample="))
+			assert(not str(creator) in sample and not str(room) in sample)
+			assert("unknown:20ms" in sample)
+			var tag := sample.get_slice(" seat=", 0)
+			assert(shared.empty() or shared == tag)
+			shared = tag
+			var seat := sample.get_slice(" ", 2)
+			assert(not seat in seats and seat.ends_with("/%d" % count))
+			seats.append(seat)
+			if count == 2:
+				assert("relationship=none" in sample)
+				session.steam.relationship = 3
+				assert("relationship=friend" in RoomEvidence.netp_sample(session))
+			else:
+				assert("relationship=unknown" in sample)
+			var probe = session.peer_states[session.compatible_peers()[0]].probe
+			probe.timeout = true
+			assert(RoomEvidence.netp_sample(session).empty())
+			probe.timeout = false
+		assert(sessions[creator].remove_player(creator + 1))
+		assert(RoomEvidence.netp_sample(sessions[creator]).empty())
+		sessions[creator + 1]._refresh_members(500)
+		assert(sessions[creator + 1].lobby_id == 0)
+		for session in sessions.values():
+			session.shutdown()
+			session.free()
+
+
+func netp_test_owner_returns_after_revalidation() -> void:
+	var steam := FakeSteam.new()
+	steam.members = [100, 200]
+	var session := PrivateLobbySession.new()
+	assert(session.initialize(steam, sample_manifest()))
+	session.lobby_id = 700
+	session.creator_id = 200
+	session._refresh_members(1)
+	assert(steam.owner_id == 100)
+	netp_offer(session, 200)
+	session._handle_payload(200, netp_decision(session, 200))
+	session._refresh_members(2)
+	assert(steam.owner_id == 200)
+	steam.members.erase(200)
+	session._refresh_members(3)
+	assert(session.compatible_peers().empty())
+	session.shutdown()
+	session.free()
+
+
+func sample_manifest() -> Dictionary:
+	return {
+		"protocol_version": PrivateLobbySession.CompatibilityManifest.PROTOCOL_VERSION,
+		"game_version": "1.2.0.8",
+		"loader_version": "6.3.0",
+		"updates": [],
+		"dlcs": [],
+		"mods": [{"id": "Yoko-NetPotatoProbe", "version": "0.1.0", "content": "test".sha256_text()}],
+	}

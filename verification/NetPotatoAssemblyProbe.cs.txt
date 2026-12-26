@@ -1,0 +1,7 @@
+public sealed class NetPotatoAssemblyProbe : Godot.Reference
+{
+    public string IdentifyAssembly()
+    {
+        return typeof(NetPotatoAssemblyProbe).Assembly.GetName().Name;
+    }
+}

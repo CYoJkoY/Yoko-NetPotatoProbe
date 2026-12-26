@@ -1,0 +1,283 @@
+extends "checkpoint_tests.gd"
+
+const BINDING := "res://mods-unpacked/Yoko-NetPotatoProbe/run/native_wave_binding.gd"
+const CHARACTER := "res://items/characters/well_rounded/well_rounded_data.tres"
+const PlayerStream = preload("../run/native_player_stream.gd")
+
+
+class MemoryStore:
+	extends "../run/checkpoint_store.gd"
+	var state := {}
+	var identity := "first wave".sha256_text()
+
+	func candidates() -> Array:
+		return [{"id": identity, "sequence": 1}]
+
+	func load_local(checkpoint_id: String) -> Dictionary:
+		return state if checkpoint_id == identity else {}
+
+
+func run_tests() -> void:
+	if not OS.has_feature("editor") or Engine.has_singleton("Steam") or not OS.get_cmdline_args().has("--disable-mods"):
+		quit(1)
+		return
+	create_timer(18.0).connect("timeout", self, "quit", [1])
+	var debug := get_root().get_node("DebugService")
+	debug.disable_saving = true
+	debug.invulnerable = true
+	var previous := Node.new()
+	get_root().add_child(previous)
+	set_current_scene(previous)
+	yield(self, "idle_frame")
+	var progress := get_root().get_node("ProgressData")
+	var original := JSON.print(progress.saved_run_state)
+	var run := get_root().get_node("RunData")
+	manifest = SessionTests.new().sample_manifest()
+	var host := make_session(HOST, GUEST)
+	var guest := make_session(GUEST, HOST)
+	var adapter: Script = load("res://mods-unpacked/Yoko-NetPotatoProbe/run/solo_run_adapter.gd")
+	initialize_run(run)
+	for session in [host, guest]:
+		var store := MemoryStore.new()
+		assert(store.configure(run_id, str(session.steam.local_id), [str(HOST), str(GUEST)], manifest))
+		store.state = adapter.encode_current(progress)
+		assert(not store.state.empty())
+		session.checkpoints.store = store
+		session.checkpoints.prepared_wave = store.identity
+	var checkpoint: String = host.checkpoints.prepared_wave
+	assert(test_finish_barrier(host, guest, checkpoint))
+	var now := OS.get_ticks_msec()
+	for session in [host, guest]:
+		var peer: Node = guest if session == host else host
+		assert(session.query_checkpoints(now))
+		session.steam.deliver_to(peer.steam)
+		peer._read_packets(now)
+		peer.steam.deliver_to(session.steam)
+		session._read_packets(now)
+		assert(session.checkpoints.everyone_prepared(checkpoint, now))
+	var arena := start_arena(host, checkpoint)
+	assert(arena != null and run.wave_in_progress)
+	assert(arena._wave_manager.is_physics_processing() and arena._entity_spawner.is_physics_processing())
+	var player: Node2D = arena._players[0]
+	test_pose_roster(player, checkpoint)
+	player.global_position += Vector2(140, 0)
+	while arena._entity_spawner.enemies.empty():
+		host._poll_enemies(OS.get_ticks_msec())
+		host.steam.sent_packets.clear()
+		yield(self, "physics_frame")
+	while host.steam.sent_packets.empty():
+		yield(self, "physics_frame")
+		host._poll_enemies(OS.get_ticks_msec())
+	var count: int = arena._entity_spawner.enemies.size()
+	assert(count > 0)
+	var first_position: Vector2 = arena._entity_spawner.enemies.front().global_position.round()
+	var pose: Dictionary = find_pose(host)
+	assert(not pose.empty() and Vector2(pose.x, pose.y) == player.global_position.round())
+	test_native_targets(arena, host.checkpoints.player_stream, checkpoint)
+	arena.free()
+	assert(host.checkpoints.enemy_stream == null and host.checkpoints.player_stream == null and current_scene == previous and not run.wave_in_progress)
+	initialize_run(run)
+	arena = start_arena(guest, checkpoint)
+	assert(arena != null and run.wave_in_progress)
+	assert(not arena._wave_manager.is_physics_processing() and not arena._entity_spawner.is_physics_processing())
+	arena._wave_timer.start(0.2)
+	host.steam.deliver_to(guest.steam)
+	guest._read_packets(OS.get_ticks_msec())
+	assert(arena._wave_timer.time_left > 1.0)
+	assert(not arena._wave_timer.half_wave_timer.is_connected("timeout", arena, "_on_HalfWaveTimer_timeout"))
+	var mirror: Reference = guest.checkpoints.enemy_stream
+	assert(mirror.enemies.size() == count)
+	assert(mirror._expires <= OS.get_ticks_msec() + mirror.TIMEOUT_MS)
+	var view: Node = arena._entities_container.get_node("RemoteEnemies")
+	assert(view.get_child_count() == count and view.get_child(0) is KinematicBody2D)
+	assert(view.get_child(0).global_position == first_position)
+	var player_view: Node = arena._entities_container.get_node("RemotePlayers")
+	yield(self, "idle_frame")
+	yield(self, "idle_frame")
+	assert(player_view.get_child_count() == 1 and player_view.get_child(0) is Sprite)
+	assert(player_view.get_child(0).global_position == Vector2(pose.x, pose.y))
+	assert(arena._players.size() == 1 and arena._players_ui.size() == 1)
+	var players: Reference = guest.checkpoints.player_stream
+	var sample_time := OS.get_ticks_msec()
+	guest._poll_enemies(sample_time)
+	assert(not find_pose(guest).empty())
+	assert(not players.receive(GUEST, pose, sample_time) and not players.receive(HOST, pose, sample_time))
+	var moved := pose.duplicate()
+	moved.sequence += 1
+	moved.sample_ms += 100
+	moved.x += 36
+	moved.checkpoint = "wrong".sha256_text()
+	assert(not players.receive(HOST, moved, sample_time))
+	moved.checkpoint = checkpoint
+	moved.epoch = "previous battle".sha256_text()
+	guest._handle_payload(HOST, JSON.print(moved), sample_time)
+	assert(players.poses[HOST].position == Vector2(pose.x, pose.y))
+	moved.epoch = mirror.epoch()
+	guest._handle_payload(HOST, JSON.print(moved), sample_time)
+	yield(create_timer(0.25), "timeout")
+	assert(player_view.get_child(0).global_position.distance_to(Vector2(moved.x, moved.y)) < 5.0)
+	players.prune(sample_time + PlayerStream.TIMEOUT_MS)
+	yield(self, "idle_frame")
+	yield(self, "idle_frame")
+	assert(player_view.get_child_count() == 0 and guest.checkpoints.enemy_stream != null)
+	moved.sequence += 1
+	moved.sample_ms += 100
+	assert(players.receive(HOST, moved, OS.get_ticks_msec()))
+	moved.sequence += 1
+	moved.sample_ms += 100
+	moved.alive = false
+	assert(players.receive(HOST, moved, OS.get_ticks_msec()) and players.poses.empty())
+	yield(create_timer(2.5), "timeout")
+	assert(arena._entity_spawner.enemies.empty() and arena._entity_spawner.queue_to_spawn.empty())
+	assert(arena._entity_spawner.active_births == 0 and arena._players.size() == 1)
+	guest.fail_wave(host.checkpoints, "stale exchange")
+	assert(guest.checkpoints.enemy_stream == mirror and guest.checkpoints.prepared_wave == checkpoint)
+	guest._poll_enemies(OS.get_ticks_msec())
+	assert(guest.checkpoints.enemy_stream == null and guest.checkpoints.player_stream == null and arena.is_queued_for_deletion())
+	assert(guest.checkpoints.prepared_wave.empty() and not guest.checkpoints.ready(OS.get_ticks_msec()))
+	yield(self, "idle_frame")
+	assert(not is_instance_valid(arena) and current_scene == previous and JSON.print(progress.saved_run_state) == original)
+	assert(not run.wave_in_progress and run.wave_timer == null)
+	host.free()
+	guest.free()
+	print("NetPotatoProbe: PASS full Main, solo HUD, native spawns, remote poses and timeout teardown; simulated transport")
+	quit(0)
+
+
+func test_finish_barrier(host: Node, guest: Node, checkpoint: String) -> bool:
+	var local: Reference = host.checkpoints
+	var remote: Reference = guest.checkpoints
+	local.prepared_wave = ""
+	local.finished_epoch = "this attempt".sha256_text()
+	var request: Dictionary = JSON.parse(local.query(100)).result
+	var reply: Dictionary = JSON.parse(remote.receive(HOST, request, 100)).result
+	local.receive(GUEST, reply, 101)
+	assert(not local.ready(101) and local.awaiting(GUEST))
+	remote.prepared_wave = ""
+	remote.finished_epoch = "old attempt".sha256_text()
+	reply = JSON.parse(remote.receive(HOST, request, 102)).result
+	local.receive(GUEST, reply, 102)
+	assert(not local.ready(102) and local.awaiting(GUEST))
+	remote.finished_epoch = local.finished_epoch
+	reply = JSON.parse(remote.receive(HOST, request, 103)).result
+	local.receive(GUEST, reply, 10100)
+	assert(not local.ready(10100))
+	request = JSON.parse(local.query(10101, true)).result
+	local.receive(GUEST, reply, 10102)
+	assert(not local.ready(10102))
+	reply = JSON.parse(remote.receive(HOST, request, 10103)).result
+	local.receive(GUEST, reply, 10104)
+	assert(host.shared_checkpoint(10104).id == checkpoint)
+	host.steam.members = [HOST]
+	assert(host.shared_checkpoint(10104).empty())
+	host.steam.members = [HOST, GUEST]
+	host.fail_wave(local, "interrupted settlement")
+	assert(local.finished_epoch.empty() and not local.ready(10104))
+	assert(not remote.finished_epoch.empty())
+	for exchange in [local, remote]:
+		exchange.invalidate_query()
+		exchange.finished_epoch = ""
+		exchange.prepared_wave = checkpoint
+	print("NetPotatoProbe: PASS finish barrier: pending rewards, epoch, timeout, retry and roster change")
+	return true
+
+
+func initialize_run(run: Node) -> void:
+	run.reset()
+	run.current_wave = 1
+	run.current_zone = 0
+	run.add_character(load(CHARACTER), 0)
+	run.current_background = get_root().get_node("ItemService").backgrounds[0]
+
+
+func test_native_targets(arena: Node, stream: Reference, checkpoint: String) -> void:
+	var spawner: Node = arena._entity_spawner
+	var enemy: Node2D = spawner.enemies.front()
+	var player: Node2D = arena._players[0]
+	var position := enemy.global_position.round()
+	var packet := {"type": PlayerStream.PACKET, "checkpoint": checkpoint, "sequence": 1, "sample_ms": 100, "x": position.x, "y": position.y, "alive": true}
+	assert(stream.receive(GUEST, packet, 100))
+	var target: Node2D = enemy.current_target
+	assert(target != player and target.global_position == position and spawner._players.size() == 1)
+	stream.prune(100 + PlayerStream.TIMEOUT_MS)
+	assert(target.dead and enemy.current_target == player)
+	packet.sequence = 2
+	assert(stream.receive(GUEST, packet, 2000))
+	assert(not target.dead and enemy.current_target == target)
+	player.die()
+	assert(player.dead and enemy.current_target == target and not arena.is_queued_for_deletion())
+	stream.prune(2000 + PlayerStream.TIMEOUT_MS)
+	assert(target.dead and enemy.current_target != target and enemy.current_target.global_position == player.global_position)
+	var replacement = spawner.spawn_entity(load(enemy.filename), spawner.SpawnEntityArgs.new(position, 1))
+	assert(is_instance_valid(replacement.current_target) and replacement.current_target == enemy.current_target)
+	packet.sequence = 3
+	assert(stream.receive(GUEST, packet, 4000))
+	assert(enemy.current_target == target and replacement.current_target == target)
+	assert(arena._players.size() == 1 and arena._players_ui.size() == 1 and enemy.players_ref.size() == 1)
+	print("NetPotatoProbe: PASS native host death, expired guest, spawn and reacquisition; simulated transport")
+
+
+func start_arena(session: Node, checkpoint: String) -> Node:
+	var arena: Node = load("res://main.tscn").instance()
+	var binding = load(BINDING).new()
+	assert(not binding.prepare(arena, session, "wrong".sha256_text()))
+	var run := get_root().get_node("RunData")
+	run.current_wave = 2
+	assert(not binding.prepare(arena, session, checkpoint))
+	run.current_wave = 1
+	assert(binding.prepare(arena, session, checkpoint))
+	get_root().add_child(arena)
+	assert(binding.active() and arena == current_scene)
+	var stream: Reference = session.checkpoints.enemy_stream
+	assert(stream.sequence == 0 and not stream.expired(OS.get_ticks_msec() + stream.TIMEOUT_MS))
+	assert(arena._players.size() == 1 and arena._players_ui.size() == 1)
+	assert(arena._players_ui[0].hud_container.is_visible_in_tree())
+	return arena
+
+
+func find_pose(session: Node) -> Dictionary:
+	for packet in session.steam.sent_packets:
+		var text: String = packet.data.get_string_from_utf8()
+		var decoded = JSON.parse(text.substr(text.find(":") + 1)).result
+		if decoded is Dictionary and decoded.get("type") == PlayerStream.PACKET:
+			assert(packet.send_type == session.P2P_SEND_UNRELIABLE_NO_DELAY)
+			return decoded
+	return {}
+
+
+func test_pose_roster(player: Node2D, checkpoint: String) -> void:
+	var peers := [201, 202, 203, 204, 205, 206, 207]
+	var stream := PlayerStream.new()
+	assert(stream.configure(checkpoint, player, peers))
+	var packet := {"type": PlayerStream.PACKET, "checkpoint": checkpoint, "sequence": 1, "sample_ms": 100, "x": 0, "y": 0, "alive": true}
+	for peer_id in peers:
+		packet.x = peer_id
+		assert(stream.receive(peer_id, packet, 100))
+		assert(stream.poses[peer_id].position == Vector2(peer_id, 0))
+	assert(stream.poses.size() == 7 and not stream.receive(208, packet, 100))
+	packet.sequence = 2
+	packet.x = PlayerStream.MAX_COORD + 1
+	assert(not stream.receive(207, packet, 150))
+	packet.x = 340
+	packet.sample_ms = 200
+	assert(stream.receive(207, packet, 200))
+	assert(not stream.receive(207, packet, 300))
+	stream.prune(100 + PlayerStream.TIMEOUT_MS)
+	assert(stream.poses.size() == 1 and stream.poses[207].position == Vector2(340, 0))
+	var probe := Session.LinkProbe.new()
+	probe.next_ping(1600)
+	probe.receive({"type": "pong", "stamp": "1600", "remote_ms": 51620}, 1640)
+	packet.sequence = 3
+	packet.hurt = [340, 0, 21]
+	packet.sample_ms = 51600
+	assert(stream.receive(207, packet, 1700, probe))
+	assert(stream.poses[207].contact_until == 1850 and stream.poses[207].circle.radius == 21)
+	packet.sequence = 4
+	packet.sample_ms = 51700
+	assert(stream.receive(207, packet, 1950, probe))
+	assert(not stream.poses[207].has("circle") and stream.poses[207].expires == 3200)
+	packet.sequence = 5
+	packet.sample_ms = 51800
+	assert(not stream.receive(207, packet, 3300, probe))
+	packet.sample_ms = 53300.5
+	assert(not stream.receive(207, packet, 3300, probe))
