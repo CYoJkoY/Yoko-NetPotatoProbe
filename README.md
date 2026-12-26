@@ -22,6 +22,8 @@ The table below distinguishes observed results from planned or unverified behavi
 | Private lobby creation, eight-seat limit, metadata readback and leaving the room | One Steam client running Brotato 1.2.0.8, Mod Loader 6.3.0 and GodotSteam 3.31 |
 | Private LAN compatibility handshake, independent host/guest practice simulation, RTT probe, guest departure and host port reuse | Two Godot development processes on one machine using `127.0.0.1`; not a physical-LAN test |
 | Compatibility checks, movement, host handover and checkpoint recovery | Local simulations with up to eight participants |
+| Path selection and fallback after UDP disconnect | ENet loopback against simulated Steam with injected delay |
+| Disk recovery with a different coordinator, delayed receipts and a failed write | Two and eight simulated players, separate write and restart processes |
 | Native combat, individual shops after waves 1 and 2, and entry into wave 3 | Two development processes on one machine, with game saving disabled |
 | Isolation of vanilla progress and run data during native tests | Development runtime with Mod Loader extensions enabled |
 
@@ -33,11 +35,15 @@ The lobby offers a separate LAN transport when its socket can be opened. After c
 
 LAN uses a host-relayed ENet star topology. It has no Internet NAT traversal, no seamless LAN host migration, and no encryption of gameplay packets. The room key is challenge-checked but must be shared privately; this handshake is not a substitute for transport encryption. Windows Firewall, Wi-Fi client isolation, VLAN routing and multiple network adapters can prevent connections. The host must remain online for the LAN session. The LAN identity is local to the installation, not an authenticated Steam identity.
 
-Steam and LAN are selected as distinct session transports; the current build does **not** run both paths in parallel, benchmark them, or automatically switch between them. Steam's reported direct/relay state and the Mod's round-trip probe are observations, not a measured comparison between Steam relay and a separate NAT-punched path. No independent NAT hole punching is implemented. The repeatable LAN two-process test runs on loopback on one machine, so it does not establish physical-LAN or cross-Internet performance.
+### Compare a LAN path during Steam practice (opt-in)
+
+For two players on the **same trusted LAN**, the owner can launch Brotato with `--netpotato-practice-lan=host` and the guest with `--netpotato-practice-lan=192.168.1.10` (replace the address with the owner's private IPv4 address). Join the same private **Steam** room and start practice after both compatibility checks pass. Remove both launch options to disable the experiment. Do not forward UDP ports to the Internet.
+
+Steam still carries room management, confirmations and recovery. Each peer independently compares recent RTT, jitter and probe timeouts. A 12 ms score margin avoids switching on small fluctuations. Only replaceable two-player practice traffic up to 1,100 bytes can use the extra LAN connection. A failed or stale candidate falls back to Steam. LAN privacy limitations still apply. This does not force Steam to use a relay or perform NAT hole punching. Loopback tests do not establish performance on a physical LAN.
 
 ## Mono and C# integration status
 
-Brotato's Mono build contains and uses C# code, but that alone does not establish a supported way for a Mod Loader archive to load an independent Mod DLL. The project probe has verified access to the game's built-in Steam integration and has not verified a public Mod DLL loading contract. The current transport is GDScript over Godot's ENet API. C# would not inherently reduce network round-trip time; it may help CPU-heavy work only if profiling identifies a bottleneck and the loader provides a supported, tested assembly lifecycle. Do not install arbitrary DLLs into the game or assume they can be loaded by placing them in a Mod folder.
+The development Mono runtime passed its built-in C# control and could see a separately compiled probe DLL, but loading the adjacent C# script did not produce a usable instance. This does not establish a supported Mod Loader binding or rule out other integration methods. No probe assembly ships in the release. Keep GDScript and ENet until a supported loader and profiling evidence justify moving CPU work to C#; changing languages cannot shorten the network path.
 
 The open-source [BrotatoOnline](https://github.com/xx666zz/BrotatoOnline) is a structural reference for separating LAN and Steam transports and using ENet channels, polling and transfer modes. Its discovery and transport choices are not proof that this Mod has equivalent behavior; only the private LAN path described above is present here.
 
@@ -55,8 +61,8 @@ Mods replacing the main menu can call `netp_mount_online_button(menu, anchor)` o
 
 ### Start a private LAN session
 
-1. Select **LAN · Private LAN** at the top of the panel. One player chooses **Create LAN Room** and privately shares the displayed IPv4 address and revealed room key.
-2. The guest enters that address and key, then chooses **Connect LAN Room**. Both sides wait for the compatibility check and RTT probe to pass.
+1. Select **LAN · Private LAN**, choose **Create LAN Room**, then copy the private invitation and share it privately.
+2. The guest selects LAN and joins from the clipboard. Both sides wait for compatibility and RTT checks. Manual address and key entry are optional.
 3. The host chooses **Start Practice**. The host must stay connected. The same private key is required to join; there is no public browser or LAN broadcast discovery.
 
 This path has only been exercised with two local development processes on loopback. Before relying on it across PCs, test firewall rules and the actual LAN topology; do not assume that a successful loopback test proves physical-LAN reachability.
@@ -76,7 +82,7 @@ The lobby and practice arena show **Host** followed by a three-bar icon and the 
 
 ![Connection signal states: green, yellow, red, crossed and pending](ui/icons/signal_states.png)
 
-The host sees **Local** rather than a fabricated `0 ms`. Changing routes clears the old measurement; changing combat hosts selects the new host's peer probe. RTT includes packet queueing and game-loop scheduling, so it is not one-way latency or a separate measurement of the direct and relay paths. The current UI labels for Host and Local are `主机` and `本机`.
+The host sees **Local** rather than a fabricated `0 ms`. Changing Steam routes clears the old measurement; changing combat hosts selects the new host's peer probe. Hover over the signal for recent probe counts, timeouts and average RTT variation. RTT includes queueing and game-loop scheduling. A probe timeout is not a measurement of gameplay packet loss.
 
 The icons share a Magpie-generated source glyph for consistent outlines and geometry. To rebuild the five-state atlas, install Pillow in your development environment and run `python verification/build_signal_icons.py`. This is an artwork build step only; players do not need Python or Pillow.
 
@@ -119,6 +125,8 @@ Before joining, the action row shows room creation and invitation controls. The 
 3. **Both:** Wait for mutual compatibility verification and a round-trip reading for the other player. Repeat with each guest before starting. Manual SteamID64/key fields and the platform invitation button remain available as fallbacks.
 
 Invitation codes use a versioned `NP1.` representation, expire after 24 hours, and are **encoded, not encrypted**. Treat a code like a bearer credential: anyone who receives it can try to join that room while it remains valid and the room is open. The code is not stored by the Mod, and parsing clears its input field after use. The Mod does not write the plain key to logs, checkpoints or lobby metadata. Avoid sharing screenshots of the code or unredacted logs. Closing the room invalidates its room-bound key; copy a fresh code for each new room.
+
+If a code leaks, use **Invalidate old invitation** while alone in an idle room and send a fresh code. During an active session, leave and create a new private room instead. The mod clears a matching clipboard entry after a successful join request from the clipboard, owner key rotation or panel removal. It leaves unrelated clipboard contents alone and cannot erase clipboard history or copies in chats.
 
 ### 4. Play or resume
 
@@ -165,7 +173,7 @@ Guest weapons can request hits against mirrored enemies. The host checks the tar
 
 The host sends the first snapshot and every tenth snapshot after it reliably. It also uses reliable delivery for contact damage, materials, consumables, wave completion and packets over 1,200 bytes (including the room prefix). Other movement snapshots use no-delay delivery so that a lost position does not need to be retransmitted. Each snapshot identifies the last event it depends on. A guest discards movement that arrives before that event, but can finish the wave without the last movement update.
 
-This is separate from the Steam practice wave. The local two-process test deliberately skips a movement snapshot and checks bullet motion, duplicate packets and damage to one guest. It does not measure Steam latency. Fast shots can disappear between 100 ms snapshots. Special barrages, evolution puddles and native combat host migration are not covered.
+This is separate from the Steam practice wave. The local two-process test deliberately skips a movement snapshot and checks bullet motion, duplicate packets and damage to one guest. It does not measure Steam latency. An ordinary projectile observed by the host physics loop that disappears between snapshots can still appear once at its final position. This is visual only, subject to the snapshot limit and packet delivery; it does not repeat damage. Special barrages, evolution puddles and native combat host migration are not covered.
 
 The development-only native run snapshots and restores the vanilla progress and run-data fields around a test session. Its two-process regression test reaches the second and third native waves, checks that each player's local gold remains separate, and verifies that the vanilla progress data and saved run state are unchanged when the run ends. This is local loopback coverage with saving disabled, not a guarantee for every third-party Mod or a real Steam session.
 
@@ -209,10 +217,10 @@ Place the checkout at `mods-unpacked/Yoko-NetPotatoProbe` in a compatible Brotat
 Run the following from the repository root with PowerShell 7 in a clean checkout. Use the version in `manifest.json`:
 
 ```powershell
-./verification/build_test_package.ps1 -ReleaseTag v0.4.31
+./verification/build_test_package.ps1 -ReleaseTag v0.4.32
 ```
 
-The script writes the release ZIP and its SHA-256 file to `dist/`. Omit `-ReleaseTag` for a local `Yoko-NetPotatoProbe-0.4.31-test.zip`. The package root is `mods-unpacked/Yoko-NetPotatoProbe/`. The build checks each file against its source and refuses to overwrite an existing output.
+The script writes the release ZIP and its SHA-256 file to `dist/`. Omit `-ReleaseTag` for a local `Yoko-NetPotatoProbe-0.4.32-test.zip`. The package root is `mods-unpacked/Yoko-NetPotatoProbe/`. The build checks each file against its source and refuses to overwrite an existing output.
 
 The [release workflow](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/blob/main/.github/workflows/release.yml) checks the archive on pull requests without publishing. After a squash merge, push a `vX.Y.Z` tag on the merged commit matching `manifest.json`. GitHub Actions publishes the verified ZIP and checksum as a prerelease. Manual dispatch takes an existing tag. This script-only mod has no Godot import cache or compiled DLL; packaging does not run Brotato or Steam.
 

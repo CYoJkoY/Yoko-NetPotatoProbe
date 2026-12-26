@@ -16,7 +16,10 @@ if ($PSBoundParameters.ContainsKey('ReleaseTag')) {
     }
     $fileName = "$($manifest.name)-$($manifest.version_number).zip"
 }
-if (Get-ChildItem -LiteralPath $root -File -Filter '*.import' -Recurse | Select-Object -First 1) {
+$rawImageSidecars = @('ui/icons/signal_states.png.import', 'verification/artwork/signal_glyphs.png.import')
+if (Get-ChildItem -LiteralPath $root -File -Filter '*.import' -Recurse | Where-Object {
+    $_.FullName.Substring($root.Length + 1).Replace('\', '/') -cnotin $rawImageSidecars
+} | Select-Object -First 1) {
     throw 'This script-only package now requires a Godot resource import step.'
 }
 $dist = [IO.Directory]::CreateDirectory((Join-Path $root 'dist'))
