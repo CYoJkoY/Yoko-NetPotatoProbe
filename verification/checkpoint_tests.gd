@@ -838,7 +838,7 @@ func test_material_batches() -> void:
 		stream.connect("wave_clock", self, "netp_record_clock")
 		var frame := {"type": EnemyStream.PACKET, "checkpoint": run_id, "catalog": stream._catalog,
 			"remaining_ms": 4000, "halfway": true,
-			"epoch": "material epoch".sha256_text(), "host_ms": 50000, "contacts": [], "sequence": 1, "rows": [], "drop_count": 1, "drops": drops,
+			"epoch": "material epoch".sha256_text(), "host_ms": 50000, "contacts": [], "sequence": 1, "rows": [], "bullets": [], "drop_count": 1, "drops": drops,
 			"consumable_count": 1, "consumables": consumables}
 		var incomplete := frame.duplicate(true)
 		incomplete.erase("remaining_ms")

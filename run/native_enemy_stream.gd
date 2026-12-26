@@ -11,7 +11,8 @@ signal closed
 
 const Store = preload("checkpoint_store.gd")
 const Timeline = preload("enemy_timeline.gd")
-const PACKET := "netpotato_enemies_v6"
+const Bullets = preload("native_bullets.gd")
+const PACKET := "netpotato_enemies_v7"
 const HIT_PACKET := "netpotato_hits_v1"
 const FINISH_PACKET := "netpotato_wave_finish_v3"
 const CONTACT_MAX_AGE_MS := 250
@@ -33,6 +34,8 @@ var halfway := false
 var checkpoint := ""
 var sequence := 0
 var enemies := {}
+var bullets := {}
+var bullet_source := Bullets.new()
 var scenes := []
 var _catalog := ""
 var _source: WeakRef
@@ -216,6 +219,8 @@ func close() -> void:
 	timeline.frames.clear()
 	timeline.probe = null
 	enemies.clear()
+	bullets.clear()
+	bullet_source.close()
 	_births.clear()
 	_targets.clear()
 	_hit_sequences.clear()
@@ -301,6 +306,9 @@ func sample(now: int) -> Dictionary:
 		active[instance] = birth
 		targets[birth] = enemy
 		rows.append(row)
+	var shots := bullet_source.sample()
+	if shots.size() > Bullets.MAX_BULLETS:
+		return {}
 	_births = active
 	_targets = targets
 	_expires = now + TIMEOUT_MS
@@ -313,7 +321,7 @@ func sample(now: int) -> Dictionary:
 	_pending_contacts.clear()
 	var remaining := int(ceil(wave_timer.time_left * 1000.0)) if is_instance_valid(wave_timer) else 0
 	return {"type": PACKET, "checkpoint": checkpoint, "catalog": _catalog, "epoch": _epoch, "sequence": sequence, "host_ms": now, "remaining_ms": remaining, "halfway": halfway,
-		"rows": rows, "contacts": contacts, "drop_count": _drop_count, "drops": drops, "consumable_count": _consumable_count, "consumables": consumables}
+		"rows": rows, "bullets": shots, "contacts": contacts, "drop_count": _drop_count, "drops": drops, "consumable_count": _consumable_count, "consumables": consumables}
 
 
 func collect_contacts(now: int, poses: Dictionary) -> void:
@@ -329,6 +337,12 @@ func collect_contacts(now: int, poses: Dictionary) -> void:
 	if not is_instance_valid(spawner) or not spawner.is_inside_tree() or spawner.is_queued_for_deletion() or spawner.get_tree().paused:
 		return
 	var target_count := _pending_contacts.size() + active.size()
+	for bullet in bullet_source.active():
+		var power: int = bullet.get_damage()
+		if power > 0 and power <= MAX_DAMAGE:
+			_collect_contacts(bullet._hitbox._collision, bullet_source.birth(bullet), power, active, now, bullet)
+			if _pending_contacts.size() == target_count:
+				return
 	for enemy in spawner.enemies + spawner.bosses:
 		if not is_instance_valid(enemy) or enemy.dead or enemy._pending_die or enemy.is_queued_for_deletion():
 			continue
@@ -340,7 +354,7 @@ func collect_contacts(now: int, poses: Dictionary) -> void:
 				return
 
 
-func _collect_contacts(shape: CollisionShape2D, birth: int, damage: int, poses: Dictionary, now: int) -> void:
+func _collect_contacts(shape: CollisionShape2D, birth: int, damage: int, poses: Dictionary, now: int, bullet: Node = null) -> void:
 	var transform := shape.global_transform
 	var radius := -1.0
 	if shape.shape is CircleShape2D:
@@ -356,6 +370,9 @@ func _collect_contacts(shape: CollisionShape2D, birth: int, damage: int, poses: 
 		if shape.shape.collide(transform, pose.circle, pose.transform):
 			_contact_serial += 1
 			_pending_contacts[peer_id] = [str(peer_id), _contact_serial, birth, damage, now]
+			if bullet != null:
+				bullet.stop()
+				return
 
 
 func _contact_for_local(contacts, host_ms: int, now: int) -> Dictionary:
@@ -420,6 +437,9 @@ func receive(peer_id: int, message: Dictionary, now: int) -> bool:
 	var age: int = timeline.probe.packet_age(int(message.host_ms), now) if timeline.probe != null else 0
 	if age >= TIMEOUT_MS:
 		return false
+	var shots := {}
+	if not Bullets.decode(message.get("bullets"), shots):
+		return false
 	var next := {}
 	for row in message.rows:
 		if not _valid_row(row) or next.has(int(row[BIRTH])):
@@ -430,7 +450,11 @@ func receive(peer_id: int, message: Dictionary, now: int) -> bool:
 	if contact.empty() or not _valid_batch(message, next) or not _valid_consumable_batch(message):
 		return false
 	enemies = next
-	timeline.push(int(message.host_ms), now, next)
+	bullets = shots
+	var positions := next if shots.empty() else next.duplicate()
+	for birth in shots:
+		positions[-birth] = shots[birth]
+	timeline.push(int(message.host_ms), now, positions)
 	_epoch = message.epoch
 	_expires = now + TIMEOUT_MS
 	sequence = int(message.sequence)

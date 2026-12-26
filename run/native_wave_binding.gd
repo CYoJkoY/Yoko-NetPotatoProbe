@@ -71,6 +71,7 @@ func _ready() -> void:
 	if authority:
 		set_physics_process(true)
 		_stream.wave_timer = timer
+		_stream.bullet_source.container = arena.get_node("EnemyProjectiles")
 		half_timer.connect("timeout", self, "netp_on_halfway", [], CONNECT_ONESHOT)
 		_stream.connect("damage_requested", self, "netp_apply_hit")
 	else:

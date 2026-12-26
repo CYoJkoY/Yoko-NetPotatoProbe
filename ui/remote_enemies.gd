@@ -1,10 +1,12 @@
 extends YSort
 
 const RemoteTarget = preload("remote_target.gd")
+const BULLET_TEXTURE = preload("res://projectiles/bullet_enemy/bullet_enemy.png")
 
 var _stream: Reference
 var _textures := {}
 var _targets := {}
+var _bullets := {}
 
 
 # ══════════════════════════════════════════ Extensions ══════════════════════════════════════════ #
@@ -46,6 +48,8 @@ func netp_advance(now: int) -> void:
 		return
 	var timeline: Reference = _stream.timeline
 	timeline.playback(now)
+	for birth in _bullets:
+		_bullets[birth].global_position = timeline.position(-birth)
 	for birth in _targets:
 		var target: Node2D = _targets[birth]
 		var point: Vector2 = timeline.position(birth)
@@ -81,7 +85,19 @@ func netp_on_frame() -> void:
 			target.global_position = row.position
 			_targets[birth] = target
 		target.netp_update(row, _textures[row.scene])
-	set_process(not _targets.empty() and _stream.timeline.frames.size() > 1)
+	for birth in _bullets.keys():
+		if not _stream.bullets.has(birth):
+			_bullets[birth].free()
+			_bullets.erase(birth)
+	for birth in _stream.bullets:
+		if not _bullets.has(birth):
+			var sprite := Sprite.new()
+			sprite.texture = BULLET_TEXTURE
+			sprite.z_index = 1
+			add_child(sprite)
+			sprite.global_position = _stream.bullets[birth].position
+			_bullets[birth] = sprite
+	set_process((not _targets.empty() or not _bullets.empty()) and _stream.timeline.frames.size() > 1)
 
 
 func netp_on_close() -> void:

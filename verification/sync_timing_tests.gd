@@ -152,7 +152,9 @@ func test_contacts() -> bool:
 	var frame: Dictionary = source.sample(51100)
 	assert(frame.rows.empty() and frame.contacts == [[str(GUEST), 1, 7, 3, 51090]] and source._pending_contacts.empty())
 	var guest := make_receiver()
+	frame.bullets = [[7, 10, 20]]
 	assert(guest.receive(HOST, JSON.parse(JSON.print(frame)).result, 1100) and hits == [3])
+	assert(guest.bullets[7].position == Vector2(10, 20) and guest.enemies.empty())
 	assert(not guest.receive(HOST, frame, 1101) and hits == [3])
 	var invalid := frame.duplicate(true)
 	invalid.sequence = 2
@@ -162,7 +164,16 @@ func test_contacts() -> bool:
 	var repeated := frame.duplicate(true)
 	repeated.sequence = 2
 	repeated.host_ms = 51200
+	var oversized := []
+	oversized.resize(EnemyStream.Bullets.MAX_BULLETS + 1)
+	for bad in [null, oversized, [[7, 1, 1], [7, 2, 2]], [[0, 0, 0]], [[1, 1.5, 4]], [[1, 1, -1000001]], [[1, 1]]]:
+		repeated.bullets = bad
+		assert(not guest.receive(HOST, repeated, 1200))
+		assert(guest.sequence == 1 and guest.bullets[7].position == Vector2(10, 20) and guest.timeline.frames.size() == 1)
+	repeated.bullets = [[7, 110, 20]]
 	assert(guest.receive(HOST, repeated, 1200) and hits == [3])
+	guest.timeline.playback(1270)
+	assert(guest.timeline.position(-7).is_equal_approx(Vector2(60, 20)) and guest.bullets[7].position == Vector2(110, 20))
 	guest.timeline.probe = make_probe(4000)
 	guest._expires = 10000
 	var stale := repeated.duplicate(true)
