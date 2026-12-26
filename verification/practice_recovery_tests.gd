@@ -69,7 +69,26 @@ func netp_test_receipts(coordinator: Node, count: int) -> bool:
 	assert(recovery.notice.begins_with("本机已保存"))
 	var pending: Dictionary = recovery._pending.duplicate(true)
 	var last := FIRST + count - 1
+	var guest: Node = clients[last]
+	var incoming: Array = guest.steam.incoming
+	var withheld := {}
+	var write := {}
+	for packet in incoming.duplicate():
+		var payload := netp_decode(packet)
+		if payload.type == Live.PACKET and payload.kind == "state":
+			withheld = packet
+			incoming.erase(packet)
+		elif payload.type == Recovery.PACKET and payload.body.type == "write":
+			write = payload.body
+	assert(not withheld.empty() and not write.empty())
+	assert(write.frame.tick == netp_decode(withheld).frame.tick and write.frame.tick > guest.live.frame.tick)
+	var damaged: Dictionary = write.frame.duplicate(true)
+	damaged.tick += 1
+	assert(guest.recovery.disk.write_frame(write.sequence, write.base, write.run, damaged, write.id).empty())
+	assert(not guest.recovery.disk.has_local_files())
 	netp_pump(1)
+	assert(guest.live.frame.tick < write.frame.tick and guest.recovery._saved_tick == write.frame.tick)
+	assert(guest.recovery.disk.load_local(pending.id).frame.tick == write.frame.tick)
 	var queue: Array = coordinator.steam.incoming
 	var delayed := []
 	for packet in queue.duplicate():
@@ -78,6 +97,11 @@ func netp_test_receipts(coordinator: Node, count: int) -> bool:
 			queue.erase(packet)
 	assert(delayed.size() == 1)
 	netp_pump(2)
+	assert(guest.live.frame.tick > write.frame.tick)
+	var latest: int = guest.live.frame.tick
+	incoming.append(withheld)
+	netp_pump(1)
+	assert(guest.live.frame.tick >= latest)
 	assert(recovery._pending.waiting == [last])
 	var receipt: Dictionary = recovery._receipt("saved", pending.request, pending.id, pending.epoch)
 	if count > 2:
@@ -100,7 +124,7 @@ func netp_test_receipts(coordinator: Node, count: int) -> bool:
 	for client in clients.values():
 		assert(client.recovery.notice.begins_with("全员已确认"))
 		assert(not client.recovery.disk.load_local(pending.id).empty())
-	print("NetPotatoProbe: delayed, stale and duplicate receipts checked, seats=", count)
+	print("NetPotatoProbe: lost and late frame, corrupt write and delayed receipts checked, seats=", count)
 	return true
 
 
