@@ -322,6 +322,17 @@ func netp_test_room_key() -> void:
 		assert(session.compatible_peers().empty())
 	session._handle_payload(200, netp_decision(session, 200))
 	assert(session.compatible_peers() == [200])
+	var previous := netp_decision(session, 200)
+	var prior_probe: Reference = session.peer_states[200].probe
+	var fresh_offer := CompatibilityHandshake.create_offer(session.local_manifest, RoomKey.generate(), true)
+	session._handle_payload(200, fresh_offer)
+	assert(session.peer_states[200].probe != prior_probe)
+	session._handle_payload(200, previous)
+	assert(session.compatible_peers().empty())
+	session._handle_payload(200, netp_decision(session, 200))
+	var current_probe: Reference = session.peer_states[200].probe
+	session._handle_payload(200, fresh_offer)
+	assert(session.peer_states[200].probe == current_probe and session.compatible_peers() == [200])
 	for packet in steam.sent_packets:
 		assert(not key in packet.data.get_string_from_utf8())
 	session.leave_room()

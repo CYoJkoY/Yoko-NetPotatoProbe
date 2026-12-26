@@ -42,7 +42,7 @@ static func descriptor(identity: String, term: int, authority: String, members: 
 	return JSON.print({"run": identity, "epoch": term, "host": authority, "team": members})
 
 
-func accept(description: String, local_id: String) -> bool:
+func accept(description: String, local_id: String, launching := false) -> bool:
 	if description.empty() or description.length() > 512:
 		return false
 	var parsed := JSON.parse(description)
@@ -60,15 +60,18 @@ func accept(description: String, local_id: String) -> bool:
 		previous = member
 	if epoch > 0 and (data.run != run_id or data.team != team):
 		return false
+	if launching and (epoch != 0 or data.epoch != 1 or data.host != local_id):
+		return false
 	if epoch == 0 and not rules.load_rules():
 		return false
+	var reattaching: bool = epoch == 0 and not launching and data.host == local_id
 	player = local_id
 	run_id = data.run
 	team = data.team
 	host = data.host
 	epoch = int(data.epoch)
 	timeline = Timeline.new()
-	phase = "collecting"
+	phase = "reattaching" if reattaching else "collecting"
 	_before_absence = ""
 	_reports.clear()
 	_inputs.clear()
@@ -79,7 +82,7 @@ func accept(description: String, local_id: String) -> bool:
 	_baseline = ""
 	_next_send = 0
 	_last_frame = -1
-	if epoch == 1 and player == host:
+	if launching:
 		frame = rules.initial(team)
 		_origin_epoch = epoch
 	return true

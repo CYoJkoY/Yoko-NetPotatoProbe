@@ -1,8 +1,8 @@
-# NetPotatoProbe 0.4.22 本地测试记录
+# NetPotatoProbe 0.4.23 本地测试记录
 
 本文记录开发版测试包与原版场景的验证流程。GitHub 发布包的文件名和启动方式请以 [英文安装说明](../README.md) 为准。下文中的旧版摘要不适用于 GitHub 发布包。
 
-0.4.22 是**私人联机测试版，不是完整联机模式**。Steam 测试入口提供私人大厅和一波合作练习，正常加载不会自动建房或接收陌生邀请。密钥握手、练习、断线、接替和读档目前只通过模拟网络验证。请所有参与者使用同一份包，不与旧版混用或跨版续局。
+0.4.23 是**私人联机测试版，不是完整联机模式**。Steam 测试入口提供私人大厅和一波合作练习，正常加载不会自动建房或接收陌生邀请。密钥握手、练习、断线、接替和读档目前只通过模拟网络验证。请所有参与者使用同一份包，不与旧版混用或跨版续局。
 
 仅开发环境的双进程测试使用原版单人界面和商店，已完成两次波末结算并进入第三波。模拟仅来宾预写第三波后双方退出，重启能恢复第二波共同商店，再进入第三波，不重复发奖。Steam 测试入口不包含此流程。
 
@@ -16,12 +16,12 @@
 
 ## 从测试包直接进入私人大厅（推荐双机联调）
 
-两台电脑分别登录持有 Brotato、互非好友的 Steam 账号。无需订阅或改动游戏目录。不要替换已有订阅的文件。两人使用同一个可信的 ZIP，**先在解压前**用 PowerShell `Get-FileHash C:\Tests\Yoko-NetPotatoProbe-0.4.22-test.zip` 与发布方提供的 SHA-256 核对。保留原 ZIP，并将其中的 `mods-unpacked/Yoko-NetPotatoProbe` 文件夹解压到 `C:\Tests\Yoko-NetPotatoProbe`。外部启动脚本本身也必须来自已核验的包。
+两台电脑分别登录持有 Brotato、互非好友的 Steam 账号。无需订阅或改动游戏目录。不要替换已有订阅的文件。两人使用同一个可信的 ZIP，**先在解压前**用 PowerShell `Get-FileHash C:\Tests\Yoko-NetPotatoProbe-0.4.23-test.zip` 与发布方提供的 SHA-256 核对。保留原 ZIP，并将其中的 `mods-unpacked/Yoko-NetPotatoProbe` 文件夹解压到 `C:\Tests\Yoko-NetPotatoProbe`。外部启动脚本本身也必须来自已核验的包。
 
 双方记下 Steam 库 → Brotato → 属性 → 通用中的原启动选项，临时替换为下列一行。按实际位置修改路径，将 `<ZIP的SHA256>` 替换为完整的 64 位十六进制摘要，不保留尖括号。
 
 ```text
---disable-mods -s "C:\Tests\Yoko-NetPotatoProbe\verification\steam_tree_smoke.gd" "--netpotato-zip=C:\Tests\Yoko-NetPotatoProbe-0.4.22-test.zip" --netpotato-sha256=<ZIP的SHA256> --netpotato-lobby
+--disable-mods -s "C:\Tests\Yoko-NetPotatoProbe\verification\steam_tree_smoke.gd" "--netpotato-zip=C:\Tests\Yoko-NetPotatoProbe-0.4.23-test.zip" --netpotato-sha256=<ZIP的SHA256> --netpotato-lobby
 ```
 
 从 Steam 启动后直接显示大厅，**不需要按 F6**，不会自动建房。该入口只挂载本 Mod，检查实际游戏、加载器、DLC、启用内容与包内的 Mod 版本和文件；不验证其他工坊 Mod 的自动加载。按下一节第 2 步开始。关闭面板会退房并退出此次测试，重入需重新启动。**测试结束后恢复原启动选项**。不要与下方测试邀请和往返耗时的独立脚本混用。
@@ -99,7 +99,7 @@
 去掉 `--netpotato-lobby` 即执行单机自动回调测试。替换两个路径及可信来源提供的包摘要，从 Steam 启动，退出后恢复启动选项。测试会初始化游戏的常规自动加载节点，禁用其他 Mod，并手动将已验证的包入口挂到场景树。它不重复调用 Steam 初始化或手动轮询。检查面板清单、建房、房主和席位、邀请入口、关闭退房及节点移除时的清理。成功标记为 `PASS: SteamPlatform identity, automatic room callback, seats=8, clients=1, tree exit cleanup`。此测试不证明工坊自动发现或双机通信。
 
 ```text
---disable-mods -s "C:\Tests\Yoko-NetPotatoProbe\verification\steam_tree_smoke.gd" "--netpotato-zip=C:\Tests\Yoko-NetPotatoProbe-0.4.22-test.zip" --netpotato-sha256=<ZIP的SHA256>
+--disable-mods -s "C:\Tests\Yoko-NetPotatoProbe\verification\steam_tree_smoke.gd" "--netpotato-zip=C:\Tests\Yoko-NetPotatoProbe-0.4.23-test.zip" --netpotato-sha256=<ZIP的SHA256>
 ```
 
 ### 0.4.0 手动回调基线
@@ -129,6 +129,8 @@ Mod 不把密钥原文写入磁盘、日志、大厅元数据或 P2P 消息，�
 协议 6 按 Mod 目录下脚本、程序集、Godot 场景/资源、JSON 和 CFG 文件的相对路径及原始字节计算 SHA-256 摘要，跳过隐藏项与本 Mod 的 `verification`。不发送原文件、本机路径或个人存档。仅版本相同但脚本不同也拒绝；换行、注释等差异可能引起严格拒绝。尚不覆盖用户目录的独立配置、可执行时动态内容或所有资源类型。0.4.22 的运行中小型快照采用不可靠即时发送，超过 1200 字节回退为可靠发送；持久检查点独立携带权威帧，使用可靠消息并在本机重新验证。不能与旧协议混跑。
 
 当前接口无法直接读取大厅可见性。清退依赖遵循本 Mod 的客户端主动离开，不是平台强制封禁。房间管理权归还不等于战局迁移。
+
+0.4.23 在 2、3、8 席模拟中覆盖了战斗主机在两次成员检查之间离开又返回的情况。重新接入时如大厅仍指定自己为主机，先等待房主更新 `epoch`，再从留在房间的玩家处收集战场副本并确认进度。更新失败时重试，不从第零帧开打。至少一人必须保有有效副本；全员退出需另走本地检查点恢复。此项尚未通过 Steam 双机验证。
 
 大厅与独立双机测试只读取 `getP2PSessionState`。连接活跃且 `using_relay` 为布尔值或整数 0/1 时才显示直连或中继；缺接口、缺字段或值异常都显示未知，不阻止握手。大厅在发出探测、收到响应和刷新状态时核对线路。观察到线路变化时清除旧耗时并丢弃在途探测，等新线路响应后再显示延迟。未观察到的短暂切换无法识别，不能据此判断另一条线路更快。
 

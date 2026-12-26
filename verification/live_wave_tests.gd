@@ -36,6 +36,11 @@ func netp_run_tests() -> void:
 		if completed != count - 1:
 			quit(1)
 			return
+	for count in [2, 3, 8]:
+		netp_test_rapid_rejoin(count)
+		if not members.empty():
+			quit(1)
+			return
 	netp_test_damage()
 	netp_test_prediction()
 	netp_test_input_clock()
@@ -43,7 +48,7 @@ func netp_run_tests() -> void:
 	netp_test_disagreement()
 	netp_test_playback()
 	netp_test_replaceable_snapshot_transport()
-	if completed != 14:
+	if completed != 17:
 		quit(1)
 		return
 	print("NetPotatoProbe: END SIMULATION: live wave migration, combat and conflict checks passed")
@@ -203,6 +208,69 @@ func netp_test_migration(count: int) -> void:
 	completed += 1
 
 
+func netp_test_rapid_rejoin(count: int) -> void:
+	owner = FIRST
+	metadata = {}
+	for index in range(count):
+		netp_add(FIRST + index)
+	netp_pump(8)
+	assert(clients[FIRST].start_practice())
+	netp_pump(36)
+	var authority := FIRST
+	if count > 2:
+		netp_drop(FIRST)
+		owner = members.back()
+		authority = FIRST + 1
+		netp_pump(30)
+	var witness: int = members.back()
+	for member in members:
+		if member != authority:
+			clients[member]._read_packets(now + 1)
+	var survivor: Reference = clients[witness].live
+	assert(survivor.phase == "running" and survivor.host == str(authority))
+	var term: int = survivor.epoch
+	var snapshot: String = survivor._digest(survivor.frame)
+	var tick: int = survivor.frame.tick
+	assert(tick > 0)
+	var original: String = metadata[Live.KEY]
+	var request := JSON.print({"type": Live.PACKET, "kind": "reattach", "run": survivor.run_id, "epoch": term})
+	for member in members:
+		if member != owner and member != authority:
+			clients[owner]._handle_payload(member, request, now)
+	assert(metadata[Live.KEY] == original)
+	netp_drop(authority)
+	owner = witness
+	clients[owner].steam.owner_id = owner
+	netp_add(authority)
+	for member in members:
+		clients[member].steam.failed_key = Live.KEY
+	netp_pump(20)
+	var returning: Reference = clients[authority].live
+	assert(returning != null and returning.frame.empty() and returning.epoch == term)
+	assert(metadata[Live.KEY] == original and survivor._digest(survivor.frame) == snapshot)
+	for member in members:
+		clients[member].steam.failed_key = ""
+	var confirmed := false
+	for _step in range(60):
+		netp_pump(1)
+		if returning.phase == "confirming":
+			assert(returning._digest(returning.frame) == snapshot)
+			confirmed = true
+	assert(confirmed and owner == (FIRST if count == 2 else witness))
+	var resumed: String = metadata[Live.KEY]
+	if owner != authority:
+		clients[owner]._handle_payload(authority, request, now)
+	assert(metadata[Live.KEY] == resumed)
+	for member in members:
+		var current: Reference = clients[member].live
+		assert(current.phase == "running" and current.epoch == term + 1 and current.frame.tick > tick)
+		assert(current.host == str(authority) and current.run_id == survivor.run_id)
+	print("NetPotatoProbe: PASS rapid host rejoin seats=", count, " tick=", tick, " resumed=", returning.frame.tick, " epoch=", returning.epoch)
+	for member in members.duplicate():
+		netp_drop(member)
+	completed += 1
+
+
 func netp_test_damage() -> void:
 	var rules := Wave.new()
 	assert(rules.load_rules())
@@ -275,7 +343,7 @@ func netp_test_input_clock() -> void:
 	var team := [str(FIRST), str(FIRST + 1)]
 	var identity := "clock".sha256_text()
 	var host := Live.new()
-	assert(host.accept(Live.descriptor(identity, 1, team[0], team), team[0]))
+	assert(host.accept(Live.descriptor(identity, 1, team[0], team), team[0], true))
 	host.set_present(team)
 	host.receive(team[1], {"kind": "report", "run": identity, "epoch": 1, "frame": {}, "source": 0}, 1000)
 	host.step(1000, [FIRST + 1])
@@ -361,7 +429,7 @@ func netp_test_disagreement() -> void:
 	var team := [str(FIRST), str(FIRST + 1)]
 	var identity := "test".sha256_text()
 	var live := Live.new()
-	assert(live.accept(Live.descriptor(identity, 1, team[0], team), team[0]))
+	assert(live.accept(Live.descriptor(identity, 1, team[0], team), team[0], true))
 	assert(live.accept(Live.descriptor(identity, 2, team[0], team), team[0]))
 	live.set_present(team)
 	assert(live.step(5000, [FIRST + 1]).empty() and live.phase == "collecting")
