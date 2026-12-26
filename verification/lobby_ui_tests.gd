@@ -185,6 +185,13 @@ func netp_run_test() -> void:
 	assert(steam.created_limit == 8 and steam.created_type == 0)
 	session.on_lobby_created(1, 700)
 	steam.members.append(steam.local_id)
+	panel.refresh()
+	var rotate := panel.get_node("Padding/Layout/OwnerKey/Rotate")
+	var initial_key: String = session.owner_key()
+	assert(not rotate.disabled)
+	assert(rotate.is_connected("pressed", panel, "on_rotate_invitation_pressed"))
+	panel.on_rotate_invitation_pressed()
+	assert(session.owner_key() != initial_key)
 	var readings := [1234, 50, 51, 100, 101, 200, 201]
 	for number in range(1, 8):
 		var peer_id := steam.local_id + number
@@ -196,6 +203,7 @@ func netp_run_test() -> void:
 	yield(self, "idle_frame")
 	yield(self, "idle_frame")
 	assert(key_field.text.empty() and not key_field.is_visible_in_tree())
+	assert(rotate.disabled)
 	var reveal := panel.get_node("Padding/Layout/OwnerKey/Reveal")
 	var value := panel.get_node("Padding/Layout/OwnerKey/Value")
 	assert(reveal.is_visible_in_tree() and value.text.empty())
@@ -232,8 +240,8 @@ func netp_run_test() -> void:
 	var resume := panel.get_node("Padding/Layout/Actions/Resume")
 	assert(resume.visible and not resume.disabled)
 	assert(not panel.get_node("Padding/Layout/Native").visible)
+	print("NetPotatoProbe: simulated lobby bounds ", panel.get_global_rect(), " viewport ", get_root().get_visible_rect())
 	assert(get_root().get_visible_rect().encloses(panel.get_global_rect()))
-	print("NetPotatoProbe: simulated lobby dimensions ", panel.rect_size)
 	panel.on_practice_pressed()
 	yield(self, "idle_frame")
 	yield(self, "idle_frame")

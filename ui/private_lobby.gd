@@ -11,7 +11,6 @@ const PHASES := {
 	"joining": "预检通过，正在加入 Steam 大厅",
 	"cancelling": "正在取消上次请求，请等待 Steam 返回",
 }
-const ROUTES := {"unknown": "线路未知", "relay": "Steam 中继", "direct": "直连", "lan": "局域网直连"}
 
 var session: Node
 var sessions := []
@@ -25,6 +24,7 @@ var native_folder := "user://Yoko-NetPotatoProbe/native-dev"
 var native_pending := false
 var native_hidden := false
 var native_return_pending := false
+var copied_digest := ""
 
 
 # ══════════════════════════════════════════ Extensions ══════════════════════════════════════════ #
@@ -51,6 +51,7 @@ func _process(_delta: float) -> void:
 
 
 func _exit_tree() -> void:
+	_clear_copied_invitation()
 	if is_instance_valid(session) and session.initialized:
 		session.leave_room()
 	var progress = get_node_or_null("/root/ProgressData")
@@ -124,6 +125,7 @@ func refresh() -> void:
 	if not idle:
 		layout.get_node("Key").clear()
 	layout.get_node("OwnerKey").visible = state.owner and not in_arena
+	layout.get_node("OwnerKey/Rotate").disabled = not state.owner or not session.can_rotate_invitation()
 	if not state.owner or in_arena:
 		on_key_visibility(false)
 	if in_arena:
@@ -150,9 +152,11 @@ func refresh() -> void:
 	clear_member_rows()
 	for member in state.members:
 		var role := "房主" if member.owner else "成员"
-		var result: String = "双向校验通过 · %s" % ROUTES[member.route] if member.ready else "未通过双向校验"
+		var result: String = "双向校验通过 · %s" % LatencyIndicator.ROUTES[member.route] if member.ready else "未通过双向校验"
 		if member.ready and member.timeout:
-			result += " · 响应超时"
+			result += " · 超时重试"
+		elif member.ready and member.rtt_ms < 0:
+			result += " · 换线测速" if member.quality.switching else " · 测速中"
 		var row := HBoxContainer.new()
 		layout.get_node("Members").add_child(row)
 		var identity := Label.new()
@@ -164,6 +168,7 @@ func refresh() -> void:
 		row.add_child(latency)
 		latency.get_node("Milliseconds").add_font_override("font", MEMBER_FONT)
 		latency.set_reading(member.rtt_ms, member.timeout, member.ready)
+		latency.set_quality(member.quality)
 		latency.hint_tooltip = "本机与该成员的往返延迟。" + latency.hint_tooltip
 	var local_role := "房主" if state.owner else "成员"
 	layout.get_node("Phase").text = "私人房间 · 你是%s · %d / %d" % [local_role, 1 + state.members.size(), session.MAX_PLAYERS]
@@ -290,17 +295,35 @@ func on_copy_invitation_pressed() -> void:
 		$Padding/Layout/Notice.text = "没有可分享的 LAN 私网 IPv4 地址，或房间尚未准备好。请检查网络连接后重试。"
 		return
 	OS.clipboard = code
+	copied_digest = code.sha256_text()
 	$Padding/Layout/Notice.text = "私人邀请口令已复制。口令是可转发的入房凭证，请只发送给受邀玩家。"
+
+
+func _clear_copied_invitation() -> void:
+	if not copied_digest.empty() and OS.clipboard.sha256_text() == copied_digest:
+		OS.clipboard = ""
+	copied_digest = ""
+
+
+func on_rotate_invitation_pressed() -> void:
+	on_key_visibility(false)
+	if session.rotate_invitation():
+		_clear_copied_invitation()
+		$Padding/Layout/Notice.text = "旧口令已作废。请重新复制私人邀请口令。"
+	else:
+		$Padding/Layout/Notice.text = "未能更换口令。请确认只有你在房间内且未开局。"
+	refresh()
 
 
 func on_join_invitation_pressed() -> void:
 	var code: String = $Padding/Layout/InvitationCode.text.strip_edges()
-	if code.empty():
+	var from_clipboard := code.empty()
+	if from_clipboard:
 		code = OS.clipboard.strip_edges()
 	var reason: String = session.join_invitation_code(code)
 	$Padding/Layout/InvitationCode.clear()
 	$Padding/Layout/Notice.text = "" if reason.empty() else reason
-	if reason.empty():
+	if reason.empty() and from_clipboard and OS.clipboard.strip_edges() == code:
 		OS.clipboard = ""
 	refresh()
 

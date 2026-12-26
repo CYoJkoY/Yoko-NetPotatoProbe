@@ -122,5 +122,8 @@ static func normalize_mods(mods):
 			return null
 		if not mod.get("content", null) is String or mod.content.length() != 64:
 			return null
+		for digit in mod.content:
+			if not digit in "0123456789abcdef":
+				return null
 		mods_by_id[mod_id] = mod
 	return mods_by_id

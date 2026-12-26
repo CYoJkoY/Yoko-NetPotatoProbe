@@ -8,6 +8,8 @@ const MAX_COORD := 1000000
 var container: Node
 var _births := {}
 var _serial := 0
+var _sampled_through := 0
+var _retired := []
 
 
 func active() -> Array:
@@ -39,6 +41,14 @@ func sample() -> Array:
 	for bullet in active():
 		var point: Vector2 = bullet.global_position.round()
 		rows.append([birth(bullet), point.x, point.y])
+	if rows.size() > MAX_BULLETS:
+		return rows
+	_sampled_through = _serial
+	for row in _retired:
+		if rows.size() >= MAX_BULLETS:
+			break
+		rows.append(row)
+	_retired.clear()
 	return rows
 
 
@@ -59,8 +69,14 @@ func close() -> void:
 	for bullet in _births:
 		bullet.disconnect("tree_exiting", self, "netp_retire")
 	_births.clear()
+	_retired.clear()
 	container = null
 
 
 func netp_retire(bullet: Node) -> void:
+	var serial := birth(bullet)
+	if serial > _sampled_through and _retired.size() < MAX_BULLETS:
+		var point: Vector2 = bullet.global_position.round()
+		if abs(point.x) <= MAX_COORD and abs(point.y) <= MAX_COORD:
+			_retired.append([serial, point.x, point.y])
 	_births.erase(bullet)

@@ -66,7 +66,8 @@ func _ready() -> void:
 	latency.theme = load("res://resources/themes/base_theme.tres")
 	latency.anchor_left = 1.0
 	latency.anchor_right = 1.0
-	latency.margin_left = -270
+	latency.margin_left = -490
+	latency.alignment = BoxContainer.ALIGN_END
 	latency.margin_right = -24
 	latency.margin_top = 24
 	latency.margin_bottom = 56

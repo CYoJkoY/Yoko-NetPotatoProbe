@@ -21,7 +21,7 @@ class Lobby:
 	var owner_id := 2
 	var status := {"phase": "lobby", "local_id": 1, "members": [
 		{"id": 2, "ready": true, "timeout": false, "rtt_ms": 50},
-		{"id": 3, "ready": true, "timeout": false, "rtt_ms": 101}]}
+		{"id": 3, "ready": true, "timeout": false, "rtt_ms": 101, "route": "relay"}]}
 
 	func room_status() -> Dictionary:
 		return status
@@ -52,7 +52,10 @@ func run_tests() -> void:
 		assert(widget.get_node("Milliseconds").get_color("font_color") == Indicator.COLORS[row[1]])
 	widget.set_reading(50, true)
 	assert(widget.state == 3 and widget.get_node("Milliseconds").text == "-- ms")
+	widget.set_quality({"switching": true, "samples": 4, "misses": 1, "jitter": 17})
+	assert("17 ms" in widget.hint_tooltip and "1 次超时" in widget.hint_tooltip and "线路已变化" in widget.hint_tooltip)
 	widget.set_reading(0, false, false)
+	assert(not "17 ms" in widget.hint_tooltip)
 	assert(widget.state == 4 and widget.get_node("Milliseconds").text == "-- ms")
 	var lobby := Lobby.new()
 	get_root().add_child(lobby)
@@ -62,9 +65,11 @@ func run_tests() -> void:
 	lobby.live.host = "3"
 	widget.refresh_host()
 	assert(widget.state == 2 and widget.get_node("Milliseconds").text == "101 ms")
+	assert(widget.target == "主机 · Steam 中继")
 	lobby.live.host = "1"
 	widget.refresh_host()
 	assert(widget.state == 4 and widget.get_node("Milliseconds").text == "本机")
+	assert(widget.target == "主机")
 	lobby.live.host = "999"
 	widget.refresh_host()
 	assert(widget.state == 3 and widget.get_node("Milliseconds").text == "-- ms")

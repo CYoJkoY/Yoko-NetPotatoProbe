@@ -81,6 +81,13 @@ func open(address: String, player: int, key: String, manifest: Dictionary, steam
 	return true
 
 
+func rotate_key(secret: String) -> bool:
+	if socket == null or owner != local_id or members != [local_id] or not _pending.empty() or not RoomKey.valid(secret):
+		return false
+	_key = secret
+	return true
+
+
 func close() -> void:
 	if socket != null and socket.get_connection_status() != NetworkedMultiplayerPeer.CONNECTION_DISCONNECTED:
 		if owner != local_id and socket.get_connection_status() == NetworkedMultiplayerPeer.CONNECTION_CONNECTED:

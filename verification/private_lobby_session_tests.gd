@@ -314,6 +314,16 @@ func netp_test_room_key() -> void:
 	var key := session.owner_key()
 	assert(RoomKey.valid(key) and not key in JSON.print(steam.metadata))
 	assert(not key in JSON.print(session.room_status()))
+	assert(not session.rotate_invitation())
+	steam.members = [100]
+	steam.failed_key = RoomKey.METADATA
+	assert(not session.rotate_invitation() and session.owner_key() == key)
+	steam.failed_key = ""
+	assert(session.rotate_invitation() and session.owner_key() != key)
+	assert(not RoomKey.matches(RoomKey.stamp(key, 700), steam.metadata[RoomKey.METADATA]))
+	key = session.owner_key()
+	assert(RoomKey.matches(RoomKey.stamp(key, 700), steam.metadata[RoomKey.METADATA]))
+	steam.members.append(200)
 	netp_offer(session, 200)
 	var stale := netp_decision(session, 200)
 	session._forget_peer(200)
@@ -533,6 +543,16 @@ func netp_test_lobby_panel() -> void:
 	panel.refresh()
 	assert(layout.get_node("Actions/Invite").visible)
 	assert(layout.get_node("CopyInvitation").visible)
+	var previous_clipboard := OS.clipboard
+	steam.members = [steam.local_id]
+	panel.on_copy_invitation_pressed()
+	panel.on_rotate_invitation_pressed()
+	assert(OS.clipboard.empty())
+	panel.on_copy_invitation_pressed()
+	OS.clipboard = "unrelated text"
+	panel.on_rotate_invitation_pressed()
+	assert(OS.clipboard == "unrelated text")
+	steam.members.append(peer_id)
 	panel.on_copy_invitation_pressed()
 	var copied_code: String = OS.clipboard
 	assert(PrivateLobbySession.InvitationCode.decode(copied_code).transport == PrivateLobbySession.InvitationCode.STEAM)
@@ -554,6 +574,7 @@ func netp_test_lobby_panel() -> void:
 	OS.clipboard = copied_code
 	panel.on_join_invitation_pressed()
 	assert(steam.requested_room == 700 and OS.clipboard.empty())
+	OS.clipboard = previous_clipboard
 	session.leave_room()
 	steam.requested_room = 0
 	steam.local_id = steam.owner_id
