@@ -13,6 +13,11 @@ var _samples := []
 var _results := []
 var _switching := false
 var last_reply := -1
+var motion_stride := 1
+var _skip := 0
+var _recover_after := 0
+var _observed := -1
+var _failures := 0
 
 
 func observe_route(current: String) -> void:
@@ -20,6 +25,11 @@ func observe_route(current: String) -> void:
 		return
 	_switching = _switching or route != "unknown"
 	route = current
+	motion_stride = 1
+	_skip = 0
+	_observed = -1
+	_recover_after = 0
+	_failures = 0
 	_results.clear()
 	last_reply = -1
 	_samples.clear()
@@ -54,6 +64,38 @@ func quality() -> Dictionary:
 		previous = result
 	return {"switching": _switching, "samples": _results.size(), "misses": misses,
 		"jitter": int(round(float(variation) / pairs)) if pairs > 0 else -1}
+
+
+func allow_motion(now: int) -> bool:
+	if timeout:
+		_slow_down(3, now)
+	elif last_reply > _observed:
+		_observed = last_reply
+		var stats := quality()
+		if stats.misses >= 2 or stats.jitter >= 80:
+			_slow_down(3, now)
+		elif stats.misses > 0 or stats.jitter >= 35:
+			_slow_down(2, now)
+		elif motion_stride > 1 and now >= _recover_after and stats.jitter >= 0 and stats.jitter < 20:
+			motion_stride -= 1
+			_recover_after = now + INTERVAL_MS * 2
+	if _skip > 0:
+		_skip -= 1
+		return false
+	_skip = motion_stride - 1
+	return true
+
+
+func _slow_down(stride: int, now: int) -> void:
+	motion_stride = int(max(motion_stride, stride))
+	_recover_after = now + INTERVAL_MS * 2
+
+
+func motion_result(sent: bool, now: int) -> void:
+	_failures = 0 if sent else _failures + 1
+	if _failures >= 2:
+		_slow_down(3, now)
+		_skip = motion_stride - 1
 
 
 func route_cost(now: int) -> int:

@@ -134,4 +134,4 @@ jobs:
           sha256sum --check NetPotato.Battle.exe.sha256
           gh release create "$TAG" "$ZIP" "$ZIP.sha256" NetPotato.Battle.exe NetPotato.Battle.exe.sha256 --repo "$GITHUB_REPOSITORY" \
             --verify-tag --prerelease --generate-notes --title "NetPotatoProbe $TAG" \
-            --notes "Use the ZIP for private Steam/LAN practice (protocol 7). The Windows worker is optional, off by default and tested locally only. It compresses host snapshots, not inputs or saves. All players need the same mod ZIP. See the [setup guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md) before launching."
+            --notes "Use the ZIP for private Steam/LAN practice (protocol 8). The Windows worker is optional, off by default and tested locally only. It compresses host motion deltas, not inputs or saves. All players need the same mod ZIP. See the [setup guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md) before launching."

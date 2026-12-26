@@ -1,6 +1,6 @@
 extends Reference
 
-const PROTOCOL_VERSION := 7
+const PROTOCOL_VERSION := 8
 const NETWORK_MOD_ID := "Yoko-NetPotatoProbe"
 
 

@@ -53,11 +53,109 @@ func run_tests() -> void:
 	get_root().add_child(scene)
 	set_current_scene(scene)
 	yield(self, "idle_frame")
+	if not test_deltas() or not test_pacing() or not test_playback_gap():
+		return
 	if not test_route_quality() or not test_asymmetric_probe() or not test_contacts() or not test_full_roster() or not test_player_timeline() or not test_jitter_correction() or not test_cadence():
 		quit(1)
 		return
 	print("NetPotatoProbe: PASS seven guest contacts, dead source, duplicate events, stale frames and render-rate independence; simulated transport")
 	quit(0)
+
+
+func test_deltas() -> bool:
+	var guest := make_receiver()
+	guest.scenes = ["alien"]
+	var source := EnemyStream.new()
+	var frame := {"type": EnemyStream.PACKET, "checkpoint": guest.checkpoint, "catalog": guest._catalog, "epoch": "wave".sha256_text(),
+		"sequence": 1, "after_event": 0, "host_ms": 51000, "remaining_ms": 10000, "halfway": false, "rows": [], "bullets": [],
+		"contacts": [], "drop_count": 0, "drops": [], "consumable_count": 0, "consumables": []}
+	for index in range(128):
+		frame.rows.append([index + 1, 0, index * 3, index * 7, 20, 30, 0, 2])
+	var full := 0
+	var wire := 0
+	var late := {}
+	for index in range(21):
+		frame.sequence = index + 1
+		frame.host_ms = 51000 + index * 100
+		for row in frame.rows:
+			if row[0] % 4 != 0:
+				row[2] += 1
+		if index == 3:
+			frame.rows.pop_back()
+			frame.rows[1][4] = 12
+			frame.rows.append([129, 0, 10, 20, 10, 30, 0, 2])
+		var packet := JSON.print(source.wire_frame(frame))
+		wire += packet.to_utf8().size()
+		full += JSON.print(frame).to_utf8().size()
+		var message: Dictionary = JSON.parse(packet).result
+		var now := 1000 + index * 100
+		if index == 1:
+			late = message
+			continue
+		if index == 10:
+			continue
+		if index > 10 and index < 20:
+			assert(not guest.receive(HOST, message, now) and guest.sequence == 10)
+			continue
+		if index == 2:
+			var bad := message.duplicate(true)
+			bad.rows[0] = 777
+			assert(not guest.receive(HOST, bad, now))
+		assert(guest.receive(HOST, message, now))
+		if index == 2:
+			assert(not guest.receive(HOST, late, now))
+		assert(guest.enemies.size() == frame.rows.size())
+		for row in frame.rows:
+			var entity: Dictionary = guest.enemies[row[0]]
+			assert(entity.position == Vector2(row[2], row[3]) and entity.health == row[4])
+	assert(wire < full * 0.75 and guest.sequence == 21)
+	print("NetPotatoProbe: PASS native 21 frames, 128 enemies full=", full, " delta=", wire, " loss, stale, refresh and rebirth")
+	return true
+
+
+func test_pacing() -> bool:
+	var slow := EnemyStream.Timeline.LinkProbe.new()
+	var fast := EnemyStream.Timeline.LinkProbe.new()
+	slow._record(10)
+	slow._record(110)
+	slow.last_reply = 1000
+	var count := 0
+	for index in range(12):
+		var now := 1000 + index * 100
+		assert(fast.allow_motion(now))
+		if slow.allow_motion(now):
+			count += 1
+	assert(count == 4 and slow.motion_stride == 3)
+	for _index in range(slow.WINDOW):
+		slow._record(20)
+	for moment in [5000, 9000]:
+		slow.last_reply = moment
+		slow.allow_motion(moment)
+		assert(slow.motion_stride == (2 if moment == 5000 else 1))
+	slow.motion_result(false, 9100)
+	slow.motion_result(false, 9200)
+	assert(not slow.allow_motion(9300))
+	slow.observe_route("lan")
+	assert(slow.motion_stride == 1 and slow.allow_motion(9400))
+	slow.timeout = true
+	assert(slow.allow_motion(9500) and not slow.allow_motion(9600))
+	print("NetPotatoProbe: PASS isolated peer cadence 12/4, gradual recovery, failed sends, route reset and timeout")
+	return true
+
+
+func test_playback_gap() -> bool:
+	var timeline := EnemyStream.Timeline.new()
+	timeline.push(1000, 0, {1: {"position": Vector2.ZERO}})
+	timeline.push(1100, 100, {1: {"position": Vector2(100, 0)}, 2: {"position": Vector2.ZERO}})
+	assert(timeline.playback(250) == 1100)
+	assert(timeline.position(1) == Vector2(132, 0) and timeline.position(2) == Vector2.ZERO)
+	assert(timeline.compensating and timeline.position(1, false) == Vector2(100, 0))
+	assert(timeline.playback(400) == 1100 and timeline.position(1) == Vector2(100, 0))
+	for stamp in [1400, 1700, 2000]:
+		timeline.push(stamp, stamp - 1000, {1: {"position": Vector2(100, 0)}})
+	assert(timeline._spacing == 250.0)
+	print("NetPotatoProbe: PASS bounded visual lead, no invented spawn velocity, stalled freeze and adaptive buffering")
+	return true
 
 
 func test_route_quality() -> bool:

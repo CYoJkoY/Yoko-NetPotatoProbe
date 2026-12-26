@@ -92,7 +92,19 @@ func netp_start() -> void:
 			worker.close()
 			netp_fail("Practice frame initialization failed")
 			return
-		var raw: PoolByteArray = ("123:" + wave._message("state", {"frame": wave.frame, "host_ms": 0, "applied": {}})).to_utf8()
+		wave.phase = "running"
+		wave._state(0)
+		var small: PoolByteArray = ("123:" + wave._state(100)).to_utf8()
+		if worker.submit(small) or worker.bypassed != 1:
+			worker.close()
+			netp_fail("Small practice delta should bypass the worker")
+			return
+		for _step in range(60):
+			wave.rules.advance(wave.frame, wave.run_id, members, {})
+		wave._state(3000)
+		for _step in range(2):
+			wave.rules.advance(wave.frame, wave.run_id, members, {})
+		var raw: PoolByteArray = ("123:" + wave._state(3100)).to_utf8()
 		if not worker.submit(raw):
 			worker.close()
 			netp_fail("Worker did not accept the practice snapshot")
