@@ -59,6 +59,8 @@ func run_tests() -> void:
 	assert(arena != null and run.wave_in_progress)
 	assert(arena._wave_manager.is_physics_processing() and arena._entity_spawner.is_physics_processing())
 	var player: Node2D = arena._players[0]
+	var pooled = yield(test_pooled_bullet(arena), "completed")
+	assert(pooled == true)
 	test_pose_roster(player, checkpoint)
 	player.global_position += Vector2(140, 0)
 	while arena._entity_spawner.enemies.empty():
@@ -188,6 +190,49 @@ func initialize_run(run: Node) -> void:
 	run.current_zone = 0
 	run.add_character(load(CHARACTER), 0)
 	run.current_background = get_root().get_node("ItemService").backgrounds[0]
+
+
+func spawn_bullet(arena: Node, point: Vector2, speed: int) -> Node2D:
+	var scene: PackedScene = load(EnemyStream.Bullets.SCENE)
+	var pool_id: int = get_root().get_node("Keys").generate_hash(scene.resource_path)
+	var bullet: Node2D = arena.get_node_from_pool(pool_id, arena._enemy_projectiles)
+	if bullet == null:
+		bullet = scene.instance()
+		arena.add_enemy_projectile(bullet)
+		bullet.set_meta("pool_id", pool_id)
+	bullet.global_position = point
+	bullet.velocity = Vector2(speed, 0)
+	bullet.set_damage(2)
+	bullet.shoot()
+	return bullet
+
+
+func test_pooled_bullet(arena: Node) -> bool:
+	var stream := EnemyStream.new()
+	stream._source = weakref(arena._entity_spawner)
+	stream.bullet_source.container = arena._enemy_projectiles
+	var point: Vector2 = arena._players[0].global_position + Vector2(140, 0)
+	var bullet := spawn_bullet(arena, point, 0)
+	assert(stream.bullet_source.sample()[0][0] == 1)
+	bullet.stop()
+	assert(arena.is_in_pool(bullet) and stream.bullet_source.sample().empty())
+	assert(spawn_bullet(arena, point, 0) == bullet)
+	yield(self, "physics_frame")
+	assert(stream.bullet_source.sample()[0][0] == 2)
+	var poses := {}
+	for index in range(7):
+		poses[GUEST + index] = {"circle": CircleShape2D.new(), "transform": Transform2D(0.0, point), "contact_until": 500}
+	stream.collect_contacts(500, poses)
+	assert(stream._pending_contacts.empty() and bullet.is_inside_tree())
+	for pose in poses.values():
+		pose.contact_until = 600
+	stream.collect_contacts(501, poses)
+	stream.collect_contacts(502, poses)
+	assert(stream._pending_contacts.size() == 1 and arena.is_in_pool(bullet))
+	assert(stream._pending_contacts.values()[0] == [str(GUEST), 1, 2, 2, 501])
+	stream.close()
+	print("NetPotatoProbe: PASS pooled bullet rebirth, stale poses and one hit across seven overlapping guests")
+	return true
 
 
 func test_native_targets(arena: Node, stream: Reference, checkpoint: String) -> void:

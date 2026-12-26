@@ -10,6 +10,7 @@ var host_side := false
 var hit_count := 0
 var confirmed := false
 var death_seen := false
+var bullet_confirmed := false
 var contact_count := 0
 var shop_test := false
 var peer_done := false
@@ -213,6 +214,8 @@ func run_tests() -> void:
 	assert(run.get_player_gold(0) == initial_gold + reward and run.get_player_xp(0) == initial_xp + reward)
 	print("NetPotatoProbe: PASS native material pickup, gold and xp +", reward, "; duplicate frames ignored")
 	assert(player.current_stats.health == initial_health and session.checkpoints.player_stream.poses.has(peer_id))
+	var shot = yield(test_remote_bullet(session, peer_id, arena, player, initial_health), "completed")
+	assert(shot == true)
 	var contact_damage := int(ceil(initial_health * 0.6))
 	if not host_side:
 		session.checkpoints.enemy_stream.connect("contact_confirmed", self, "netp_confirm_contact", [contact_damage])
@@ -221,6 +224,9 @@ func run_tests() -> void:
 		enemy = spawner.spawn_entity(load(ALIEN), spawner.SpawnEntityArgs.new(target_position, 1))
 		assert(enemy.current_target != player and enemy.current_target.global_position == session.checkpoints.player_stream.poses[peer_id].position)
 		assert(enemy.players_ref.size() == 1 and spawner._players.size() == 1 and arena._players_ui.size() == 1)
+		enemy.set_physics_process(true)
+		yield(self, "idle_frame")
+		assert(not enemy._hitbox.is_disabled())
 		enemy._hitbox.damage = contact_damage
 	var first_contact := -1
 	start = OS.get_ticks_msec()
@@ -263,6 +269,52 @@ func run_tests() -> void:
 	peer.disconnect_from_host()
 	print("NetPotatoProbe: PASS loopback ", "host" if host_side else "guest", "; pistol 18 -> 6 -> removed, duplicate packets ignored; not Steam")
 	quit(0)
+
+
+func test_remote_bullet(session: Node, peer_id: int, arena: Node, player: Node2D, health: int) -> bool:
+	var stream: Reference = session.checkpoints.enemy_stream
+	var bullet: Node2D
+	var seen := false
+	var moved := false
+	var first := Vector2.ZERO
+	if host_side:
+		var pose: Dictionary = session.checkpoints.player_stream.poses[peer_id]
+		bullet = spawn_bullet(arena, pose.transform.origin - Vector2(180, 0), 240)
+	else:
+		stream.connect("contact_confirmed", self, "netp_confirm_contact", [2])
+	var start := OS.get_ticks_msec()
+	while not bullet_confirmed:
+		if OS.get_ticks_msec() - start > 4000:
+			printerr("NetPotatoProbe: bullet timed out; seen=", seen, " health=", player.current_stats.health)
+			return false
+		exchange_packets(session, peer_id)
+		if host_side:
+			assert(player.current_stats.health == health)
+			if bullet_confirmed:
+				assert(arena.is_in_pool(bullet) and stream._contact_serial == 1)
+		else:
+			var view: Node = arena._entities_container.get_node("RemoteEnemies")
+			assert(arena._enemy_projectiles.get_child_count() == 0)
+			if not stream.bullets.empty():
+				assert(view.get_child_count() == 1 and view.get_child(0) is Sprite and contact_count == 0)
+				var point: Vector2 = view.get_child(0).global_position
+				if not seen:
+					first = point
+					seen = true
+				moved = moved or point.x > first.x
+			elif contact_count > 0:
+				assert(moved and view.get_child_count() == 0 and contact_count == 1 and player.current_stats.health == health - 2)
+				if player._invincibility_timer.is_stopped():
+					stream.disconnect("contact_confirmed", self, "netp_confirm_contact")
+					contact_count = 0
+					assert(player.on_healing_effect(2) == 2 and player.current_stats.health == health)
+					assert(channel.put_packet("bullet observed".to_utf8()) == OK)
+					bullet_confirmed = true
+		if not bullet_confirmed:
+			session._poll_enemies(OS.get_ticks_msec())
+			yield(self, "idle_frame")
+	print("NetPotatoProbe: PASS native bullet motion and single guest damage, no host damage; not Steam")
+	return true
 
 
 func netp_confirm_contact(damage: int, expected: int) -> void:
@@ -437,6 +489,9 @@ func exchange_packets(session: Node, peer_id: int) -> void:
 			continue
 		if host_side and text == "removed":
 			confirmed = true
+			break
+		if host_side and text == "bullet observed":
+			bullet_confirmed = true
 			break
 		if not host_side and text == "death observed":
 			death_seen = true

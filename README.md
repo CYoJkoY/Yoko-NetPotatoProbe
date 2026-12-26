@@ -10,7 +10,7 @@ Test a **private, one-wave Brotato co-op session** using Steam. Each player runs
 | --- | --- |
 | Private lobby creation, eight-seat limit, metadata readback and leaving the room | One Steam client running Brotato 1.2.0.8, Mod Loader 6.3.0 and GodotSteam 3.31 |
 | Compatibility checks, movement, host handover and checkpoint recovery | Local simulations with up to eight participants |
-| Native combat and individual shops across multiple waves | Two development processes on one machine, with game saving disabled |
+| Native combat, ordinary enemy bullets and individual shops | Two development processes on one machine, with game saving disabled |
 
 Non-friend invitation delivery, cross-machine P2P traffic, handover and recovery on real Steam clients still need testing. Eight seats describe the lobby limit, not a measured player count.
 
@@ -84,7 +84,7 @@ Practice data lives in `user://Yoko-NetPotatoProbe/practice`, separately from va
 
 ## Compatibility and network behavior
 
-Version 0.4.23 uses protocol 6. All players need the same build, even when the protocol number matches. Finish any interrupted run on the original build before upgrading.
+Version 0.4.24 uses protocol 6. All players need the same build, even when the protocol number matches. Finish any interrupted run on the original build before upgrading.
 
 - **Before joining:** The guest requests lobby metadata and checks the protocol, game, Mod Loader and compatibility digest. Missing, timed-out or incompatible data stops the join.
 - **After joining:** Peers compare DLC, enabled content, mod IDs, versions and file digests in both directions. Protocol 6 hashes relative paths and file bytes for scripts, assemblies, scenes, resources, JSON and CFG files. Hidden entries and this mod's `verification/` directory are excluded. Even different line endings can matter. External settings and dynamically generated content are not exhaustively covered.
@@ -92,6 +92,12 @@ Version 0.4.23 uses protocol 6. All players need the same build, even when the p
 - **Rapid host rejoin:** If the combat host reconnects before the lobby notices the absence, it waits for the room owner to publish a new host term. The host then collects the remaining players' snapshots and confirms the latest consistent frame before continuing. If the update fails, the host retries instead of restarting the wave. At least one player must still have a frame. This path has been tested in simulation, not across Steam clients.
 - **Delivery:** Running snapshots and inputs up to 1,200 bytes, including the room prefix, use Steam's unreliable no-delay mode. A lost frame is skipped rather than retransmitted. Larger packets, handover messages and the final frame use reliable delivery. Each reliable checkpoint request carries its own host snapshot. Peers verify it before writing, even if their display is on a different frame.
 - **Connection:** Steam provides P2P transport. `direct`, `relay` and `unknown` describe the path Steam reports. Round-trip time includes game scheduling. The mod does not run independent NAT traversal or benchmark and force a faster path.
+
+### Native combat (development only)
+
+In the experimental arena, the host runs enemy AI and ordinary enemy bullets. It assigns each shot a new ID, even when the game reuses a projectile. Guests draw sprites on the same timeline as enemies. They do not simulate the trajectory or use the displayed position to decide hits. The host checks recent guest hit areas and retires the bullet on the first confirmed contact. The affected guest applies armor, dodge and invincibility locally.
+
+This is separate from the Steam practice wave. The local two-process test covers a moving bullet, duplicate packets and damage to one guest. Fast shots can disappear between 100 ms snapshots. Special barrages, evolution puddles and native combat host migration are not covered.
 
 ## Troubleshooting and test evidence
 
@@ -122,10 +128,10 @@ Place the checkout at `mods-unpacked/Yoko-NetPotatoProbe` in a compatible Brotat
 Run the following from the repository root with PowerShell 7 in a clean checkout. Use the version in `manifest.json`:
 
 ```powershell
-./verification/build_test_package.ps1 -ReleaseTag v0.4.23
+./verification/build_test_package.ps1 -ReleaseTag v0.4.24
 ```
 
-The script writes the release ZIP and its SHA-256 file to `dist/`. Omit `-ReleaseTag` for a local `Yoko-NetPotatoProbe-0.4.23-test.zip`. The package root is `mods-unpacked/Yoko-NetPotatoProbe/`. The build checks each file against its source and refuses to overwrite an existing output.
+The script writes the release ZIP and its SHA-256 file to `dist/`. Omit `-ReleaseTag` for a local `Yoko-NetPotatoProbe-0.4.24-test.zip`. The package root is `mods-unpacked/Yoko-NetPotatoProbe/`. The build checks each file against its source and refuses to overwrite an existing output.
 
 The [release workflow](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/blob/main/.github/workflows/release.yml) checks the archive on pull requests without publishing. After a squash merge, push a `vX.Y.Z` tag on the merged commit matching `manifest.json`. GitHub Actions publishes the verified ZIP and checksum as a prerelease. Manual dispatch takes an existing tag. This script-only mod has no Godot import cache or compiled DLL; packaging does not run Brotato or Steam.
 
