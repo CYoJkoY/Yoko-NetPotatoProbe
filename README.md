@@ -84,7 +84,7 @@ Practice data lives in `user://Yoko-NetPotatoProbe/practice`, separately from va
 
 ## Compatibility and network behavior
 
-Version 0.4.25 uses protocol 6. All players need the same build, even when the protocol number matches. Finish any interrupted run on the original build before upgrading.
+Version 0.4.26 uses protocol 6. All players need the same build, even when the protocol number matches. Finish any interrupted run on the original build before upgrading.
 
 - **Before joining:** The guest requests lobby metadata and checks the protocol, game, Mod Loader and compatibility digest. Missing, timed-out or incompatible data stops the join.
 - **After joining:** Peers compare DLC, enabled content, mod IDs, versions and file digests in both directions. Protocol 6 hashes relative paths and file bytes for scripts, assemblies, scenes, resources, JSON and CFG files. Hidden entries and this mod's `verification/` directory are excluded. Even different line endings can matter. External settings and dynamically generated content are not exhaustively covered.
@@ -96,9 +96,22 @@ Version 0.4.25 uses protocol 6. All players need the same build, even when the p
 
 ### Native combat (development only)
 
-In the experimental arena, the host runs enemy AI and ordinary enemy bullets. It assigns each shot a new ID, even when the game reuses a projectile. Guests draw sprites on the same timeline as enemies. They do not simulate the trajectory or use the displayed position to decide hits. The host checks recent guest hit areas and retires the bullet on the first confirmed contact. The affected guest applies armor, dodge and invincibility locally.
+Only the host runs enemy AI and ordinary enemy bullets. It maps local `instance_id` values to spawn numbers and timestamps snapshots with its monotonic clock. Guests estimate the clock offset from ping/pong probes and interpolate between buffered snapshots instead of running a second simulation. Host frame rate still matters, asymmetric delay can skew the clock estimate, and confirmation takes a network round trip.
+
+Guest weapons can request hits against mirrored enemies. The host checks the target's spawn number before applying damage. For enemy contact and ordinary bullets, the host checks recent guest hit areas and retires a bullet on first contact. The affected guest applies armor, dodge and invincibility locally.
 
 This is separate from the Steam practice wave. The local two-process test covers a moving bullet, duplicate packets and damage to one guest. Fast shots can disappear between 100 ms snapshots. Special barrages, evolution puddles and native combat host migration are not covered.
+
+### Continue with fewer players (development only)
+
+If a player leaves a native run, the remaining players can restart from a shared wave or shop checkpoint. This requires the editor build with vanilla saving disabled. It does not transfer a live battle or change the practice roster.
+
+1. Stay in the same lobby. Wait for the departed player to leave the member list. A lost connection alone is not enough. At least two original players must remain, with no replacements.
+2. Everyone selects the same empty slot for the smaller team and chooses the reduced-team recovery button. The group has 30 seconds to agree. Each client checks its own save and confirms the newest checkpoint everyone still has.
+3. Each player copies their own state into the new team slot. The original files stay intact. Progress after the shared checkpoint is lost. If only some copies succeed, retry with another empty slot while still in the lobby.
+4. After a successful recovery, the smaller team can use normal resume with the new slot, even after restarting the game.
+
+The loopback test simulates the departure of a third player who was the combat host. Two processes restore different gold balances, complete two shops and reload the same third wave after restarting. This is not a three-client Steam test.
 
 ## Troubleshooting and test evidence
 
@@ -129,10 +142,10 @@ Place the checkout at `mods-unpacked/Yoko-NetPotatoProbe` in a compatible Brotat
 Run the following from the repository root with PowerShell 7 in a clean checkout. Use the version in `manifest.json`:
 
 ```powershell
-./verification/build_test_package.ps1 -ReleaseTag v0.4.25
+./verification/build_test_package.ps1 -ReleaseTag v0.4.26
 ```
 
-The script writes the release ZIP and its SHA-256 file to `dist/`. Omit `-ReleaseTag` for a local `Yoko-NetPotatoProbe-0.4.25-test.zip`. The package root is `mods-unpacked/Yoko-NetPotatoProbe/`. The build checks each file against its source and refuses to overwrite an existing output.
+The script writes the release ZIP and its SHA-256 file to `dist/`. Omit `-ReleaseTag` for a local `Yoko-NetPotatoProbe-0.4.26-test.zip`. The package root is `mods-unpacked/Yoko-NetPotatoProbe/`. The build checks each file against its source and refuses to overwrite an existing output.
 
 The [release workflow](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/blob/main/.github/workflows/release.yml) checks the archive on pull requests without publishing. After a squash merge, push a `vX.Y.Z` tag on the merged commit matching `manifest.json`. GitHub Actions publishes the verified ZIP and checksum as a prerelease. Manual dispatch takes an existing tag. This script-only mod has no Godot import cache or compiled DLL; packaging does not run Brotato or Steam.
 

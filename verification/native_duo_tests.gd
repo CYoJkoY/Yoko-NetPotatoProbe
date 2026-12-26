@@ -23,6 +23,8 @@ func run_tests() -> void:
 	host_side = arguments.has("--netpotato-loopback-host")
 	shop_test = arguments.has("--netpotato-shop-test")
 	var resuming := arguments.has("--netpotato-resume-test")
+	var reduced := arguments.has("--netpotato-reduced-test")
+	assert(not reduced or (shop_test and not resuming))
 	interrupt_shop = arguments.has("--netpotato-interrupt-shop")
 	assert(not interrupt_shop or shop_test)
 	if not OS.has_feature("editor") or Engine.has_singleton("Steam") or shop_test == arguments.has("--disable-mods") or host_side == arguments.has("--netpotato-loopback-guest") or (resuming and not shop_test):
@@ -85,14 +87,23 @@ func run_tests() -> void:
 	peer.set_no_delay(true)
 	channel.stream_peer = peer
 	var panel: PopupPanel
+	var previous_store: Reference
+	var prior_id := ""
 	if shop_test:
+		if reduced:
+			initialize_run(run)
+			run.add_weapon(load(PISTOL), 0, true)
+			run.players_data[0].gold = 41 if host_side else 73
+			prior_id = simulate_departure(session, adapter)
+			previous_store = session.native_source.store
+			run.players_data[0].gold = 0
 		panel = load("res://mods-unpacked/Yoko-NetPotatoProbe/ui/private_lobby.tscn").instance()
 		previous.add_child(panel)
 		panel.native_folder = folder
 		panel.bind_session(session)
 		panel.popup_centered()
 		var controls := panel.get_node("Padding/Layout/Native")
-		var button := controls.get_node("Resume" if resuming else "Start")
+		var button := controls.get_node("Reduced" if reduced else ("Resume" if resuming else "Start"))
 		assert(button.is_visible_in_tree())
 		netp_shop_event(controls.get_node("Start" if resuming else "Resume"), "pressed")
 		assert(not panel.native_pending and not previous.has_node("NetPotatoResume"))
@@ -110,6 +121,12 @@ func run_tests() -> void:
 		assert(run.current_wave == (3 if resuming else 1) and run.wave_in_progress and progress.netp_run_active())
 		assert(current_scene._players.size() == 1 and current_scene._players_ui.size() == 1)
 		assert(run.get_player_weapons(0).size() == 1)
+		if reduced:
+			assert(session.native_source == session.checkpoints and adapter.enemy_authority(session) == HOST)
+			assert(run.get_player_gold(0) == (41 if host_side else 73))
+			assert(session.checkpoints.store.context_id() != previous_store.context_id())
+			assert(previous_store.load_local(prior_id).players_data[0].gold == run.get_player_gold(0))
+			print("NetPotatoProbe: PASS 3-to-2 native recovery, new authority, personal gold and original slot")
 	if resuming:
 		var restored: String = session.checkpoints.prepared_wave
 		var local_state: Dictionary = session.checkpoints.store.load_local(restored)
@@ -325,6 +342,25 @@ func netp_confirm_contact(damage: int, expected: int) -> void:
 func netp_duo_failed(reason: String) -> void:
 	print("NetPotatoProbe: FAIL ", reason)
 	quit(1)
+
+
+func simulate_departure(session: Node, adapter: Script) -> String:
+	var departed := HOST - 1
+	session.steam.members.append(departed)
+	SessionTests.netp_offer(session, departed)
+	session._handle_payload(departed, SessionTests.netp_decision(session, departed))
+	session.steam.sent_packets.clear()
+	assert(session.open_checkpoints("native-dev-v1:1".sha256_text(), folder))
+	assert(adapter.enemy_authority(session) == departed)
+	var first: Dictionary = adapter.save_wave_boundary(session, 1, run_id, "")
+	assert(not first.empty())
+	if host_side:
+		assert(not adapter.save_wave_boundary(session, 2, "partial".sha256_text(), first.id).empty())
+	session.native_source = session.checkpoints
+	session.steam.members.erase(departed)
+	session._refresh_members(OS.get_ticks_msec())
+	assert(session.checkpoints == null and session.native_source != null)
+	return first.id
 
 
 func resume_interrupted_shop(session: Node, peer_id: int, run: Node, progress: Node) -> bool:

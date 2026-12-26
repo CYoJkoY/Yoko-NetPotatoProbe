@@ -8,13 +8,14 @@ const RETRY_MS := 500
 
 var _session: Node
 var _exchange: Reference
+var _branch: Reference
 var _checkpoint := ""
 var _deadline := 0
 var _retry := 0
 var _committed := false
 
 
-func open_slot(session: Node, slot: int, create: bool, folder: String) -> String:
+func open_slot(session: Node, slot: int, create: bool, folder: String, reduced: bool = false) -> String:
 	if slot < 1 or slot > 99 or not OS.has_feature("editor") or not DebugService.disable_saving or not ProgressData.has_method("netp_start_wave"):
 		return "原版联机实验未启用。"
 	var previous := RunData.get_tree().current_scene
@@ -24,7 +25,11 @@ func open_slot(session: Node, slot: int, create: bool, folder: String) -> String
 	if not session.open_checkpoints(identity, folder):
 		return "请确认所有成员均已通过校验。"
 	var store: Reference = session.checkpoints.store
-	if create:
+	if reduced:
+		if create or not session.begin_roster_recovery(OS.get_ticks_msec()):
+			return "减员续局需要原队伍中的至少两人和空白目标槽。"
+		_branch = session.roster_recovery
+	elif create:
 		if store.has_local_files():
 			return "此槽已有本地进度，请继续对局或更换槽位。"
 		RunData.reset()
@@ -37,7 +42,10 @@ func open_slot(session: Node, slot: int, create: bool, folder: String) -> String
 			return "无法写入首波进度，请检查本地存档。"
 	elif store.candidates().empty():
 		return "此槽没有可用进度，请核对成员、版本与槽位。"
-	return "" if begin(session) else "当前场景无法继续原版对局。"
+	if begin(session):
+		return ""
+	session.roster_recovery = null
+	return "当前场景无法继续原版对局。"
 
 
 func begin(session: Node) -> bool:
@@ -68,6 +76,8 @@ func _safe_boundary() -> bool:
 
 
 func _exit_tree() -> void:
+	if is_instance_valid(_session) and _branch != null and _session.roster_recovery == _branch:
+		_session.roster_recovery = null
 	if not _committed and _exchange != null and _exchange.enemy_stream == null:
 		_exchange.cancel_transition()
 
@@ -84,11 +94,20 @@ func _process(_delta: float) -> void:
 	if not _available(_session) or _session.checkpoints != _exchange or get_parent() != get_tree().current_scene or get_parent().is_queued_for_deletion():
 		_fail("续局已中断，房间成员或游戏场景发生变化。")
 		return
-	if now >= _deadline:
+	if now >= _deadline or (_branch != null and now >= _branch.deadline):
 		_fail("核对共同进度超时，请确认所有队友都在续局。")
+		return
+	if _branch != null and _branch.saved.empty():
+		_poll_branch(now)
 		return
 	if _exchange.ready(now):
 		var shared: Dictionary = _session.shared_checkpoint(now)
+		if _branch != null and shared.empty() and _checkpoint.empty():
+			_exchange.invalidate_query()
+			return
+		if _branch != null and shared.get("id") != _branch.saved:
+			_fail("减员续局的目标进度已变化。")
+			return
 		if shared.empty() or (not _checkpoint.empty() and shared.id != _checkpoint):
 			_fail("未找到一致的共同进度，请检查队伍和存档。")
 			return
@@ -103,6 +122,7 @@ func _process(_delta: float) -> void:
 					_fail("无法恢复共同商店进度。")
 					return
 				shop.connect("netp_wave_ready", ProgressData, "netp_on_wave_ready", [shop, weakref(get_parent())], CONNECT_ONESHOT)
+				_session.native_source = _exchange
 				_committed = true
 				queue_free()
 				return
@@ -113,6 +133,7 @@ func _process(_delta: float) -> void:
 			if not Adapter.restore_shared_boundary(_session, now):
 				_fail("无法加载本地波次进度。")
 				return
+			_session.native_source = _exchange
 			_committed = true
 			queue_free()
 			ProgressData.netp_start_wave(_session, _exchange, weakref(get_parent()), _checkpoint)
@@ -121,6 +142,23 @@ func _process(_delta: float) -> void:
 	if now >= _retry:
 		_retry = now + RETRY_MS
 		_session.query_checkpoints(now, true)
+
+
+func _poll_branch(now: int) -> void:
+	if _branch != _session.roster_recovery or _branch.target != _exchange:
+		_fail("减员续局已取消。")
+		return
+	if _branch.source.ready(now):
+		var shared: Dictionary = _branch.source.common_candidate(now)
+		if shared.empty() or not _supported(Adapter.restore(_branch.source.store, shared.id)) or not _branch.confirm(shared.id, now):
+			_fail("无法核对或另存共同进度，请检查原存档和目标槽。")
+			return
+		if not _branch.saved.empty():
+			_retry = now
+			return
+	if now >= _retry:
+		_retry = now + RETRY_MS
+		_branch.query(_session, now)
 
 
 func _supported(state: Dictionary) -> bool:
