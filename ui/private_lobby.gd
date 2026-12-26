@@ -1,5 +1,8 @@
 extends PopupPanel
 
+const LatencyIndicator = preload("latency_indicator.gd")
+const MEMBER_FONT = preload("res://resources/fonts/actual/base/font_26.tres")
+
 const PHASES := {
 	"idle": "未连接 · 私人合作练习，不影响原版存档",
 	"waiting": "正在等待指定房主的邀请",
@@ -8,9 +11,10 @@ const PHASES := {
 	"joining": "预检通过，正在加入 Steam 大厅",
 	"cancelling": "正在取消上次请求，请等待 Steam 返回",
 }
-const ROUTES := {"unknown": "线路未知", "relay": "Steam 中继", "direct": "直连"}
+const ROUTES := {"unknown": "线路未知", "relay": "Steam 中继", "direct": "直连", "lan": "局域网直连"}
 
 var session: Node
+var sessions := []
 var scan: Reference
 var scan_error := ""
 var refresh_after := 0
@@ -56,17 +60,29 @@ func _exit_tree() -> void:
 
 # ══════════════════════════════════════════ Methods ══════════════════════════════════════════ #
 
-func bind_session(lobby: Node, manifest_scan: Reference = null) -> void:
+func bind_session(lobby: Node, manifest_scan: Reference = null, lan_lobby: Node = null) -> void:
 	session = lobby
+	sessions = [lobby]
+	var mode := $Padding/Layout/Mode
+	mode.clear()
+	mode.add_item("LAN · 私人局域网" if lobby.lan != null else "Steam · 私人邀请")
+	if is_instance_valid(lan_lobby) and lan_lobby != lobby and lan_lobby.initialized:
+		sessions.append(lan_lobby)
+		mode.add_item("LAN · 私人局域网")
+	mode.select(0)
 	scan = manifest_scan
 	session.connect("session_error", self, "on_session_error")
 	session.connect("peer_compatibility_changed", self, "on_peer_compatibility_changed")
+	$Padding/Layout/HostLatency.bind_session(session)
 	refresh()
 
 
 func refresh() -> void:
 	refresh_after = OS.get_ticks_msec() + 500
 	var state: Dictionary = session.room_status()
+	if state.phase == "lobby":
+		call_deferred("fit_layout")
+	$Padding/Layout/HostLatency.refresh_host()
 	if Engine.has_singleton("Steam"):
 		var report: String = session.diagnostic_status(state)
 		if report != last_report:
@@ -74,6 +90,8 @@ func refresh() -> void:
 			last_report = report
 	var layout := $Padding/Layout
 	var idle: bool = state.phase == "idle" and scan == null and scan_error.empty()
+	$Padding/Layout/Mode.disabled = not idle or sessions.size() < 2
+	$Padding/Layout/Mode.visible = not in_arena
 	if active_wave != session.live:
 		active_wave = session.live
 		_show_arena(active_wave != null)
@@ -87,12 +105,15 @@ func refresh() -> void:
 	layout.get_node("Native").visible = _can_open_native()
 	layout.get_node("Native/Reduced").visible = session.RosterRecovery.eligible(session.native_source, session.compatible_peers())
 	layout.get_node("Actions/Practice").text = "房间管理" if in_arena else ("返回练习" if active_wave != null else "开始练习")
-	layout.get_node("Identity").text = "我的 SteamID64：%s" % state.local_id
+	layout.get_node("Identity").text = ("本机 LAN 身份：%s" % state.local_id) if session.lan != null else ("我的 SteamID64：%s" % state.local_id)
 	layout.get_node("Actions/Create").visible = idle
 	layout.get_node("Actions/Wait").visible = idle
-	layout.get_node("Actions/Invite").visible = state.owner and not in_arena
+	layout.get_node("Actions/Invite").visible = state.owner and not in_arena and session.lan == null
 	layout.get_node("Actions/Remove").visible = state.owner and not in_arena
 	layout.get_node("Peer").visible = idle or (state.owner and not in_arena)
+	layout.get_node("Peer").placeholder_text = "房主私网 IPv4，清退时填成员 ID" if session.lan != null else "输入对方的 17 位 SteamID64"
+	layout.get_node("Actions/Wait").text = "连接 LAN 房间" if session.lan != null else "等待此人邀请"
+	layout.get_node("Actions/Create").text = "创建 LAN 房间" if session.lan != null else "创建私人房间"
 	layout.get_node("Key").visible = idle
 	if not idle:
 		layout.get_node("Key").clear()
@@ -110,27 +131,60 @@ func refresh() -> void:
 	layout.get_node("Leave").text = "关闭" if idle else "取消并关闭"
 	if scan != null or not scan_error.empty():
 		layout.get_node("Phase").text = "正在检查 Mod 文件：%d / %d" % [scan.index, scan.manifest.mods.size()] if scan != null else scan_error
-		layout.get_node("Members").text = ""
+		set_member_notice("")
 		return
 	if state.phase != "lobby":
 		layout.get_node("Phase").text = PHASES[state.phase]
-		layout.get_node("Members").text = "房主：建房后私发密钥，等来宾准备好再邀请。\n来宾：填写房主 ID 和密钥，点击等待邀请。"
+		if session.lan != null:
+			layout.get_node("Phase").text = "正在连接并校验 LAN 房间" if state.phase == "joining" else PHASES[state.phase]
+			set_member_notice("LAN 房主：私下分享本机 IPv4 地址和密钥。\nLAN 来宾：输入房主私网 IPv4 与密钥后连接。仅允许 RFC1918 私网地址。")
+		else:
+			set_member_notice("房主：建房后私发密钥，等来宾准备好再邀请。\n来宾：填写房主 ID 和密钥，点击等待邀请。")
 		return
-	var lines := PoolStringArray()
+	clear_member_rows()
 	for member in state.members:
 		var role := "房主" if member.owner else "成员"
 		var result: String = "双向校验通过 · %s" % ROUTES[member.route] if member.ready else "未通过双向校验"
 		if member.ready and member.timeout:
 			result += " · 响应超时"
-		elif member.ready and member.rtt_ms >= 0:
-			result += " · %d ms" % member.rtt_ms
-		lines.append("%s  %s   %s" % [role, member.id, result])
+		var row := HBoxContainer.new()
+		layout.get_node("Members").add_child(row)
+		var identity := Label.new()
+		identity.add_font_override("font", MEMBER_FONT)
+		identity.text = "%s  %s   %s" % [role, member.id, result]
+		identity.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(identity)
+		var latency := LatencyIndicator.new()
+		row.add_child(latency)
+		latency.get_node("Milliseconds").add_font_override("font", MEMBER_FONT)
+		latency.set_reading(member.rtt_ms, member.timeout, member.ready)
+		latency.hint_tooltip = "本机与该成员的往返延迟。" + latency.hint_tooltip
 	var local_role := "房主" if state.owner else "成员"
-	layout.get_node("Phase").text = "私人房间 · 你是%s · %d / %d" % [local_role, 1 + lines.size(), session.MAX_PLAYERS]
+	layout.get_node("Phase").text = "私人房间 · 你是%s · %d / %d" % [local_role, 1 + state.members.size(), session.MAX_PLAYERS]
 	if session.is_resuming():
 		layout.get_node("Phase").text = "正在核对所有成员的本地进度…"
-	layout.get_node("Members").text = "等待来宾加入" if lines.empty() else lines.join("\n")
+	if state.members.empty():
+		set_member_notice("等待来宾加入")
 	layout.get_node("Leave").text = "离开房间并关闭"
+
+
+func fit_layout() -> void:
+	if not visible:
+		return
+	rect_size = $Padding.get_combined_minimum_size() + get_stylebox("panel").get_minimum_size()
+	rect_position = (get_viewport_rect().size - rect_size) / 2.0
+
+
+func clear_member_rows() -> void:
+	for row in $Padding/Layout/Members.get_children():
+		row.free()
+
+
+func set_member_notice(text: String) -> void:
+	clear_member_rows()
+	var label := Label.new()
+	label.text = text
+	$Padding/Layout/Members.add_child(label)
 
 
 func _show_arena(enabled: bool) -> void:
@@ -193,8 +247,34 @@ func peer_input() -> int:
 
 # ══════════════════════════════════════════ Signals ══════════════════════════════════════════ #
 
+func on_mode_selected(index: int) -> void:
+	if index < 0 or index >= sessions.size() or scan != null or not scan_error.empty() or not session._idle_session():
+		$Padding/Layout/Mode.select(sessions.find(session))
+		return
+	var next_session: Node = sessions[index]
+	if next_session == session or not next_session.update_manifest(session.local_manifest):
+		$Padding/Layout/Mode.select(sessions.find(session))
+		return
+	session.disconnect("session_error", self, "on_session_error")
+	session.disconnect("peer_compatibility_changed", self, "on_peer_compatibility_changed")
+	session = next_session
+	session.connect("session_error", self, "on_session_error")
+	session.connect("peer_compatibility_changed", self, "on_peer_compatibility_changed")
+	$Padding/Layout/HostLatency.bind_session(session)
+	$Padding/Layout/Peer.clear()
+	$Padding/Layout/Key.clear()
+	$Padding/Layout/Notice.text = ""
+	on_key_visibility(false)
+	refresh()
+
 func on_create_pressed() -> void:
 	$Padding/Layout/Notice.text = "" if session.create_private_room() else "暂时无法创建房间。"
+	if session.lan != null and session.is_room_owner():
+		var addresses := PoolStringArray()
+		for address in IP.get_local_addresses():
+			if session.LanTransport.private_address(address) and address != "127.0.0.1":
+				addresses.append(address)
+		$Padding/Layout/Notice.text = "LAN 地址：%s · UDP 27462。仅向受邀玩家分享地址与密钥。" % addresses.join(" / ")
 	refresh()
 
 
@@ -232,6 +312,12 @@ func on_key_visibility(reveal: bool) -> void:
 
 
 func on_wait_pressed() -> void:
+	if session.lan != null:
+		var address: String = $Padding/Layout/Peer.text.strip_edges()
+		var secret: String = $Padding/Layout/Key.text.strip_edges().to_lower()
+		$Padding/Layout/Notice.text = "" if session.join_lan(address, secret) else "请输入房主私网 IPv4 和有效的 32 位密钥。"
+		refresh()
+		return
 	var peer_id := peer_input()
 	if peer_id > 0:
 		var key: String = $Padding/Layout/Key.text.strip_edges().to_lower()

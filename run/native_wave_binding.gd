@@ -5,6 +5,7 @@ const PlayerStream = preload("native_player_stream.gd")
 const RemotePlayers = preload("../ui/remote_players.gd")
 const RemoteTarget = preload("../ui/remote_target.gd")
 const EnemyTargets = preload("native_enemy_targets.gd")
+const LatencyIndicator = preload("../ui/latency_indicator.gd")
 
 var _session: Node
 var _checkpoint := ""
@@ -51,11 +52,26 @@ func _ready() -> void:
 		arena.queue_free()
 		return
 	var spawner := arena.get_node("EntitySpawner")
-	var authority: bool = Adapter.enemy_authority(_session) == _session.steam.getSteamID()
+	var authority: bool = Adapter.enemy_authority(_session) == _session.local_player_id()
 	if not Adapter.open_enemy_stream(_session, _checkpoint, OS.get_ticks_msec(), spawner if authority else null):
 		arena.queue_free()
 		return
 	_stream = _exchange.enemy_stream
+	var overlay := CanvasLayer.new()
+	overlay.name = "NetPotatoLatencyHUD"
+	overlay.layer = 20
+	add_child(overlay)
+	var latency := LatencyIndicator.new()
+	latency.name = "HostLatency"
+	latency.theme = load("res://resources/themes/base_theme.tres")
+	latency.anchor_left = 1.0
+	latency.anchor_right = 1.0
+	latency.margin_left = -270
+	latency.margin_right = -24
+	latency.margin_top = 24
+	latency.margin_bottom = 56
+	overlay.add_child(latency)
+	latency.bind_session(_session)
 	_stream.connect("closed", arena, "queue_free", [], CONNECT_ONESHOT)
 	if ProgressData.has_method("netp_bind_arena"):
 		if not ProgressData.netp_bind_arena(arena):
@@ -165,7 +181,7 @@ func netp_finish_authority() -> void:
 		if not _session.send_payload(peer_id, JSON.print(message)):
 			_abort("无法通知队友结束波次。")
 			return
-	_stream.receive_finish(_session.steam.getSteamID(), message, now)
+	_stream.receive_finish(_session.local_player_id(), message, now)
 
 
 func netp_finish_wave(epoch: String) -> void:
@@ -220,7 +236,7 @@ func netp_isolate_defeat() -> void:
 		arena.queue_free()
 		return
 	var player: Node = arena._players[0]
-	if _stream.host != _session.steam.getSteamID():
+	if _stream.host != _session.local_player_id():
 		for weapon in player.current_weapons:
 			weapon._range.collision_mask |= RemoteTarget.TARGET_LAYER
 	player.disconnect("died", arena, "_on_player_died")
@@ -301,7 +317,7 @@ func netp_bind_players(local_players: Array) -> void:
 		_session.close_enemy_stream(_stream)
 		return
 	_session.checkpoints.player_stream = stream
-	if _stream.host == _session.steam.getSteamID():
+	if _stream.host == _session.local_player_id():
 		_targets = EnemyTargets.new()
 		add_child(_targets)
 		_targets.netp_bind(get_parent().get_node("EntitySpawner"), stream)

@@ -123,7 +123,7 @@ static func apply_prepared_wave(session: Node, shop: Control, checkpoint_id: Str
 
 
 static func enemy_authority(session: Node) -> int:
-	var members: Array = session.checkpoints.peers + [session.steam.getSteamID()]
+	var members: Array = session.checkpoints.peers + [session.local_player_id()]
 	return members.min()
 
 
@@ -147,7 +147,7 @@ static func open_enemy_stream(session: Node, checkpoint_id: String, now: int, sp
 		return false
 	var exchange: Reference = session.checkpoints
 	var zone = ZoneService.get_zone_data(RunData.current_zone)
-	var local_id: int = session.steam.getSteamID()
+	var local_id: int = session.local_player_id()
 	var authority := enemy_authority(session)
 	if (authority == local_id) != (spawner != null) or (spawner != null and not spawner is EntitySpawner):
 		return false

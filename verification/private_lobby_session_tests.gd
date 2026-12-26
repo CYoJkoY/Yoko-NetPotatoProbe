@@ -505,14 +505,14 @@ func netp_test_lobby_panel() -> void:
 	session.poll(1)
 	steam.connection = {"connection_active": 1, "using_relay": 1}
 	netp_offer(session, peer_id)
-	assert(not "校验通过" in layout.get_node("Members").text)
+	assert(not "校验通过" in layout.get_node("Members").get_child(0).get_child(0).text)
 	session._handle_payload(peer_id, netp_decision(session, peer_id))
-	assert("双向校验通过" in layout.get_node("Members").text)
-	assert("Steam 中继" in layout.get_node("Members").text)
+	assert("双向校验通过" in layout.get_node("Members").get_child(0).get_child(0).text)
+	assert("Steam 中继" in layout.get_node("Members").get_child(0).get_child(0).text)
 	steam.connection.using_relay = 0
 	steam.owner_id = peer_id
 	panel.refresh()
-	assert("直连" in layout.get_node("Members").text)
+	assert("直连" in layout.get_node("Members").get_child(0).get_child(0).text)
 	assert(not layout.get_node("Actions/Remove").visible)
 	panel.on_remove_pressed()
 	assert(session.compatible_peers() == [peer_id])

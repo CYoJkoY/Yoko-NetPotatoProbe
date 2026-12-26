@@ -119,8 +119,8 @@ func receive(session: Node, sender: int, packet: Dictionary, now: int) -> void:
 	if body.get("type") in ["saved", "failed", "shared"]:
 		_confirm(session, sender, body, now)
 		return
-	var authority: int = session.steam.getLobbyOwner(session.lobby_id) if wave == null else int(wave.host)
-	if authority == session.steam.getSteamID():
+	var authority: int = session.room_owner_id() if wave == null else int(wave.host)
+	if authority == session.local_player_id():
 		if body.get("type") == Exchange.RESPONSE and body.request == _request:
 			exchange.receive(sender, body, now)
 		return

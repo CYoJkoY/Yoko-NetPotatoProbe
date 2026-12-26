@@ -26,13 +26,14 @@ if ((Test-Path -LiteralPath $output) -or (Test-Path -LiteralPath "$output.sha256
 }
 $paths = @('manifest.json', 'mod_main.gd', 'README.md', 'steam_api_inventory.gd',
     'verification/private_lobby_spike.gd', 'verification/room_evidence.gd',
-    'verification/steam_client_probe.gd', 'verification/steam_tree_smoke.gd')
+    'verification/steam_client_probe.gd', 'verification/steam_tree_smoke.gd',
+    'ui/icons/signal_states.png')
 foreach ($folder in 'extensions', 'run', 'session', 'ui') {
     $paths += Get-ChildItem -LiteralPath (Join-Path $root $folder) -File -Recurse | Where-Object {
         $_.Extension -in '.gd', '.tscn' -and $_.Name -notlike '*_tests.gd'
     } | ForEach-Object { $_.FullName.Substring($root.Length + 1).Replace('\', '/') }
 }
-foreach ($required in 'ui/private_lobby.tscn', 'session/private_lobby_session.gd', 'run/live_wave.gd',
+foreach ($required in 'ui/private_lobby.tscn', 'ui/latency_indicator.gd', 'ui/icons/signal_states.png', 'session/private_lobby_session.gd', 'run/live_wave.gd',
     'extensions/progress_data.gd', 'extensions/run_data.gd', 'extensions/challenge_service.gd') {
     if ($required -cnotin $paths) { throw "Missing runtime file: $required" }
 }
