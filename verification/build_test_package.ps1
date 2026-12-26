@@ -1,23 +1,40 @@
+param([string]$ReleaseTag)
+
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $root = Split-Path $PSScriptRoot -Parent
 $manifest = Get-Content -LiteralPath (Join-Path $root 'manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $modId = "$($manifest.namespace)-$($manifest.name)"
-if ((Split-Path $root -Leaf) -cne $modId -or $manifest.version_number -notmatch '^\d+\.\d+\.\d+$') {
-    throw 'Unexpected Mod folder or version'
+if ($modId -cne 'Yoko-NetPotatoProbe' -or $manifest.version_number -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+\z' -or
+    [string]::IsNullOrWhiteSpace($manifest.description)) {
+    throw 'Invalid Mod identity, version or description'
+}
+$fileName = "$modId-$($manifest.version_number)-test.zip"
+if ($PSBoundParameters.ContainsKey('ReleaseTag')) {
+    if ($ReleaseTag -cne "v$($manifest.version_number)") {
+        throw "Tag must match manifest.json: expected v$($manifest.version_number)"
+    }
+    $fileName = "$($manifest.name)-$($manifest.version_number).zip"
+}
+if (Get-ChildItem -LiteralPath $root -File -Filter '*.import' -Recurse | Select-Object -First 1) {
+    throw 'This script-only package now requires a Godot resource import step.'
 }
 $dist = [IO.Directory]::CreateDirectory((Join-Path $root 'dist'))
-$output = Join-Path $dist.FullName "$modId-$($manifest.version_number)-test.zip"
-if (Test-Path -LiteralPath $output) {
-    Remove-Item -LiteralPath $output -Force
+$output = Join-Path $dist.FullName $fileName
+if ((Test-Path -LiteralPath $output) -or (Test-Path -LiteralPath "$output.sha256")) {
+    throw "Use a clean build directory. Refusing to replace $fileName or its checksum."
 }
 $paths = @('manifest.json', 'mod_main.gd', 'README.md', 'steam_api_inventory.gd',
     'verification/private_lobby_spike.gd', 'verification/room_evidence.gd',
     'verification/steam_client_probe.gd', 'verification/steam_tree_smoke.gd')
 foreach ($folder in 'extensions', 'run', 'session', 'ui') {
-    $paths += Get-ChildItem -LiteralPath (Join-Path $root $folder) -File | Where-Object {
+    $paths += Get-ChildItem -LiteralPath (Join-Path $root $folder) -File -Recurse | Where-Object {
         $_.Extension -in '.gd', '.tscn' -and $_.Name -notlike '*_tests.gd'
-    } | ForEach-Object { "$folder/$($_.Name)" }
+    } | ForEach-Object { $_.FullName.Substring($root.Length + 1).Replace('\', '/') }
+}
+foreach ($required in 'ui/private_lobby.tscn', 'session/private_lobby_session.gd', 'run/live_wave.gd',
+    'extensions/progress_data.gd', 'extensions/run_data.gd', 'extensions/challenge_service.gd') {
+    if ($required -cnotin $paths) { throw "Missing runtime file: $required" }
 }
 $archive = [IO.Compression.ZipFile]::Open($output, [IO.Compression.ZipArchiveMode]::Create)
 try {
@@ -54,4 +71,8 @@ try {
     $archive.Dispose()
 }
 Write-Host "Verified $($paths.Count) files"
-Get-FileHash -LiteralPath $output -Algorithm SHA256
+$digest = Get-FileHash -LiteralPath $output -Algorithm SHA256
+if ($ReleaseTag) {
+    [IO.File]::WriteAllText("$output.sha256", "$($digest.Hash.ToLowerInvariant())  $fileName`n", [Text.Encoding]::ASCII)
+}
+$digest
