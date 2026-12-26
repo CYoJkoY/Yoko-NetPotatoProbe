@@ -1,7 +1,7 @@
 {
   "name": "NetPotatoProbe",
   "namespace": "Yoko",
-  "version_number": "0.4.32",
+  "version_number": "0.4.33",
   "description": "Main-menu Online Co-op with private Steam/LAN rooms, measured host RTT, host handover and checkpoint recovery. Experimental; not a full run.",
   "website_url": "",
   "dependencies": [],

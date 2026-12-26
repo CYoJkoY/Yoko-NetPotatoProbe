@@ -21,6 +21,7 @@ const LinkProbe = preload("link_probe.gd")
 const RouteObservation = preload("route_observation.gd")
 const PracticeRoute = preload("practice_route.gd")
 const LanTransport = preload("lan_transport.gd")
+const BattleBackend = preload("battle_backend.gd")
 const CheckpointExchange = preload("../run/checkpoint_exchange.gd")
 const RosterRecovery = preload("../run/roster_recovery.gd")
 const LiveWave = preload("../run/live_wave.gd")
@@ -70,6 +71,9 @@ var _room_key := ""
 var _route_target := PracticeRoute.requested()
 var _practice_route: Reference
 var _attempted_run := ""
+var _battle_backend: Reference
+var _managed_requested := OS.get_cmdline_args().has(BattleBackend.FLAG)
+var _backend_epoch := -1
 
 
 # azskills-layout
@@ -113,6 +117,8 @@ func poll(now: int = -1) -> void:
 	_read_packets(now, realtime)
 	if checkpoints != null and checkpoints.enemy_stream != null:
 		_poll_enemies(now)
+	elif live == null and _battle_backend != null:
+		_close_backend()
 	if shop_barrier != null and can_sync_shop():
 		shop_barrier.poll(self, now)
 	var broadcast := false
@@ -121,16 +127,7 @@ func poll(now: int = -1) -> void:
 		if not _route_target.empty() and lan == null:
 			_poll_practice_route(accepted, now)
 		var payload: String = live.step(now, accepted)
-		if not payload.empty():
-			broadcast = live.player == live.host
-			var replaceable: bool = live.phase == "running" and not live.stalled(now)
-			var delivery := P2P_SEND_UNRELIABLE_NO_DELAY if replaceable else P2P_SEND_RELIABLE
-			for peer_id in accepted:
-				if str(peer_id) in live.present and (live.player == live.host or str(peer_id) == live.host):
-					if replaceable and _practice_route != null and _practice_route.send(peer_id, payload):
-						continue
-					if not send_payload(peer_id, payload, delivery):
-						broadcast = false
+		broadcast = _send_practice(accepted, payload, now)
 		if broadcast and recovery == null and live.team == live.present and accepted.size() + 1 == live.team.size():
 			_prepare_recovery()
 	if recovery != null:
@@ -140,6 +137,39 @@ func poll(now: int = -1) -> void:
 		if probe.due(now):
 			probe.observe_route("lan" if lan != null else RouteObservation.read(steam, peer_id).route)
 			send_payload(peer_id, probe.next_ping(OS.get_ticks_msec() if realtime else now))
+
+
+func _send_practice(accepted: Array, payload: String, now: int) -> bool:
+	var host: bool = live.player == live.host
+	var motion: bool = live.phase == "running" and not live.stalled(now)
+	var managed: bool = _managed_requested and host and motion and _practice_route == null and live.host in live.present
+	if _battle_backend != null and (not managed or _backend_epoch != live.epoch):
+		_close_backend()
+	var bytes := PoolByteArray()
+	var current := not payload.empty()
+	if managed:
+		_open_backend(live.epoch)
+		bytes = _battle_backend.poll(not payload.empty())
+		if not payload.empty():
+			var raw := (str(lobby_id) + ":" + payload).to_utf8()
+			var saving: bool = recovery != null and recovery.needs_snapshot(live)
+			if saving or not _battle_backend.submit(raw):
+				bytes = raw
+			else:
+				current = false
+	elif not payload.empty():
+		bytes = (str(lobby_id) + ":" + payload).to_utf8()
+	if bytes.empty():
+		return false
+	var delivery := P2P_SEND_UNRELIABLE_NO_DELAY if motion else P2P_SEND_RELIABLE
+	var broadcast := host and current
+	for peer_id in accepted:
+		if str(peer_id) in live.present and (host or str(peer_id) == live.host):
+			if motion and _practice_route != null and _practice_route.send(peer_id, payload):
+				continue
+			if not _send_bytes(peer_id, bytes, delivery):
+				broadcast = false
+	return broadcast
 
 
 func _close_practice_route() -> void:
@@ -620,6 +650,7 @@ func begin_roster_recovery(now: int) -> bool:
 
 func close_enemy_stream(expected: Reference = null) -> void:
 	if checkpoints != null and checkpoints.enemy_stream != null and (expected == null or checkpoints.enemy_stream == expected):
+		_close_backend()
 		checkpoints.player_stream = null
 		checkpoints.enemy_stream.close()
 		checkpoints.enemy_stream = null
@@ -634,6 +665,32 @@ func fail_wave(exchange: Reference, reason: String) -> void:
 	emit_signal("session_error", reason)
 
 
+func _open_backend(epoch: int) -> void:
+	if _battle_backend == null:
+		_backend_epoch = epoch
+		_battle_backend = BattleBackend.new()
+		_battle_backend.start()
+
+
+func _close_backend() -> void:
+	if _battle_backend != null:
+		_battle_backend.close()
+		_battle_backend = null
+		_backend_epoch = -1
+
+
+func _broadcast_frame(bytes: PoolByteArray, motion: bool) -> bool:
+	if bytes.empty():
+		return true
+	var replaceable := motion and bytes.size() <= P2P_UNRELIABLE_LIMIT
+	var delivery := P2P_SEND_UNRELIABLE_NO_DELAY if replaceable else P2P_SEND_RELIABLE
+	for peer_id in checkpoints.peers:
+		if not _send_bytes(peer_id, bytes, delivery) and not replaceable:
+			fail_wave(checkpoints, "敌人和材料同步失败，请重新核对共同进度。")
+			return false
+	return true
+
+
 func _poll_enemies(now: int) -> void:
 	if not _checkpoint_roster_valid() or checkpoints.prepared_wave != checkpoints.enemy_stream.checkpoint or checkpoints.enemy_stream.expired(now):
 		fail_wave(checkpoints, "敌人同步中断，请重新核对共同进度。")
@@ -646,14 +703,18 @@ func _poll_enemies(now: int) -> void:
 	if players != null:
 		players.prune(now)
 	var frame: Dictionary = checkpoints.enemy_stream.sample(now)
+	if _managed_requested and checkpoints.enemy_stream.host == local_player_id():
+		_open_backend(-1)
+		if not _broadcast_frame(_battle_backend.poll(not frame.empty()), true):
+			return
+	elif _battle_backend != null:
+		_close_backend()
 	if not frame.empty():
 		var bytes := (str(lobby_id) + ":" + JSON.print(frame)).to_utf8()
-		var replaceable := NativeEnemyStream.replaceable(frame) and bytes.size() <= P2P_UNRELIABLE_LIMIT
-		var delivery := P2P_SEND_UNRELIABLE_NO_DELAY if replaceable else P2P_SEND_RELIABLE
-		for peer_id in checkpoints.peers:
-			if not _send_bytes(peer_id, bytes, delivery) and not replaceable:
-				fail_wave(checkpoints, "敌人和材料同步失败，请重新核对共同进度。")
-				return
+		var motion := NativeEnemyStream.replaceable(frame)
+		var queued: bool = motion and _battle_backend != null and _battle_backend.submit(bytes)
+		if not queued and not _broadcast_frame(bytes, motion):
+			return
 	if players != null and not checkpoints.enemy_stream.epoch().empty():
 		var pose: Dictionary = players.sample(now)
 		if not pose.empty():
@@ -738,6 +799,7 @@ func shared_checkpoint(now: int) -> Dictionary:
 
 func leave_room() -> void:
 	_close_practice_route()
+	_close_backend()
 	_attempted_run = ""
 	_room_key = ""
 	native_source = null
@@ -782,12 +844,24 @@ func shutdown() -> void:
 	steam = null
 
 
+func _packet_text(peer_id: int, bytes: PoolByteArray) -> String:
+	if not bytes.empty() and bytes[0] == BattleBackend.MARKER:
+		var native_host: bool = checkpoints != null and checkpoints.enemy_stream != null and peer_id == checkpoints.enemy_stream.host
+		var practice_host: bool = live != null and str(peer_id) == live.host
+		if not (native_host or practice_host) or not peer_id in compatible_peers():
+			return ""
+		bytes = BattleBackend.unpack(bytes)
+	return bytes.get_string_from_utf8()
+
+
 func _read_packets(now: int, realtime: bool = false) -> void:
 	if lan != null:
 		for packet in lan.incoming:
+			if lobby_id <= 0 or not _is_lobby_member(packet.sender) or _blocked(packet.sender):
+				continue
 			var prefix := str(lobby_id) + ":"
-			var text: String = packet.data.get_string_from_utf8()
-			if lobby_id > 0 and _is_lobby_member(packet.sender) and not _blocked(packet.sender) and text.begins_with(prefix):
+			var text := _packet_text(packet.sender, packet.data)
+			if text.begins_with(prefix):
 				_handle_payload(packet.sender, text.substr(prefix.length()), now, OS.get_ticks_msec() if realtime else -1)
 		lan.incoming.clear()
 		return
@@ -806,7 +880,7 @@ func _read_packets(now: int, realtime: bool = false) -> void:
 			continue
 		var payload: PoolByteArray = packet.get("data", PoolByteArray())
 		var prefix := str(lobby_id) + ":"
-		var text := payload.get_string_from_utf8()
+		var text := _packet_text(peer_id, payload)
 		if text.begins_with(prefix):
 			_handle_payload(peer_id, text.substr(prefix.length()), now, received_at)
 

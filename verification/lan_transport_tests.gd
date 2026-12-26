@@ -1,6 +1,7 @@
 extends SceneTree
 
 const LanTransport = preload("../session/lan_transport.gd")
+const Manifest = preload("../session/compatibility_manifest.gd")
 
 
 func _init() -> void:
@@ -13,7 +14,7 @@ func run() -> void:
 	assert(LanTransport.private_address("127.0.0.1"))
 	assert(LanTransport.private_address("192.168.1.8"))
 	assert(not LanTransport.private_address("8.8.8.8"))
-	var manifest := {"protocol_version": 6, "game_version": "lan-test", "loader_version": "lan-test", "updates": [], "dlcs": [], "mods": []}
+	var manifest := {"protocol_version": Manifest.PROTOCOL_VERSION, "game_version": "lan-test", "loader_version": "lan-test", "updates": [], "dlcs": [], "mods": []}
 	var secret := "00112233445566778899aabbccddeeff"
 	var host := LanTransport.new()
 	var guest := LanTransport.new()

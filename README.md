@@ -41,9 +41,17 @@ For two players on the **same trusted LAN**, the owner can launch Brotato with `
 
 Steam still carries room management, confirmations and recovery. Each peer independently compares recent RTT, jitter and probe timeouts. A 12 ms score margin avoids switching on small fluctuations. Only replaceable two-player practice traffic up to 1,100 bytes can use the extra LAN connection. A failed or stale candidate falls back to Steam. LAN privacy limitations still apply. This does not force Steam to use a relay or perform NAT hole punching. Loopback tests do not establish performance on a physical LAN.
 
-## Mono and C# integration status
+## Optional Windows snapshot compression
 
-The development Mono runtime passed its built-in C# control and could see a separately compiled probe DLL, but loading the adjacent C# script did not produce a usable instance. This does not establish a supported Mod Loader binding or rule out other integration methods. No probe assembly ships in the release. Keep GDScript and ENet until a supported loader and profiling evidence justify moving CPU work to C#; changing languages cannot shorten the network path.
+Use the ZIP alone for normal play. Version 0.4.33 uses protocol 7; all players need the same ZIP, but only the combat host needs the optional worker. It compresses replaceable practice snapshots and native development enemy motion. Inputs, recovery writes, shop transactions and reliable combat events stay on the original path. The optional Steam/LAN route comparison takes precedence over compression.
+
+1. Download `NetPotato.Battle.exe` and `NetPotato.Battle.exe.sha256` from the **same release**. The worker targets Windows with .NET Framework 4.7.2 or later. It is separate because mounting a DLL beside a C# script did not register a usable script class in Brotato.
+2. Put the executable in `%APPDATA%\Brotato\Yoko-NetPotatoProbe` for a normal installation, or **beside the ZIP** when using the isolated Steam test. No game files need replacing. Check `Get-FileHash .\NetPotato.Battle.exe -Algorithm SHA256` against the release checksum before running it.
+3. Append `--netpotato-managed-battle --netpotato-worker-sha256=<64 hex digits>` to the launch options, replacing the placeholder with the verified digest. Start practice. Check `%APPDATA%\Brotato\logs\godot.log` for `managed battle connected`. Remove both options to disable it.
+
+The host sends snapshots to one local process over a loopback socket. A missing executable, wrong digest, failed handshake, disconnect or late reply falls back to ordinary packets. The game polls for replies with a 50 ms deadline. Leaving closes the socket. The worker also exits after 30 seconds without a request. No worker runs for solo play or local co-op.
+
+**Tradeoff:** a local 128-row test reduced a 3,277-byte packet to 1,112 bytes. The median worker round trip was 94 µs (p95 211 µs), versus about 50 µs on average for Godot's built-in gzip alone (1,009 bytes before framing). These are 100 local samples with immediate polling. Normal play can add a frame of scheduling delay. This option saves bandwidth on compressible packets; it is not a lower-ping mode.
 
 The open-source [BrotatoOnline](https://github.com/xx666zz/BrotatoOnline) is a structural reference for separating LAN and Steam transports and using ENet channels, polling and transfer modes. Its discovery and transport choices are not proof that this Mod has equivalent behavior; only the private LAN path described above is present here.
 
@@ -155,10 +163,10 @@ Practice data lives in `user://Yoko-NetPotatoProbe/practice`, separately from va
 
 ## Compatibility and network behavior
 
-Version 0.4.30 uses protocol 6. All players need the same build, even when the protocol number matches. Finish any interrupted run on the original build before upgrading.
+Version 0.4.33 uses protocol 7 for optional compressed snapshots. All players need the same build, even when the protocol number matches. Finish any interrupted run on the original build before upgrading.
 
 - **Before joining:** The guest requests lobby metadata and checks the protocol, game, Mod Loader and compatibility digest. Missing, timed-out or incompatible data stops the join.
-- **After joining:** Peers compare DLC, enabled content, mod IDs, versions and file digests in both directions. Protocol 6 hashes relative paths and file bytes for scripts, assemblies, scenes, resources, JSON and CFG files. Hidden entries and this mod's `verification/` directory are excluded. Even different line endings can matter. External settings and dynamically generated content are not exhaustively covered.
+- **After joining:** Peers compare DLC, enabled content, mod IDs, versions and file digests in both directions. The compatibility check hashes relative paths and file bytes for scripts, assemblies, scenes, resources, JSON and CFG files. Hidden entries and this mod's `verification/` directory are excluded. Even different line endings can matter. External settings and dynamically generated content are not exhaustively covered.
 - **Combat:** The host advances practice in 50 ms steps and sends snapshots every 100 ms. It assigns enemy IDs by simulation step and spawn order and decides damage, health and materials. Clients predict only their own movement for up to 250 ms and reconcile it against acknowledged inputs. Other actors use buffered interpolation. Prediction never becomes a save or handover frame.
 - **Rapid host rejoin:** If the combat host reconnects before the lobby notices the absence, it waits for the room owner to publish a new host term. The host then collects the remaining players' snapshots and confirms the latest consistent frame before continuing. If the update fails, the host retries instead of restarting the wave. At least one player must still have a frame. This path has been tested in simulation, not across Steam clients.
 - **Delivery:** Running snapshots and inputs up to 1,200 bytes, including the room prefix, use Steam's unreliable no-delay mode. A lost frame is skipped rather than retransmitted. Larger packets, handover messages and the final frame use reliable delivery. Each reliable checkpoint request carries its own host snapshot. Peers verify it before writing, even if their display is on a different frame.
@@ -217,11 +225,13 @@ Place the checkout at `mods-unpacked/Yoko-NetPotatoProbe` in a compatible Brotat
 Run the following from the repository root with PowerShell 7 in a clean checkout. Use the version in `manifest.json`:
 
 ```powershell
-./verification/build_test_package.ps1 -ReleaseTag v0.4.32
+./verification/build_test_package.ps1 -ReleaseTag v0.4.33
+./verification/build_battle_worker.ps1
+./verification/test_battle_worker.ps1
 ```
 
-The script writes the release ZIP and its SHA-256 file to `dist/`. Omit `-ReleaseTag` for a local `Yoko-NetPotatoProbe-0.4.32-test.zip`. The package root is `mods-unpacked/Yoko-NetPotatoProbe/`. The build checks each file against its source and refuses to overwrite an existing output.
+The first script writes the release ZIP and its SHA-256 file to `dist/`. Omit `-ReleaseTag` for a local `Yoko-NetPotatoProbe-0.4.33-test.zip`. The package root is `mods-unpacked/Yoko-NetPotatoProbe/`. The build checks each file against its source and refuses to overwrite an existing output. The last two commands require Windows. The `.cs.txt` suffix keeps the worker out of the game's own C# project.
 
-The [release workflow](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/blob/main/.github/workflows/release.yml) checks the archive on pull requests without publishing. After a squash merge, push a `vX.Y.Z` tag on the merged commit matching `manifest.json`. GitHub Actions publishes the verified ZIP and checksum as a prerelease. Manual dispatch takes an existing tag. This script-only mod has no Godot import cache or compiled DLL; packaging does not run Brotato or Steam.
+The [release workflow](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/blob/main/.github/workflows/release.yml) checks the archive and Windows worker on pull requests. The worker test covers the greeting, raw fallback, gzip round trips through 256 KiB and shutdown. After a squash merge, push a `vX.Y.Z` tag on the merged commit matching `manifest.json`. GitHub Actions publishes the ZIP and optional EXE with separate checksums as a prerelease. Manual dispatch takes an existing tag. CI does not run Brotato or connect to Steam.
 
 For a one-client Steam smoke test, remove only `--netpotato-lobby` from the printed launch options. The game should exit after checking callbacks, creating a private lobby and leaving it. Look for `PASS: SteamPlatform identity, automatic room callback, seats=8, clients=1, tree exit cleanup`. For development coverage, see `verification/live_wave_tests.gd`, `verification/sync_timing_tests.gd`, `verification/practice_recovery_tests.gd` and `verification/native_duo_tests.gd`. The [original developer test notes](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/blob/main/docs/testing.zh-CN.md) are available in Chinese.

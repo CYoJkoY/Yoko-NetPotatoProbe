@@ -8,6 +8,7 @@ var host_side := false
 var joined := false
 var finished := false
 var deadline := 0
+var disconnected := false
 
 
 func _init() -> void:
@@ -22,7 +23,7 @@ func start() -> void:
 		return
 	deadline = OS.get_ticks_msec() + 20000
 	create_timer(25.0).connect("timeout", self, "quit", [1])
-	var manifest := {"protocol_version": 6, "game_version": "lan-test", "loader_version": "lan-test", "updates": [], "dlcs": [], "mods": []}
+	var manifest := {"protocol_version": Session.CompatibilityManifest.PROTOCOL_VERSION, "game_version": "lan-test", "loader_version": "lan-test", "updates": [], "dlcs": [], "mods": []}
 	session = Session.new()
 	session.practice_folder = ""
 	get_root().add_child(session)
@@ -40,9 +41,16 @@ func start() -> void:
 			joined = true
 			if host_side and session.live == null:
 				assert(session.start_practice())
+		if host_side and session._managed_requested and session._battle_backend != null and not disconnected:
+			if session._battle_backend.compressed >= 5 and not session._battle_backend._original.empty():
+				session._battle_backend._socket.disconnect_from_host()
+				disconnected = true
 		if session.live != null and session.live.phase == "running" and session.live.frame.get("tick", 0) >= 80:
 			var peer: int = session.compatible_peers()[0] if not session.compatible_peers().empty() else 0
 			if peer > 0 and session.peer_states[peer].probe.rtt_ms >= 0:
+				if host_side and session._managed_requested:
+					assert(disconnected and session._battle_backend.failed)
+					print("NetPotatoProbe: PASS LAN continued after worker disconnect")
 				var indicator := Indicator.new()
 				session.add_child(indicator)
 				indicator.bind_session(session)

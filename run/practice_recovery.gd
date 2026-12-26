@@ -149,6 +149,10 @@ func receive(session: Node, sender: int, packet: Dictionary, now: int) -> void:
 		session.send_payload(sender, JSON.print(_receipt("saved" if saved == body.id else "failed", body.request, body.id, term)))
 
 
+func needs_snapshot(wave: Reference) -> bool:
+	return wave.frame.tick != _saved_tick and (wave.phase == "finished" or wave.frame.tick >= _next_tick)
+
+
 func poll(session: Node, now: int, broadcast: bool) -> void:
 	var wave: Reference = session.live
 	if not _pending.empty() and (wave == null or _pending.epoch != wave.epoch or now >= _pending.deadline or not session._roster_matches(exchange.peers)):
@@ -165,7 +169,7 @@ func poll(session: Node, now: int, broadcast: bool) -> void:
 		return
 	if not _request.empty() and (_epoch != wave.epoch or now >= _deadline):
 		_cancel("检查点核对中断")
-	if not broadcast or wave.frame.tick == _saved_tick or (wave.phase != "finished" and wave.frame.tick < _next_tick):
+	if not broadcast or not needs_snapshot(wave):
 		return
 	if wave.team != disk.team or not session._roster_matches(exchange.peers):
 		notice = "等待原班成员到齐再保存"

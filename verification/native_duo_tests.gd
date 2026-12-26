@@ -17,6 +17,7 @@ var peer_done := false
 var interrupt_shop := false
 var ignore_receipt := false
 var dropped_motion := false
+var managed_packets := 0
 
 
 func run_tests() -> void:
@@ -292,6 +293,9 @@ func run_tests() -> void:
 	assert(current_scene == previous and JSON.print(progress.saved_run_state) == original)
 	session.free()
 	peer.disconnect_from_host()
+	if arguments.has("--netpotato-expect-compressed"):
+		assert(managed_packets > 0)
+		print("NetPotatoProbe: PASS managed motion packets=", managed_packets)
 	print("NetPotatoProbe: PASS loopback ", "host" if host_side else "guest", "; pistol 18 -> 6 -> removed, duplicate packets ignored; not Steam")
 	quit(0)
 
@@ -518,7 +522,10 @@ func test_wave_shop(session: Node, peer_id: int, arena: Node, previous: Node, ru
 func exchange_packets(session: Node, peer_id: int) -> void:
 	for packet in session.steam.sent_packets:
 		assert(packet.peer_id == peer_id)
-		var outgoing: String = packet.data.get_string_from_utf8()
+		var outgoing: String = session.BattleBackend.unpack(packet.data).get_string_from_utf8()
+		if packet.data[0] == session.BattleBackend.MARKER:
+			assert(host_side and EnemyStream.PACKET in outgoing)
+			managed_packets += 1
 		if EnemyStream.PACKET in outgoing:
 			assert(host_side)
 			var frame: Dictionary = JSON.parse(outgoing.substr(outgoing.find(":") + 1)).result
@@ -535,7 +542,10 @@ func exchange_packets(session: Node, peer_id: int) -> void:
 	session.steam.sent_packets.clear()
 	while channel.get_available_packet_count() > 0:
 		var data := channel.get_packet()
-		var text := data.get_string_from_utf8()
+		var text: String = session.BattleBackend.unpack(data).get_string_from_utf8()
+		if data[0] == session.BattleBackend.MARKER:
+			assert(not host_side and EnemyStream.PACKET in text)
+			managed_packets += 1
 		if ignore_receipt and session.ShopBarrier.RESPONSE in text and not session.shop_barrier.saved.empty():
 			continue
 		if text == "done":
