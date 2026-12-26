@@ -3,6 +3,8 @@ extends SceneTree
 const SessionTests = preload("private_lobby_session_tests.gd")
 const PrivateLobbySession = preload("../session/private_lobby_session.gd")
 
+signal netp_session_changed(available)
+
 
 # ══════════════════════════════════════════ Extensions ══════════════════════════════════════════ #
 
@@ -20,7 +22,27 @@ func netp_send_key(key: int) -> void:
 	get_root().unhandled_input(event)
 
 
-func netp_hold_reveal(pressed: bool) -> void:
+func netp_capture(path: String) -> void:
+	yield(self, "idle_frame")
+	yield(VisualServer, "frame_post_draw")
+	var image := get_root().get_texture().get_data()
+	image.flip_y()
+	assert(image.save_png(path) == OK)
+
+
+func netp_click(button: Button) -> void:
+	for pressed in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.button_index = BUTTON_LEFT
+		event.button_mask = BUTTON_MASK_LEFT if pressed else 0
+		event.position = get_root().get_final_transform().xform(button.get_global_rect().get_center())
+		event.global_position = event.position
+		event.pressed = pressed
+		Input.parse_input_event(event)
+		yield(self, "idle_frame")
+
+
+func netp_accept(pressed: bool) -> void:
 	var event := InputEventAction.new()
 	event.action = "ui_accept"
 	event.pressed = pressed
@@ -40,6 +62,34 @@ func netp_run_test() -> void:
 		quit(1)
 		return
 	assert(not entry.is_processing_unhandled_key_input())
+	if is_instance_valid(entry._lobby_session):
+		entry._lobby_session.shutdown()
+		entry._lobby_session.queue_free()
+		entry._lobby_session = null
+	scene.theme = load("res://resources/themes/base_theme.tres")
+	scene.set_anchors_and_margins_preset(Control.PRESET_WIDE)
+	var menu_scene := load("res://ui/menus/pages/main_menu.tscn") as PackedScene
+	var offline := menu_scene.instance()
+	scene.add_child(offline)
+	yield(self, "idle_frame")
+	assert(offline.find_node("NetPotatoOnlineButton", true, false) == null)
+	var menu_data := get_root().get_node("MenuData")
+	var title_path: String = menu_data.title_screen_scene
+	menu_data.title_screen_scene = "res://custom_title_screen.tscn"
+	scene.filename = menu_data.title_screen_scene
+	offline.start_button.hide()
+	offline.netp_add_online_button()
+	yield(self, "idle_frame")
+	yield(self, "idle_frame")
+	var unavailable := offline.find_node("NetPotatoOnlineButton", true, false) as Button
+	assert(unavailable != null and unavailable.disabled and unavailable.focus_mode == Control.FOCUS_NONE)
+	assert(unavailable.get_index() == offline.options_button.get_index() + 1)
+	assert("networking" in unavailable.hint_tooltip)
+	yield(netp_click(unavailable), "completed")
+	assert(not scene.has_node("NetPotatoLobby"))
+	offline.free()
+	menu_data.title_screen_scene = title_path
+	scene.filename = title_path
 	var steam := SessionTests.FakeSteam.new()
 	steam.local_id = 76561198000000001
 	steam.owner_id = steam.local_id
@@ -49,32 +99,71 @@ func netp_run_test() -> void:
 	assert(session.initialize_for_game(steam, str(steam.local_id), {}))
 	entry.add_child(session)
 	entry._lobby_session = session
-	entry.set_process_unhandled_key_input(true)
-	scene.theme = load("res://resources/themes/base_theme.tres")
+	entry.emit_signal("netp_session_changed", true)
 	var menus := Control.new()
-	menus.name = "Menus"
+	menus.name = "CustomMenus"
 	scene.add_child(menus)
-	var main := VBoxContainer.new()
-	main.name = "MainMenu"
+	menus.set_anchors_and_margins_preset(Control.PRESET_WIDE)
+	var main := menu_scene.instance()
 	menus.add_child(main)
-	netp_send_key(KEY_F6)
+	var start := main.start_button as Button
+	var column := start.get_parent()
+	var extra := Button.new()
+	extra.name = "OtherModButton"
+	extra.text = "Other Mod"
+	column.add_child(extra)
+	column.move_child(extra, start.get_index() + 1)
+	extra.focus_neighbour_bottom = extra.get_path_to(start)
+	extra.connect("pressed", extra, "hide")
+	start.grab_focus()
+	var count := column.get_child_count()
 	yield(self, "idle_frame")
-	assert(not scene.has_node("NetPotatoLobby"))
-	scene.filename = "res://ui/menus/title_screen/title_screen.tscn"
+	yield(self, "idle_frame")
+	var button := column.get_node("NetPotatoOnlineButton") as Button
+	assert(button != null and not button.disabled and button.is_visible_in_tree())
+	entry.emit_signal("netp_session_changed", false)
+	assert(button.disabled and button.focus_mode == Control.FOCUS_NONE)
+	entry.emit_signal("netp_session_changed", true)
+	assert(not button.disabled and button.focus_mode == Control.FOCUS_ALL)
+	assert(button.get_index() == start.get_index() + 1 and start.has_focus())
+	assert(get_root().get_visible_rect().encloses(button.get_global_rect()))
+	assert(not button.get_global_rect().intersects(extra.get_global_rect()))
+	assert(not button.get_global_rect().intersects(start.get_global_rect()))
+	main.netp_add_online_button()
+	assert(column.get_child_count() == count + 1)
+	assert(extra.focus_neighbour_bottom == extra.get_path_to(start))
+	yield(netp_click(extra), "completed")
+	if extra.visible or scene.has_node("NetPotatoLobby"):
+		print("NetPotatoProbe: FAIL: custom button click at ", extra.get_global_rect(), " focus: ", extra.get_focus_owner(), " viewport: ", get_root().get_final_transform())
+		quit(1)
+		return
+	extra.show()
 	main.hide()
-	netp_send_key(KEY_F6)
-	yield(self, "idle_frame")
+	button.netp_open_private_lobby()
 	assert(not scene.has_node("NetPotatoLobby"))
 	main.show()
-	assert(main.is_visible_in_tree() and entry.is_processing_unhandled_key_input())
+	var other_popup := PopupPanel.new()
+	scene.add_child(other_popup)
+	other_popup.popup_centered(Vector2(200, 100))
+	button.netp_open_private_lobby()
+	assert(not scene.has_node("NetPotatoLobby"))
+	other_popup.hide()
+	other_popup.free()
+	assert(main.is_visible_in_tree() and not entry.is_processing_unhandled_key_input())
 	assert(not get_root().gui_has_modal_stack() and get_current_scene() == scene)
+	netp_send_key(KEY_F6)
 	netp_send_key(KEY_F7)
 	netp_send_key(KEY_F8)
 	assert(not scene.has_node("NetPotatoLobby"))
-	netp_send_key(KEY_F6)
+	button.grab_focus()
+	netp_accept(true)
+	yield(self, "idle_frame")
+	netp_accept(false)
 	yield(self, "idle_frame")
 	var panel := scene.get_node("NetPotatoLobby")
 	assert(panel.visible and get_root().gui_has_modal_stack())
+	assert(entry.netp_open_lobby(scene, {}) == null)
+	print("NetPotatoProbe: native menu, offline state, other Mod controls and UI accept passed")
 	var scan_started := OS.get_ticks_msec()
 	while panel.scan != null:
 		if OS.get_ticks_msec() - scan_started > 45000:
@@ -96,12 +185,13 @@ func netp_run_test() -> void:
 	assert(steam.created_limit == 8 and steam.created_type == 0)
 	session.on_lobby_created(1, 700)
 	steam.members.append(steam.local_id)
+	var readings := [1234, 50, 51, 100, 101, 200, 201]
 	for number in range(1, 8):
 		var peer_id := steam.local_id + number
 		steam.members.append(peer_id)
 		SessionTests.netp_offer(session, peer_id)
 		session._handle_payload(peer_id, SessionTests.netp_decision(session, peer_id))
-		session.peer_states[peer_id].probe.rtt_ms = 1234
+		session.peer_states[peer_id].probe.rtt_ms = readings[number - 1]
 	panel.refresh()
 	yield(self, "idle_frame")
 	yield(self, "idle_frame")
@@ -111,24 +201,34 @@ func netp_run_test() -> void:
 	assert(reveal.is_visible_in_tree() and value.text.empty())
 	reveal.grab_focus()
 	assert(reveal.has_focus())
-	netp_hold_reveal(true)
+	netp_accept(true)
 	yield(self, "idle_frame")
 	panel.refresh()
 	assert(not value.text.empty() and value.text == session.owner_key())
-	netp_hold_reveal(false)
+	netp_accept(false)
 	yield(self, "idle_frame")
 	assert(value.text.empty())
-	netp_hold_reveal(true)
+	netp_accept(true)
 	yield(self, "idle_frame")
 	assert(not value.text.empty())
 	panel.notification(MainLoop.NOTIFICATION_WM_FOCUS_OUT)
 	assert(value.text.empty())
-	netp_hold_reveal(false)
+	netp_accept(false)
 	print("NetPotatoProbe: masked key input, hold, release and focus loss passed")
 	var members := panel.get_node("Padding/Layout/Members")
-	assert("1234 ms" in members.text)
-	assert(members.get_line_count() == 7)
-	assert(members.get_visible_line_count() >= 7)
+	assert(members.get_child_count() == 7)
+	for row in members.get_children():
+		var reading: int = readings[row.get_index()]
+		assert(row.get_child(1).get_node("Milliseconds").text == "%d ms" % reading)
+		assert(row.get_child(1).state == row.get_child(1).signal_state(reading))
+		assert(panel.get_global_rect().encloses(row.get_global_rect()))
+		assert(panel.get_global_rect().encloses(row.get_child(1).get_node("Milliseconds").get_global_rect()))
+	assert(panel.get_node("Padding/Layout/HostLatency/Milliseconds").text == "本机")
+	for path in ["HostLatency", "Actions", "Notice", "Leave"]:
+		assert(panel.get_global_rect().encloses(panel.get_node("Padding/Layout/" + path).get_global_rect()))
+	var capture := OS.get_environment("NETPOTATO_LOBBY_CAPTURE")
+	if not capture.empty():
+		yield(netp_capture(capture), "completed")
 	var resume := panel.get_node("Padding/Layout/Actions/Resume")
 	assert(resume.visible and not resume.disabled)
 	assert(not panel.get_node("Padding/Layout/Native").visible)
@@ -139,11 +239,16 @@ func netp_run_test() -> void:
 	yield(self, "idle_frame")
 	var arena := panel.get_node("Padding/Layout/Arena")
 	assert(arena.visible and arena.live == session.live)
+	assert(panel.get_node("Padding/Layout/HostLatency").is_visible_in_tree())
+	capture = OS.get_environment("NETPOTATO_PRACTICE_CAPTURE")
+	if not capture.empty():
+		yield(netp_capture(capture), "completed")
 	assert(not resume.visible)
 	assert(arena.potato != null and arena.alien != null and arena.pistol != null)
 	assert(not members.visible and not panel.get_node("Padding/Layout/Peer").visible)
 	assert(get_root().get_visible_rect().encloses(panel.get_global_rect()))
 	assert(panel.get_global_rect().encloses(arena.get_global_rect()))
+	assert(panel.get_global_rect().encloses(panel.get_node("Padding/Layout/Leave").get_global_rect()))
 	assert("等待成员确认" in arena.hud(OS.get_ticks_msec()))
 	assert(session.live.frame.players.size() == 8)
 	var report: String = session.diagnostic_status(session.room_status())
@@ -158,7 +263,14 @@ func netp_run_test() -> void:
 	assert(session.live != null and session.lobby_id == 700)
 	panel.hide()
 	yield(self, "idle_frame")
+	yield(self, "idle_frame")
 	assert(steam.left_lobby == 700 and not get_root().gui_has_modal_stack())
+	assert(not scene.has_node("NetPotatoLobby"))
+	assert(button.has_focus())
+	yield(netp_click(button), "completed")
+	assert(scene.has_node("NetPotatoLobby"))
+	scene.get_node("NetPotatoLobby").hide()
+	yield(self, "idle_frame")
 	assert(not scene.has_node("NetPotatoLobby"))
 	assert(session.create_private_room())
 	session.on_lobby_created(1, 701)
@@ -167,7 +279,6 @@ func netp_run_test() -> void:
 	for signal_name in session.STEAM_SIGNALS:
 		assert(not steam.is_connected(signal_name, session, "on_%s" % signal_name))
 	entry._lobby_session = null
-	entry.set_process_unhandled_key_input(false)
 	session.free()
 	print("NetPotatoProbe: simulated menu input, eight-seat layout and exit passed")
 	quit(0)

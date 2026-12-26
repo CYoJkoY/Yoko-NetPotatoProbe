@@ -52,7 +52,7 @@ func netp_start() -> void:
 	yield(self, "idle_frame")
 	yield(self, "idle_frame")
 	session = entry.get_node_or_null("PrivateLobbySession")
-	if session == null or not session.initialized or not entry.is_processing_unhandled_key_input():
+	if session == null or not session.initialized:
 		netp_fail("Mod did not bind to the game's Steam identity")
 		return
 	var mods := netp_package_manifest()

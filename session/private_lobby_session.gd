@@ -18,6 +18,7 @@ const CompatibilityManifest = preload("compatibility_manifest.gd")
 const RoomKey = preload("room_key.gd")
 const LinkProbe = preload("link_probe.gd")
 const RouteObservation = preload("route_observation.gd")
+const LanTransport = preload("lan_transport.gd")
 const CheckpointExchange = preload("../run/checkpoint_exchange.gd")
 const RosterRecovery = preload("../run/roster_recovery.gd")
 const LiveWave = preload("../run/live_wave.gd")
@@ -40,6 +41,7 @@ const NativeEnemyStream = preload("../run/native_enemy_stream.gd")
 const NativePlayerStream = preload("../run/native_player_stream.gd")
 
 var steam: Object
+var lan: Reference
 var local_manifest := {}
 var lobby_id := 0
 var pending_lobby_id := 0
@@ -82,6 +84,20 @@ func poll(now: int = -1) -> void:
 	var realtime := now < 0
 	if realtime:
 		now = OS.get_ticks_msec()
+	if lan != null:
+		lan.poll(now)
+		if not lan.error.empty():
+			var reason: String = lan.error
+			leave_room()
+			emit_signal("session_error", reason)
+			return
+		if lobby_id == 0 and lan.local_id in lan.members:
+			lobby_id = lan.room
+			creator_id = lan.owner
+		if lobby_id > 0:
+			for peer_id in peer_states.keys():
+				if not peer_id in lan.members:
+					_forget_peer(peer_id)
 	if checking_lobby_id > 0 and now >= check_deadline:
 		_fail_preflight("读取房间兼容信息超时，请重新等待邀请。")
 	if lobby_id <= 0:
@@ -113,7 +129,7 @@ func poll(now: int = -1) -> void:
 	for peer_id in compatible_peers():
 		var probe: Reference = peer_states[peer_id].probe
 		if probe.due(now):
-			probe.observe_route(RouteObservation.read(steam, peer_id).route)
+			probe.observe_route("lan" if lan != null else RouteObservation.read(steam, peer_id).route)
 			send_payload(peer_id, probe.next_ping(OS.get_ticks_msec() if realtime else now))
 
 
@@ -153,16 +169,44 @@ func initialize(steam_binding: Object, compatibility_manifest: Dictionary) -> bo
 	return true
 
 
+func initialize_lan(compatibility_manifest: Dictionary, player_id := 0) -> bool:
+	if initialized:
+		return false
+	lan = LanTransport.new()
+	local_manifest = compatibility_manifest.duplicate(true)
+	lan.local_id = player_id if player_id > 0 else LanTransport.installation_id()
+	initialized = true
+	return true
+
+
 func create_private_room() -> bool:
 	if not _idle_session() or CompatibilityManifest.lobby_stamp(local_manifest).empty():
 		return false
+	if lan != null:
+		_room_key = RoomKey.generate()
+		if not lan.open("", lan.local_id, _room_key, local_manifest):
+			_room_key = ""
+			return false
+		lobby_id = lan.room
+		creator_id = lan.local_id
+		return true
 	creating = true
 	steam.createLobby(LOBBY_TYPE_PRIVATE, MAX_PLAYERS)
 	return true
 
 
+func join_lan(address: String, secret: String) -> bool:
+	if lan == null or not _idle_session() or not RoomKey.valid(secret) or not LanTransport.private_address(address):
+		return false
+	_room_key = secret
+	if not lan.open(address, lan.local_id, secret, local_manifest):
+		_room_key = ""
+		return false
+	return true
+
+
 func _idle_session() -> bool:
-	return initialized and lobby_id == 0 and not creating and invited_by == 0 and pending_lobby_id == 0
+	return initialized and lobby_id == 0 and not creating and invited_by == 0 and pending_lobby_id == 0 and (lan == null or lan.socket == null)
 
 
 func update_manifest(manifest: Dictionary) -> bool:
@@ -173,7 +217,7 @@ func update_manifest(manifest: Dictionary) -> bool:
 
 
 func room_status() -> Dictionary:
-	var status := {"phase": "idle", "owner": false, "local_id": steam.getSteamID(), "members": []}
+	var status := {"phase": "idle", "owner": false, "local_id": local_player_id(), "members": []}
 	if cancelling:
 		status.phase = "cancelling"
 	elif creating:
@@ -184,21 +228,50 @@ func room_status() -> Dictionary:
 		status.phase = "checking"
 	elif invited_by > 0:
 		status.phase = "waiting"
+	elif lan != null and lan.socket != null and lobby_id == 0:
+		status.phase = "joining"
 	elif lobby_id > 0:
 		status.phase = "lobby"
-		var owner_id: int = steam.getLobbyOwner(lobby_id)
+		var owner_id: int = room_owner_id()
 		status.owner = owner_id == status.local_id
 		var accepted := compatible_peers()
 		var peers: Array = peer_states.keys()
 		peers.sort()
 		for peer_id in peers:
-			var route_state := RouteObservation.read(steam, peer_id) if peer_id in accepted else {"route": "unknown", "source": "unverified", "active": false, "proven": false}
+			var route_state := {"route": "lan", "source": "private LAN", "active": true, "proven": true} if lan != null and peer_id in accepted else (RouteObservation.read(steam, peer_id) if peer_id in accepted else {"route": "unknown", "source": "unverified", "active": false, "proven": false})
 			var probe: Reference = peer_states[peer_id].probe
 			probe.observe_route(route_state.route)
 			status.members.append({"id": peer_id, "owner": peer_id == owner_id, "ready": peer_id in accepted,
 				"route": route_state.route, "route_source": route_state.source, "route_proven": route_state.proven,
 				"rtt_ms": probe.rtt_ms, "timeout": probe.timeout})
 	return status
+
+
+func local_player_id() -> int:
+	return lan.local_id if lan != null else steam.getSteamID()
+
+
+func room_owner_id() -> int:
+	return lan.owner if lan != null else steam.getLobbyOwner(lobby_id)
+
+
+func _room_data(key: String) -> String:
+	return lan.description if lan != null and key == LiveWave.KEY else steam.getLobbyData(lobby_id, key)
+
+
+func _set_room_data(key: String, value: String) -> bool:
+	if lan != null and key == LiveWave.KEY:
+		return lan.set_wave(value)
+	return steam.setLobbyData(lobby_id, key, value)
+
+
+func _room_members() -> Array:
+	if lan != null:
+		return lan.members.duplicate()
+	var result := []
+	for index in range(steam.getNumLobbyMembers(lobby_id)):
+		result.append(steam.getLobbyMemberByIndex(lobby_id, index))
+	return result
 
 
 func diagnostic_status(status: Dictionary) -> String:
@@ -223,7 +296,7 @@ func owner_key() -> String:
 
 
 func wait_for_invite(owner_id: int, secret: String) -> bool:
-	if not _idle_session() or owner_id <= 0 or owner_id == steam.getSteamID() or not RoomKey.valid(secret):
+	if lan != null or not _idle_session() or owner_id <= 0 or owner_id == local_player_id() or not RoomKey.valid(secret):
 		return false
 	_room_key = secret
 	invited_by = owner_id
@@ -231,7 +304,7 @@ func wait_for_invite(owner_id: int, secret: String) -> bool:
 
 
 func invite_player(peer_id: int) -> bool:
-	if not is_room_owner() or peer_id <= 0 or peer_id == steam.getSteamID() or _blocked(peer_id):
+	if lan != null or not is_room_owner() or peer_id <= 0 or peer_id == local_player_id() or _blocked(peer_id):
 		return false
 	if live != null and not str(peer_id) in live.team:
 		return false
@@ -239,8 +312,13 @@ func invite_player(peer_id: int) -> bool:
 
 
 func remove_player(peer_id: int) -> bool:
-	if not is_room_owner() or not _is_lobby_member(peer_id) or peer_id == steam.getSteamID():
+	if not is_room_owner() or not _is_lobby_member(peer_id) or peer_id == local_player_id():
 		return false
+	if lan != null:
+		if not lan.remove(peer_id):
+			return false
+		_forget_peer(peer_id)
+		return true
 	if not steam.setLobbyData(lobby_id, BLOCK_PREFIX + str(peer_id), "1"):
 		emit_signal("session_error", "Could not publish removal to Steam lobby")
 		return false
@@ -249,6 +327,8 @@ func remove_player(peer_id: int) -> bool:
 
 
 func _blocked(peer_id: int) -> bool:
+	if lan != null:
+		return peer_id in lan.blocked
 	return steam.getLobbyData(lobby_id, BLOCK_PREFIX + str(peer_id)) == "1"
 
 
@@ -260,7 +340,8 @@ func _forget_peer(peer_id: int) -> void:
 	var interrupted := is_resuming()
 	recovery = null
 	peer_states.erase(peer_id)
-	steam.closeP2PChannelWithUser(peer_id, P2P_CHANNEL)
+	if lan == null:
+		steam.closeP2PChannelWithUser(peer_id, P2P_CHANNEL)
 	if interrupted:
 		emit_signal("session_error", "成员断开，已取消恢复。")
 
@@ -272,22 +353,21 @@ func _peer_state(peer_id: int) -> Dictionary:
 
 
 func _refresh_members(now: int) -> void:
-	if _blocked(steam.getSteamID()) or not _is_lobby_member(steam.getSteamID()):
+	if _blocked(local_player_id()) or not _is_lobby_member(local_player_id()):
 		leave_room()
 		emit_signal("session_error", "No longer a member of this private room")
 		return
 	for peer_id in peer_states.keys():
 		if not _is_lobby_member(peer_id) or _blocked(peer_id):
 			_forget_peer(peer_id)
-	for member_index in range(steam.getNumLobbyMembers(lobby_id)):
-		var peer_id: int = steam.getLobbyMemberByIndex(lobby_id, member_index)
-		if peer_id <= 0 or peer_id == steam.getSteamID() or _blocked(peer_id):
+	for peer_id in _room_members():
+		if peer_id <= 0 or peer_id == local_player_id() or _blocked(peer_id):
 			continue
 		var state := _peer_state(peer_id)
 		if now >= state.next_offer and not (state.remote_accepted_local and state.local_accepted_remote):
 			state.next_offer = now + OFFER_RETRY_MS
 			send_payload(peer_id, CompatibilityHandshake.create_offer(local_manifest, state.challenge, not state.local_accepted_remote))
-	if is_room_owner() and creator_id in compatible_peers() and now >= next_owner_attempt:
+	if lan == null and is_room_owner() and creator_id in compatible_peers() and now >= next_owner_attempt:
 		next_owner_attempt = now + 3000
 		if not steam.setLobbyOwner(lobby_id, creator_id):
 			emit_signal("session_error", "Could not restore room ownership")
@@ -295,7 +375,7 @@ func _refresh_members(now: int) -> void:
 
 
 func is_room_owner() -> bool:
-	return lobby_id > 0 and steam.getLobbyOwner(lobby_id) == steam.getSteamID()
+	return lobby_id > 0 and room_owner_id() == local_player_id()
 
 
 func compatible_peers() -> Array:
@@ -310,12 +390,12 @@ func compatible_peers() -> Array:
 func start_practice() -> bool:
 	if shop_barrier != null or (checkpoints != null and checkpoints.enemy_stream != null):
 		return false
-	if not is_room_owner() or live != null or is_resuming() or not steam.getLobbyData(lobby_id, LiveWave.KEY).empty():
+	if not is_room_owner() or live != null or is_resuming() or not _room_data(LiveWave.KEY).empty():
 		return false
 	var peers := compatible_peers()
 	if peers.empty() or peers.size() >= MAX_PLAYERS or not _roster_matches(peers):
 		return false
-	var local_id := str(steam.getSteamID())
+	var local_id := str(local_player_id())
 	var team := [local_id]
 	for peer_id in peers:
 		team.append(str(peer_id))
@@ -340,7 +420,7 @@ func _prepare_recovery() -> bool:
 	if live != null and (live.team != live.present or live.team.size() != peers.size() + 1):
 		return false
 	var candidate := PracticeRecovery.new()
-	if not candidate.configure(steam.getSteamID(), peers, local_manifest, practice_folder):
+	if not candidate.configure(local_player_id(), peers, local_manifest, practice_folder):
 		return false
 	candidate.connect("resume_failed", self, "on_resume_failed")
 	recovery = candidate
@@ -348,15 +428,15 @@ func _prepare_recovery() -> bool:
 
 
 func resume_practice(now: int) -> bool:
-	if not is_room_owner() or live != null or is_resuming() or not steam.getLobbyData(lobby_id, LiveWave.KEY).empty():
+	if not is_room_owner() or live != null or is_resuming() or not _room_data(LiveWave.KEY).empty():
 		return false
 	return _prepare_recovery() and recovery.begin(self, now, true)
 
 
 func _launch_wave(identity: String, team: Array, restored: Dictionary) -> bool:
-	if not is_room_owner() or live != null or not steam.getLobbyData(lobby_id, LiveWave.KEY).empty():
+	if not is_room_owner() or live != null or not _room_data(LiveWave.KEY).empty():
 		return false
-	var local_id := str(steam.getSteamID())
+	var local_id := str(local_player_id())
 	var description := LiveWave.descriptor(identity, 1, local_id, team)
 	var wave := LiveWave.new()
 	if not wave.accept(description, local_id, true):
@@ -365,7 +445,7 @@ func _launch_wave(identity: String, team: Array, restored: Dictionary) -> bool:
 		if not wave.rules.valid(restored, team) or wave.rules.finished(restored):
 			return false
 		wave.frame = restored
-	if not steam.setLobbyData(lobby_id, LiveWave.KEY, description):
+	if not _set_room_data(LiveWave.KEY, description):
 		return false
 	live = wave
 	_description = description
@@ -376,8 +456,8 @@ func _launch_wave(identity: String, team: Array, restored: Dictionary) -> bool:
 func _refresh_wave(now: int) -> void:
 	if checkpoints != null and checkpoints.enemy_stream != null:
 		return
-	var description: String = steam.getLobbyData(lobby_id, LiveWave.KEY)
-	var local_id := str(steam.getSteamID())
+	var description: String = _room_data(LiveWave.KEY)
+	var local_id := str(local_player_id())
 	if not description.empty() and description != _description:
 		if live == null and not _roster_matches(compatible_peers()):
 			return
@@ -395,8 +475,8 @@ func _refresh_wave(now: int) -> void:
 	if description != _description or present.empty():
 		return
 	if live.phase == "reattaching":
-		var owner: int = steam.getLobbyOwner(lobby_id)
-		if owner == steam.getSteamID():
+		var owner: int = room_owner_id()
+		if owner == local_player_id():
 			_advance_wave_term(local_id)
 		elif owner in compatible_peers() and now >= _next_reattach:
 			_next_reattach = now + 1000
@@ -411,10 +491,10 @@ func _refresh_wave(now: int) -> void:
 
 
 func _advance_wave_term(successor: String) -> void:
-	if not is_room_owner() or not successor in live.present or steam.getLobbyData(lobby_id, LiveWave.KEY) != _description:
+	if not is_room_owner() or not successor in live.present or _room_data(LiveWave.KEY) != _description:
 		return
 	var next := LiveWave.descriptor(live.run_id, live.epoch + 1, successor, live.team)
-	if steam.setLobbyData(lobby_id, LiveWave.KEY, next) and live.accept(next, live.player):
+	if _set_room_data(LiveWave.KEY, next) and live.accept(next, live.player):
 		_description = next
 
 
@@ -429,7 +509,7 @@ func open_checkpoints(run_id: String, folder: String = CheckpointExchange.Store.
 	if not can_open_checkpoints():
 		return false
 	var exchange := CheckpointExchange.new()
-	if not exchange.configure(run_id, steam.getSteamID(), compatible_peers(), local_manifest, folder):
+	if not exchange.configure(run_id, local_player_id(), compatible_peers(), local_manifest, folder):
 		return false
 	roster_recovery = null
 	checkpoints = exchange
@@ -530,7 +610,7 @@ func fail_shop(reason: String) -> void:
 
 
 func _roster_matches(peers: Array) -> bool:
-	if lobby_id <= 0 or steam.getNumLobbyMembers(lobby_id) != peers.size() + 1 or not _is_lobby_member(steam.getSteamID()) or _blocked(steam.getSteamID()):
+	if lobby_id <= 0 or _room_members().size() != peers.size() + 1 or not _is_lobby_member(local_player_id()) or _blocked(local_player_id()):
 		return false
 	var accepted := compatible_peers()
 	for peer_id in peers:
@@ -577,13 +657,16 @@ func leave_room() -> void:
 	live = null
 	_description = ""
 	_next_reattach = 0
+	if lan != null:
+		lan.close()
 	if creating or pending_lobby_id > 0:
 		cancelling = true
 		return
 	if lobby_id > 0:
 		for peer_id in peer_states.keys():
 			_forget_peer(peer_id)
-		steam.leaveLobby(lobby_id)
+		if lan == null:
+			steam.leaveLobby(lobby_id)
 	creating = false
 	creator_id = 0
 	next_refresh = 0
@@ -606,6 +689,14 @@ func shutdown() -> void:
 
 
 func _read_packets(now: int, realtime: bool = false) -> void:
+	if lan != null:
+		for packet in lan.incoming:
+			var prefix := str(lobby_id) + ":"
+			var text: String = packet.data.get_string_from_utf8()
+			if lobby_id > 0 and _is_lobby_member(packet.sender) and not _blocked(packet.sender) and text.begins_with(prefix):
+				_handle_payload(packet.sender, text.substr(prefix.length()), now, OS.get_ticks_msec() if realtime else -1)
+		lan.incoming.clear()
+		return
 	for _packet_index in range(32):
 		if lobby_id <= 0:
 			return
@@ -682,7 +773,7 @@ func _handle_payload(peer_id: int, payload: String, now: int = 0, received_at: i
 	if message.get("type", "") in ["ping", "pong"]:
 		if state.local_accepted_remote and state.remote_accepted_local:
 			if message.type == "pong":
-				state.probe.observe_route(RouteObservation.read(steam, peer_id).route)
+				state.probe.observe_route("lan" if lan != null else RouteObservation.read(steam, peer_id).route)
 			var reply_at := -1
 			if received_at >= 0:
 				now = received_at
@@ -695,7 +786,7 @@ func _handle_payload(peer_id: int, payload: String, now: int = 0, received_at: i
 		if not RoomKey.valid(message.get("challenge")):
 			return
 		var evaluation := CompatibilityHandshake.evaluate_offer(payload, local_manifest)
-		var proof := RoomKey.proof(_room_key, lobby_id, steam.getSteamID(), peer_id, message.challenge, evaluation.accepted)
+		var proof := RoomKey.proof(_room_key, lobby_id, local_player_id(), peer_id, message.challenge, evaluation.accepted)
 		if proof.empty():
 			return
 		var reconnect: bool = evaluation.accepted and state.has("remote_challenge") and state.remote_challenge != message.challenge
@@ -718,7 +809,7 @@ func _handle_payload(peer_id: int, payload: String, now: int = 0, received_at: i
 		var decision := CompatibilityHandshake.read_decision(payload)
 		if not decision.valid:
 			return
-		var expected := RoomKey.proof(_room_key, lobby_id, peer_id, steam.getSteamID(), state.challenge, decision.accepted)
+		var expected := RoomKey.proof(_room_key, lobby_id, peer_id, local_player_id(), state.challenge, decision.accepted)
 		if not RoomKey.matches(expected, decision.proof):
 			return
 		state.remote_accepted_local = decision.accepted
@@ -737,7 +828,7 @@ func _emit_peer_state(peer_id: int, reasons: PoolStringArray) -> void:
 func _reject_peer(peer_id: int) -> void:
 	if is_room_owner():
 		remove_player(peer_id)
-	elif steam.getLobbyOwner(lobby_id) == peer_id:
+	elif room_owner_id() == peer_id:
 		leave_room()
 
 
@@ -746,23 +837,22 @@ func send_payload(peer_id: int, payload: String, send_type: int = P2P_SEND_RELIA
 
 
 func _send_bytes(peer_id: int, bytes: PoolByteArray, send_type: int) -> bool:
-	if not _is_lobby_member(peer_id) or _blocked(peer_id) or peer_id == steam.getSteamID():
+	if not _is_lobby_member(peer_id) or _blocked(peer_id) or peer_id == local_player_id():
 		return false
 	if bytes.size() > P2P_PACKET_LIMIT:
 		emit_signal("session_error", "P2P message exceeds packet limit")
 		return false
 	if send_type == P2P_SEND_UNRELIABLE_NO_DELAY and bytes.size() > P2P_UNRELIABLE_LIMIT:
 		send_type = P2P_SEND_RELIABLE
+	if lan != null:
+		return lan.send(peer_id, bytes, send_type == P2P_SEND_RELIABLE)
 	return steam.sendP2PPacket(peer_id, bytes, send_type, P2P_CHANNEL)
 
 
 func _is_lobby_member(peer_id: int) -> bool:
 	if lobby_id <= 0 or peer_id <= 0:
 		return false
-	for member_index in range(steam.getNumLobbyMembers(lobby_id)):
-		if steam.getLobbyMemberByIndex(lobby_id, member_index) == peer_id:
-			return true
-	return false
+	return peer_id in _room_members()
 
 
 func _disconnect_steam_signals() -> void:

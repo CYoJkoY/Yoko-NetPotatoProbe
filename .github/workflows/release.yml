@@ -107,4 +107,4 @@ jobs:
           sha256sum --check "$ZIP.sha256"
           gh release create "$TAG" "$ZIP" "$ZIP.sha256" --repo "$GITHUB_REPOSITORY" \
             --verify-tag --prerelease --generate-notes --title "NetPotatoProbe $TAG" \
-            --notes "Private Steam lobby and one-wave practice build. Use the ZIP below, not the source archive. See the [setup guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md) before launching."
+            --notes "Experimental private Steam/LAN co-op build with measured host RTT and three-bar connection indicators. Not a complete online run. Use the ZIP below, not the source archive. See the [setup guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md) before launching."

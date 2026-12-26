@@ -20,13 +20,67 @@ The table below distinguishes observed results from planned or unverified behavi
 | What has been tested | Environment |
 | --- | --- |
 | Private lobby creation, eight-seat limit, metadata readback and leaving the room | One Steam client running Brotato 1.2.0.8, Mod Loader 6.3.0 and GodotSteam 3.31 |
+| Private LAN compatibility handshake, independent host/guest practice simulation, RTT probe, guest departure and host port reuse | Two Godot development processes on one machine using `127.0.0.1`; not a physical-LAN test |
 | Compatibility checks, movement, host handover and checkpoint recovery | Local simulations with up to eight participants |
 | Native combat, individual shops after waves 1 and 2, and entry into wave 3 | Two development processes on one machine, with game saving disabled |
 | Isolation of vanilla progress and run data during native tests | Development runtime with Mod Loader extensions enabled |
 
 Non-friend invitation delivery, cross-machine P2P traffic, route comparison, real Steam host migration and recovery on real Steam clients still need testing. Eight seats describe the current lobby limit, not a measured player count. The Mod does not implement independent NAT traversal or claim that a direct path will always be faster than Steam relay transport.
 
-## Start a private test
+## Private LAN mode (experimental)
+
+The lobby offers a separate LAN transport when its socket can be opened. The room owner shares a private IPv4 address and the room key out of band; guests enter both in the LAN panel. LAN is limited to RFC1918 IPv4 addresses and UDP port `27462`. It is not publicly listed and does not use broadcast discovery. The same compatibility manifest check runs before a guest is admitted. A joining client must use the same game, loader, DLC, enabled content and Mod files.
+
+LAN uses a host-relayed ENet star topology. It has no Internet NAT traversal, no seamless LAN host migration, and no encryption of gameplay packets. The room key is challenge-checked but must be shared privately; this handshake is not a substitute for transport encryption. Windows Firewall, Wi-Fi client isolation, VLAN routing and multiple network adapters can prevent connections. The host must remain online for the LAN session. The LAN identity is local to the installation, not an authenticated Steam identity.
+
+Steam and LAN are selected as distinct session transports; the current build does **not** run both paths in parallel, benchmark them, or automatically switch between them. Steam's reported direct/relay state and the Mod's round-trip probe are observations, not a measured comparison between Steam relay and a separate NAT-punched path. No independent NAT hole punching is implemented. The repeatable LAN two-process test runs on loopback on one machine, so it does not establish physical-LAN or cross-Internet performance.
+
+## Mono and C# integration status
+
+Brotato's Mono build contains and uses C# code, but that alone does not establish a supported way for a Mod Loader archive to load an independent Mod DLL. The project probe has verified access to the game's built-in Steam integration and has not verified a public Mod DLL loading contract. The current transport is GDScript over Godot's ENet API. C# would not inherently reduce network round-trip time; it may help CPU-heavy work only if profiling identifies a bottleneck and the loader provides a supported, tested assembly lifecycle. Do not install arbitrary DLLs into the game or assume they can be loaded by placing them in a Mod folder.
+
+The open-source [BrotatoOnline](https://github.com/xx666zz/BrotatoOnline) is a structural reference for separating LAN and Steam transports and using ENet channels, polling and transfer modes. Its discovery and transport choices are not proof that this Mod has equivalent behavior; only the private LAN path described above is present here.
+
+## Open Online Co-op from the main menu
+
+With NetPotatoProbe enabled in Mod Loader, launch Brotato with your normal launch options. Select **Online Co-op** just below **Start** with the mouse or the menu's usual confirm action. The button opens a private lobby panel and scans the active mods. It does not create a room. Steam networking selects the private Steam path; without Steam, the panel can use private LAN when ENet is available. No function key is reserved.
+
+Use the same game, DLC, mod versions and content on both PCs. Once the scan finishes, skip to [Invite a player](#3-invite-a-player). The isolated test below is an alternative, not a prerequisite.
+
+### Compatibility with custom menus
+
+The button follows the Start control rather than a fixed screen position. The main menu extension also tries Options and Quit if Start is unavailable. It does not copy another button's callbacks, change its focus links or forward menu clicks between PCs. The lobby will not open over an existing modal.
+
+Mods replacing the main menu can call `netp_mount_online_button(menu, anchor)` on `/root/ModLoader/Yoko-NetPotatoProbe` after their title screen becomes the current scene. Pass the menu control and an existing button inside a box or grid container. The call returns the existing or new button, or `null` for an unsupported layout. A replacement title scene must inherit `TitleScreen` or use the path registered in `MenuData.title_screen_scene`. Custom gameplay interactions still need separate multiplayer testing; matching manifests alone do not synchronize them.
+
+### Start a private LAN session
+
+1. Select **LAN · Private LAN** at the top of the panel. One player chooses **Create LAN Room** and privately shares the displayed IPv4 address and revealed room key.
+2. The guest enters that address and key, then chooses **Connect LAN Room**. Both sides wait for the compatibility check and RTT probe to pass.
+3. The host chooses **Start Practice**. The host must stay connected. The same private key is required to join; there is no public browser or LAN broadcast discovery.
+
+This path has only been exercised with two local development processes on loopback. Before relying on it across PCs, test firewall rules and the actual LAN topology; do not assume that a successful loopback test proves physical-LAN reachability.
+
+### Read connection quality
+
+The lobby and practice arena show **Host** followed by a three-bar icon and the measured round-trip time in milliseconds. The native development battle also keeps this indicator on its HUD. It follows the combat host during play, which can differ from the room owner. Lobby member rows show your round-trip time to each member, not their latency to the host.
+
+| Round-trip time | Signal |
+| --- | --- |
+| 0–50 ms | Three green bars |
+| 51–100 ms | Two yellow bars |
+| 101–200 ms | One red bar |
+| Above 200 ms | No lit bars, red cross |
+| No valid sample yet | Gray bars, `-- ms` |
+| Response timeout or missing host | No lit bars, red cross, `-- ms` |
+
+![Connection signal states: green, yellow, red, crossed and pending](ui/icons/signal_states.png)
+
+The host sees **Local** rather than a fabricated `0 ms`. Changing routes clears the old measurement; changing combat hosts selects the new host's peer probe. RTT includes packet queueing and game-loop scheduling, so it is not one-way latency or a separate measurement of the direct and relay paths. The current UI labels for Host and Local are `主机` and `本机`.
+
+The icons share a Magpie-generated source glyph for consistent outlines and geometry. To rebuild the five-state atlas, install Pillow in your development environment and run `python verification/build_signal_icons.py`. This is an artwork build step only; players do not need Python or Pillow.
+
+## Isolated Steam test
 
 Use two PCs first. Each needs an online Steam account that owns Brotato, the same game build, matching DLC and enabled content, and the **same release ZIP**. To test non-friend invitations, use accounts that are not Steam friends. You do not need to install a separate Steam library, subscribe to a Workshop item or edit the game directory.
 
@@ -55,8 +109,6 @@ Keep both the ZIP and its extracted folder. Steam runs the external startup scri
 In **Steam → Library → Brotato → Properties → General → Launch Options**, save your current options, temporarily replace them with the printed line, then start Brotato through Steam. The lobby opens directly. No room is created until you ask for one.
 
 This isolated launch disables other mods. It tests the packaged mod and the game's Steam callbacks, not Workshop discovery or your usual mod list. Closing the panel leaves the room and ends this test. **Restore your previous launch options when finished.**
-
-If the mod is already loaded in a development installation through Mod Loader, start normally without these options. Wait for `Private Steam lobby adapter ready` in the log and press **F6** on the main menu. This path scans the active mods. The shortcut is unavailable when the game's Steam service is offline or missing required interfaces.
 
 ### 3. Invite a player
 
@@ -96,7 +148,7 @@ Practice data lives in `user://Yoko-NetPotatoProbe/practice`, separately from va
 
 ## Compatibility and network behavior
 
-Version 0.4.28 uses protocol 6. All players need the same build, even when the protocol number matches. Finish any interrupted run on the original build before upgrading.
+Version 0.4.29 uses protocol 6. All players need the same build, even when the protocol number matches. Finish any interrupted run on the original build before upgrading.
 
 - **Before joining:** The guest requests lobby metadata and checks the protocol, game, Mod Loader and compatibility digest. Missing, timed-out or incompatible data stops the join.
 - **After joining:** Peers compare DLC, enabled content, mod IDs, versions and file digests in both directions. Protocol 6 hashes relative paths and file bytes for scripts, assemblies, scenes, resources, JSON and CFG files. Hidden entries and this mod's `verification/` directory are excluded. Even different line endings can matter. External settings and dynamically generated content are not exhaustively covered.
@@ -149,7 +201,7 @@ Place the checkout at `mods-unpacked/Yoko-NetPotatoProbe` in a compatible Brotat
 
 | Path | Purpose |
 | --- | --- |
-| `mod_main.gd`, `extensions/` | Mod Loader entry, menu shortcut and guarded hooks into game services |
+| `mod_main.gd`, `extensions/` | Mod Loader entry, main menu integration and guarded hooks into game services |
 | `session/` | Invitations, compatibility, key verification and Steam path observations |
 | `run/` | Practice simulation, timing, prediction, handover, local storage and experimental native adapters |
 | `ui/` | Private lobby, practice arena and development-only shop integration |
@@ -158,10 +210,10 @@ Place the checkout at `mods-unpacked/Yoko-NetPotatoProbe` in a compatible Brotat
 Run the following from the repository root with PowerShell 7 in a clean checkout. Use the version in `manifest.json`:
 
 ```powershell
-./verification/build_test_package.ps1 -ReleaseTag v0.4.28
+./verification/build_test_package.ps1 -ReleaseTag v0.4.29
 ```
 
-The script writes the release ZIP and its SHA-256 file to `dist/`. Omit `-ReleaseTag` for a local `Yoko-NetPotatoProbe-0.4.28-test.zip`. The package root is `mods-unpacked/Yoko-NetPotatoProbe/`. The build checks each file against its source and refuses to overwrite an existing output.
+The script writes the release ZIP and its SHA-256 file to `dist/`. Omit `-ReleaseTag` for a local `Yoko-NetPotatoProbe-0.4.29-test.zip`. The package root is `mods-unpacked/Yoko-NetPotatoProbe/`. The build checks each file against its source and refuses to overwrite an existing output.
 
 The [release workflow](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/blob/main/.github/workflows/release.yml) checks the archive on pull requests without publishing. After a squash merge, push a `vX.Y.Z` tag on the merged commit matching `manifest.json`. GitHub Actions publishes the verified ZIP and checksum as a prerelease. Manual dispatch takes an existing tag. This script-only mod has no Godot import cache or compiled DLL; packaging does not run Brotato or Steam.
 
