@@ -2,6 +2,7 @@ extends SceneTree
 
 const SessionTests = preload("private_lobby_session_tests.gd")
 const PrivateLobbySession = preload("../session/private_lobby_session.gd")
+const CompatibilityManifest = preload("../session/compatibility_manifest.gd")
 
 signal netp_session_changed(available)
 
@@ -65,10 +66,8 @@ func netp_run_test() -> void:
 	assert(is_instance_valid(entry._lobby_session))
 	assert(entry._lobby_session == entry._lan_session and entry._lan_session.initialized)
 	assert(entry._lan_session.lan.socket == null and entry._lan_session._discovery.socket == null)
-	entry._lobby_session.shutdown()
-	entry._lobby_session.queue_free()
+	var lan_session: Node = entry._lan_session
 	entry._lobby_session = null
-	entry._lan_session = null
 	scene.theme = load("res://resources/themes/base_theme.tres")
 	scene.set_anchors_and_margins_preset(Control.PRESET_WIDE)
 	var menu_scene := load("res://ui/menus/pages/main_menu.tscn") as PackedScene
@@ -91,6 +90,7 @@ func netp_run_test() -> void:
 	yield(netp_click(unavailable), "completed")
 	assert(not scene.has_node("NetPotatoLobby"))
 	offline.free()
+	entry._lan_session = lan_session
 	menu_data.title_screen_scene = title_path
 	scene.filename = title_path
 	var steam := SessionTests.FakeSteam.new()
@@ -99,7 +99,7 @@ func netp_run_test() -> void:
 	steam.connection = {"connection_active": 1, "using_relay": 1}
 	var session := PrivateLobbySession.new()
 	session.practice_folder = ""
-	assert(session.initialize_for_game(steam, str(steam.local_id), {}))
+	assert(session.initialize_for_game(steam, str(steam.local_id), lan_session.local_manifest))
 	entry.add_child(session)
 	entry._lobby_session = session
 	entry.emit_signal("netp_session_changed", true)
@@ -165,8 +165,9 @@ func netp_run_test() -> void:
 	yield(self, "idle_frame")
 	var panel := scene.get_node("NetPotatoLobby")
 	assert(panel.visible and get_root().gui_has_modal_stack())
-	assert(entry.netp_open_lobby(scene, {}) == null)
+	assert(entry.netp_open_lobby(scene) == null)
 	print("NetPotatoProbe: native menu, offline state, other Mod controls and UI accept passed")
+	assert(button.align == Button.ALIGN_LEFT and panel.scan == entry._manifest_scan)
 	var scan_started := OS.get_ticks_msec()
 	while panel.scan != null:
 		if OS.get_ticks_msec() - scan_started > 45000:
@@ -179,20 +180,27 @@ func netp_run_test() -> void:
 	assert(session.local_manifest.mods.size() > 0)
 	for mod_entry in session.local_manifest.mods:
 		assert(mod_entry.content.length() == 64)
-	print("NetPotatoProbe: scanned active Mods: ", session.local_manifest.mods.size(), " in ms: ", OS.get_ticks_msec() - scan_started)
+	print("NetPotatoProbe: reused startup manifest for ", session.local_manifest.mods.size(), " active Mods in ms: ", OS.get_ticks_msec() - scan_started)
 	assert(steam.created_limit == 0)
 	var key_field := panel.get_node("Padding/Layout/Key")
 	assert(key_field.secret and not key_field.is_visible_in_tree())
 	assert(not panel.get_node("Padding/Layout/Peer").is_visible_in_tree())
 	assert(panel.get_node("Padding/Layout/Actions/JoinInvitation").is_visible_in_tree())
+	yield(self, "idle_frame")
+	yield(self, "idle_frame")
+	assert(netp_buttons_fit(panel, panel))
 	panel.on_create_pressed()
 	assert(steam.created_limit == 8 and steam.created_type == 0)
 	session.on_lobby_created(1, 700)
 	steam.members.append(steam.local_id)
 	panel.refresh()
 	var rotate := panel.get_node("Padding/Layout/OwnerKey/Rotate")
+	var copy_invitation := panel.get_node("Padding/Layout/OwnerKey/CopyInvitation")
 	var initial_key: String = session.owner_key()
 	assert(not rotate.disabled)
+	assert(copy_invitation.is_connected("pressed", panel, "on_copy_invitation_pressed"))
+	assert(not panel.has_node("Padding/Layout/OwnerKey/Reveal"))
+	assert(not panel.has_node("Padding/Layout/OwnerKey/Value"))
 	assert(rotate.is_connected("pressed", panel, "on_rotate_invitation_pressed"))
 	panel.on_rotate_invitation_pressed()
 	assert(session.owner_key() != initial_key)
@@ -208,25 +216,11 @@ func netp_run_test() -> void:
 	yield(self, "idle_frame")
 	assert(key_field.text.empty() and not key_field.is_visible_in_tree())
 	assert(rotate.disabled)
-	var reveal := panel.get_node("Padding/Layout/OwnerKey/Reveal")
-	var value := panel.get_node("Padding/Layout/OwnerKey/Value")
-	assert(reveal.is_visible_in_tree() and value.text.empty())
-	reveal.grab_focus()
-	assert(reveal.has_focus())
-	netp_accept(true)
-	yield(self, "idle_frame")
-	panel.refresh()
-	assert(not value.text.empty() and value.text == session.owner_key())
-	netp_accept(false)
-	yield(self, "idle_frame")
-	assert(value.text.empty())
-	netp_accept(true)
-	yield(self, "idle_frame")
-	assert(not value.text.empty())
-	panel.notification(MainLoop.NOTIFICATION_WM_FOCUS_OUT)
-	assert(value.text.empty())
-	netp_accept(false)
-	print("NetPotatoProbe: masked key input, hold, release and focus loss passed")
+	assert(copy_invitation.is_visible_in_tree() and rotate.is_visible_in_tree())
+	assert(abs(copy_invitation.rect_size.x - rotate.rect_size.x) <= 1.0)
+	assert(copy_invitation.rect_global_position.y == rotate.rect_global_position.y)
+	assert(netp_buttons_fit(panel, panel))
+	print("NetPotatoProbe: private invitation actions fit equally in one row")
 	var members := panel.get_node("Padding/Layout/Members")
 	assert(members.get_child_count() == 7)
 	var original_rows := members.get_children()
@@ -283,9 +277,14 @@ func netp_run_test() -> void:
 	assert(steam.left_lobby == 700 and not get_root().gui_has_modal_stack())
 	assert(not scene.has_node("NetPotatoLobby"))
 	assert(button.has_focus())
+	var cached_fingerprint := CompatibilityManifest.fingerprint(session.local_manifest)
+	assert(not cached_fingerprint.empty())
+	assert(cached_fingerprint == CompatibilityManifest.fingerprint(lan_session.local_manifest))
 	yield(netp_click(button), "completed")
-	assert(scene.has_node("NetPotatoLobby"))
-	scene.get_node("NetPotatoLobby").hide()
+	var reopened := scene.get_node("NetPotatoLobby")
+	assert(reopened.scan == null and entry._manifest_scan == null)
+	assert(CompatibilityManifest.fingerprint(session.local_manifest) == cached_fingerprint and reopened.scan_error.empty())
+	reopened.hide()
 	yield(self, "idle_frame")
 	assert(not scene.has_node("NetPotatoLobby"))
 	assert(session.create_private_room())
@@ -298,3 +297,13 @@ func netp_run_test() -> void:
 	session.free()
 	print("NetPotatoProbe: simulated menu input, eight-seat layout and exit passed")
 	quit(0)
+
+
+func netp_buttons_fit(panel: Control, parent: Node) -> bool:
+	for child in parent.get_children():
+		if child is BaseButton and child.is_visible_in_tree():
+			if not panel.get_global_rect().encloses(child.get_global_rect()):
+				return false
+		if not netp_buttons_fit(panel, child):
+			return false
+	return true

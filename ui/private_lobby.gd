@@ -32,21 +32,10 @@ var clipboard_api = OS
 
 # ══════════════════════════════════════════ Extensions ══════════════════════════════════════════ #
 
-func _notification(what: int) -> void:
-	if what == MainLoop.NOTIFICATION_WM_FOCUS_OUT and is_inside_tree():
-		on_key_visibility(false)
-
-
 func _process(_delta: float) -> void:
 	if native_pending or native_hidden:
 		_poll_native_resume()
 		return
-	if visible and scan != null and scan.advance():
-		scan_error = scan.error
-		if scan_error.empty() and not session.update_manifest(scan.manifest):
-			scan_error = "上次请求尚未结束，请稍后重新打开面板。"
-		scan = null
-		refresh()
 	if visible and session != null and OS.get_ticks_msec() >= refresh_after:
 		refresh()
 	if visible and in_arena:
@@ -64,7 +53,7 @@ func _exit_tree() -> void:
 
 # ══════════════════════════════════════════ Methods ══════════════════════════════════════════ #
 
-func bind_session(lobby: Node, manifest_scan: Reference = null, lan_lobby: Node = null) -> void:
+func bind_session(lobby: Node, manifest_scan: Reference = null, lan_lobby: Node = null, owner: Node = null, manifest_error := "") -> void:
 	session = lobby
 	sessions = [lobby]
 	var mode := $Padding/Layout/Mode
@@ -75,6 +64,9 @@ func bind_session(lobby: Node, manifest_scan: Reference = null, lan_lobby: Node 
 		mode.add_item("LAN · 私人局域网")
 	mode.select(0)
 	scan = manifest_scan
+	scan_error = manifest_error
+	if scan != null and is_instance_valid(owner):
+		owner.connect("netp_manifest_ready", self, "on_startup_manifest_ready", [], CONNECT_ONESHOT)
 	session.connect("session_error", self, "on_session_error")
 	session.connect("peer_compatibility_changed", self, "on_peer_compatibility_changed")
 	$Padding/Layout/HostLatency.bind_session(session)
@@ -84,8 +76,7 @@ func bind_session(lobby: Node, manifest_scan: Reference = null, lan_lobby: Node 
 func refresh() -> void:
 	refresh_after = OS.get_ticks_msec() + 500
 	var state: Dictionary = session.room_status()
-	if state.phase == "lobby":
-		call_deferred("fit_layout")
+	call_deferred("fit_layout")
 	$Padding/Layout/HostLatency.refresh_host()
 	if Engine.has_singleton("Steam"):
 		var report: String = session.diagnostic_status(state)
@@ -116,8 +107,7 @@ func refresh() -> void:
 	layout.get_node("Actions/JoinInvitation").text = "从剪贴板加入" if layout.get_node("InvitationCode").text.empty() else "使用口令加入"
 	layout.get_node("InvitationCode").visible = idle
 	layout.get_node("InvitationCode").placeholder_text = "可粘贴到此处，也可点“从剪贴板加入”"
-	layout.get_node("CopyInvitation").visible = state.owner and not in_arena and (session.lan != null or not session.invitation_code().empty())
-	layout.get_node("CopyInvitation").text = "复制私人邀请口令"
+	layout.get_node("OwnerKey/CopyInvitation").disabled = session.lan == null and session.invitation_code().empty()
 	layout.get_node("Actions/Invite").visible = state.owner and not in_arena and session.lan == null
 	layout.get_node("Actions/Remove").visible = state.owner and not in_arena
 	layout.get_node("Peer").visible = state.owner and not in_arena
@@ -129,8 +119,6 @@ func refresh() -> void:
 		layout.get_node("Key").clear()
 	layout.get_node("OwnerKey").visible = state.owner and not in_arena
 	layout.get_node("OwnerKey/Rotate").disabled = not state.owner or not session.can_rotate_invitation()
-	if not state.owner or in_arena:
-		on_key_visibility(false)
 	if in_arena:
 		var save_status: String = session.recovery.notice if session.recovery != null else ""
 		if active_wave.team != active_wave.present:
@@ -141,7 +129,7 @@ func refresh() -> void:
 		return
 	layout.get_node("Leave").text = "关闭" if idle else "取消并关闭"
 	if scan != null or not scan_error.empty():
-		layout.get_node("Phase").text = "正在检查 Mod 文件：%d / %d" % [scan.index, scan.manifest.mods.size()] if scan != null else scan_error
+		layout.get_node("Phase").text = "正在加载启动时的 Mod 清单：%d / %d" % [scan.index, scan.manifest.mods.size()] if scan != null else scan_error
 		set_member_notice("")
 		return
 	if state.phase != "lobby":
@@ -194,7 +182,9 @@ func refresh() -> void:
 func fit_layout() -> void:
 	if not visible:
 		return
-	rect_size = $Padding.get_combined_minimum_size() + get_stylebox("panel").get_minimum_size()
+	var padding := $Padding
+	var panel_margin: Vector2 = get_stylebox("panel").get_minimum_size()
+	rect_size = padding.get_combined_minimum_size() + panel_margin
 	rect_position = (get_viewport_rect().size - rect_size) / 2.0
 
 
@@ -290,7 +280,6 @@ func on_mode_selected(index: int) -> void:
 	$Padding/Layout/Peer.clear()
 	$Padding/Layout/Key.clear()
 	$Padding/Layout/Notice.text = ""
-	on_key_visibility(false)
 	refresh()
 
 func on_create_pressed() -> void:
@@ -313,6 +302,12 @@ func on_copy_invitation_pressed() -> void:
 	$Padding/Layout/Notice.text = "私人邀请口令已复制。口令是可转发的入房凭证，请只发送给受邀玩家。"
 
 
+func on_startup_manifest_ready(error: String) -> void:
+	scan_error = error
+	scan = null
+	refresh()
+
+
 func _clear_copied_invitation() -> void:
 	if not copied_digest.empty() and clipboard_api.clipboard.sha256_text() == copied_digest:
 		clipboard_api.clipboard = ""
@@ -320,7 +315,6 @@ func _clear_copied_invitation() -> void:
 
 
 func on_rotate_invitation_pressed() -> void:
-	on_key_visibility(false)
 	if session.rotate_invitation():
 		_clear_copied_invitation()
 		$Padding/Layout/Notice.text = "旧口令已作废。请重新复制私人邀请口令。"
@@ -387,10 +381,6 @@ func on_native_pressed(create: bool, reduced: bool = false) -> void:
 	$Padding/Layout/Notice.text = "正在核对共同进度，请所有队友选择存档槽 %d 并确认。" % slot
 
 
-func on_key_visibility(reveal: bool) -> void:
-	$Padding/Layout/OwnerKey/Value.text = session.owner_key() if reveal and not in_arena else ""
-
-
 func on_wait_pressed() -> void:
 	if session.lan != null:
 		var address: String = $Padding/Layout/Peer.text.strip_edges()
@@ -432,7 +422,6 @@ func on_session_error(message: String) -> void:
 
 
 func on_panel_hidden() -> void:
-	on_key_visibility(false)
 	$Padding/Layout/Key.clear()
 	if native_hidden:
 		return
