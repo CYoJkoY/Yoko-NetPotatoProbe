@@ -561,7 +561,7 @@ func netp_test_lobby_panel() -> void:
 	session.on_lobby_created(1, 700)
 	panel.refresh()
 	assert(layout.get_node("Actions/Invite").visible)
-	assert(layout.get_node("CopyInvitation").visible)
+	assert(layout.get_node("OwnerKey/CopyInvitation").visible)
 	steam.members = [steam.local_id]
 	panel.on_copy_invitation_pressed()
 	panel.on_rotate_invitation_pressed()
@@ -597,10 +597,8 @@ func netp_test_lobby_panel() -> void:
 	steam.local_id = steam.owner_id
 	panel.on_create_pressed()
 	session.on_lobby_created(1, 700)
-	panel.on_key_visibility(true)
-	assert(layout.get_node("OwnerKey/Value").text == session.owner_key())
-	panel.on_key_visibility(false)
-	assert(layout.get_node("OwnerKey/Value").text.empty())
+	assert(not layout.has_node("OwnerKey/Reveal"))
+	assert(not layout.has_node("OwnerKey/Value"))
 	panel.on_invite_pressed()
 	assert(steam.invited_peer == peer_id)
 	session.poll(1)

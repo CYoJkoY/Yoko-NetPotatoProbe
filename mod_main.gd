@@ -1,6 +1,7 @@
 extends Node
 
 signal netp_session_changed(available)
+signal netp_manifest_ready(error)
 
 const LOG_NAME := "Yoko-NetPotatoProbe"
 const SteamApiInventory = preload("steam_api_inventory.gd")
@@ -12,6 +13,8 @@ const OnlineButton = preload("ui/online_button.gd")
 
 var _lobby_session: Node
 var _lan_session: Node
+var _manifest_scan: Reference
+var _manifest_error := ""
 
 
 # ══════════════════════════════════════════ Extensions ══════════════════════════════════════════ #
@@ -25,6 +28,20 @@ func _init() -> void:
 
 func _ready() -> void:
 	call_deferred("netp_probe_report_steam_api")
+
+
+func _process(_delta: float) -> void:
+	if _manifest_scan == null or not _manifest_scan.advance():
+		return
+	_manifest_error = _manifest_scan.error
+	if _manifest_error.empty():
+		if is_instance_valid(_lobby_session) and not _lobby_session.update_manifest(_manifest_scan.manifest):
+			_manifest_error = "无法应用启动时缓存的 Mod 清单。"
+		if is_instance_valid(_lan_session) and _lan_session != _lobby_session and not _lan_session.update_manifest(_manifest_scan.manifest):
+			_manifest_error = "无法应用启动时缓存的 Mod 清单。"
+	_manifest_scan = null
+	set_process(false)
+	emit_signal("netp_manifest_ready", _manifest_error)
 
 
 # ══════════════════════════════════════════ Custom ══════════════════════════════════════════ #
@@ -51,19 +68,23 @@ func netp_mount_online_button(menu: Control, anchor: BaseButton) -> Button:
 	return button
 
 
-func netp_open_lobby(scene: Node, mods: Dictionary) -> PopupPanel:
+func netp_open_lobby(scene: Node) -> PopupPanel:
 	if scene.has_node("NetPotatoLobby") or not is_instance_valid(_lobby_session) or not _lobby_session.initialized:
 		return null
-	var manifest := LocalManifestProvider.build_local_manifest(get_node("/root/ProgressData"), mods)
 	var panel := LobbyPanel.instance() as PopupPanel
 	scene.add_child(panel)
-	panel.bind_session(_lobby_session, ManifestScan.new(manifest, mods), _lan_session)
+	panel.bind_session(_lobby_session, _manifest_scan, _lan_session, self, _manifest_error)
 	panel.popup_centered()
 	return panel
 
 
-func netp_probe_report_steam_api() -> void:
-	var manifest := LocalManifestProvider.build_local_manifest(get_node("/root/ProgressData"), ModLoaderMod.get_mod_data_all())
+func netp_probe_report_steam_api(mods = null) -> void:
+	if is_instance_valid(_lan_session):
+		return
+	if mods == null:
+		mods = ModLoaderMod.get_mod_data_all()
+	var manifest := LocalManifestProvider.build_local_manifest(get_node("/root/ProgressData"), mods)
+	_manifest_scan = ManifestScan.new(manifest, mods)
 	ModLoaderLog.info("Compatibility: game=%s loader=%s active_mods=%d" % [manifest.game_version, manifest.loader_version, manifest.mods.size()], LOG_NAME)
 	_lan_session = PrivateLobbySession.new()
 	_lan_session.name = "PrivateLanSession"

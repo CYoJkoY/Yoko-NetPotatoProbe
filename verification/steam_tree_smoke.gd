@@ -47,19 +47,20 @@ func netp_start() -> void:
 	scene.theme = load("res://resources/themes/base_theme.tres")
 	get_root().add_child(scene)
 	set_current_scene(scene)
+	var mods := netp_package_manifest()
+	if mods.empty():
+		netp_fail("Invalid packaged manifest")
+		return
 	entry = script.new()
 	get_root().add_child(entry)
+	entry.netp_probe_report_steam_api(mods)
 	yield(self, "idle_frame")
 	yield(self, "idle_frame")
 	session = entry.get_node_or_null("PrivateLobbySession")
 	if session == null or not session.initialized:
 		netp_fail("Mod did not bind to the game's Steam identity")
 		return
-	var mods := netp_package_manifest()
-	if mods.empty():
-		netp_fail("Invalid packaged manifest")
-		return
-	panel = entry.netp_open_lobby(scene, mods)
+	panel = entry.netp_open_lobby(scene)
 	if panel == null or not panel.visible:
 		netp_fail("Could not open the private lobby panel")
 		return

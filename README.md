@@ -7,7 +7,7 @@ An experimental Brotato online-co-op research Mod. It provides a **private Steam
 ## Start a private game
 
 1. **Everyone:** Install the same trusted `NetPotatoProbe-<version>-bundled.zip` in Mod Loader's `mods` folder and enable it. Keep the ZIP intact, with only one version installed. Use matching game builds, DLC and enabled Mods. Restore your normal launch options if you previously used the isolated test script. No NetPotato launch options or separate EXE download are needed.
-2. **Host:** Open **Online Co-op** from the main menu. After the Mod scan, choose **Steam** for Internet play or **LAN** for a trusted local network. Create a private room, select **Copy private invitation code** and send it privately.
+2. **Host:** Open **Online Co-op** from the main menu. The Mod collects its compatibility manifest once during startup; opening this page reuses the cached result. Choose **Steam** for Internet play or **LAN** for a trusted local network. Create a private room, select **Copy private invitation code** and send it privately.
 3. **Guest:** Copy the entire code, open **Online Co-op** and select **Join from clipboard**. The code selects the transport. You can also paste into the invitation field. Do not enter a separate IP address, room number or Steam ID.
 4. **Host:** Wait for mutual verification and a latency reading, then select **Start Practice**. For an unfinished session, see [recovery](#resume-after-everyone-exits).
 
@@ -80,9 +80,9 @@ The open-source [BrotatoOnline](https://github.com/xx666zz/BrotatoOnline) is a s
 
 ## Open Online Co-op from the main menu
 
-With NetPotatoProbe enabled in Mod Loader, launch Brotato with your normal launch options. Select **Online Co-op** just below **Start** with the mouse or the menu's usual confirm action. The button opens a private lobby panel and scans the active mods. It does not create a room. Steam networking selects the private Steam path; without Steam, the panel can use private LAN when ENet is available. No function key is reserved.
+With NetPotatoProbe enabled in Mod Loader, launch Brotato with your normal launch options. Select **Online Co-op** just below **Start** with the mouse or the menu's usual confirm action. The Mod collects and hashes its compatibility manifest once during startup; opening the private lobby reuses that cached result instead of starting another scan. The button does not create a room. Steam networking selects the private Steam path; without Steam, the panel can use private LAN when ENet is available. No function key is reserved.
 
-Once the scan finishes, follow [Start a private game](#start-a-private-game). The isolated test below is for developers only.
+After the startup manifest is ready, follow [Start a private game](#start-a-private-game). Joining still checks the cached game, protocol and Mod compatibility data against the room. The isolated test below is for developers only.
 
 ### Compatibility with custom menus
 
@@ -120,7 +120,7 @@ On each PC, open [Releases](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/relea
 Run this in PowerShell. It checks the archive before extracting any launch script and prints a single line for Steam:
 
 ```powershell
-$version = Read-Host 'Downloaded version without the v prefix (for example, 0.4.36)'
+$version = Read-Host 'Downloaded version without the v prefix (for example, 0.4.37)'
 $zip = "C:\Tests\NetPotatoProbe-$version-bundled.zip"
 $expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw -ErrorAction Stop) -split '\s+')[0]
 $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256 -ErrorAction Stop).Hash
@@ -179,7 +179,7 @@ Practice data lives in `user://Yoko-NetPotatoProbe/practice`, separately from va
 
 ## Compatibility and network behavior
 
-Version 0.4.36 retains protocol 8 and native motion envelope v1. All players need the same build, even when the protocol number matches. Finish any interrupted run on the original build before upgrading. After the host acknowledges a stop, practice guests send idle input every 200 ms instead of every 50 ms. Movement resumes at normal cadence without waiting for the next heartbeat.
+Version 0.4.37 retains protocol 8 and native motion envelope v1. All players need the same build, even when the protocol number matches. Finish any interrupted run on the original build before upgrading. After the host acknowledges a stop, practice guests send idle input every 200 ms instead of every 50 ms. Movement resumes at normal cadence without waiting for the next heartbeat.
 
 - **Before joining:** The guest requests lobby metadata and checks the protocol, game, Mod Loader and compatibility digest. Missing, timed-out or incompatible data stops the join.
 - **After joining:** Peers compare DLC, enabled content, mod IDs, versions and file digests in both directions. The compatibility check hashes relative paths and file bytes for scripts, assemblies, scenes, resources, JSON and CFG files. Hidden entries and this mod's `verification/` directory are excluded. Even different line endings can matter. External settings and dynamically generated content are not exhaustively covered.
@@ -218,7 +218,7 @@ On Windows, check the newest log in `%APPDATA%\Brotato\logs` **before restarting
 
 | Symptom | Next check |
 | --- | --- |
-| The lobby does not open | Confirm the Mod is enabled once, no old isolated test options remain and the menu scan completes. |
+| The lobby does not open | Confirm the Mod is enabled once and no old isolated test options remain. Wait for the one-time startup compatibility check to finish. |
 | The guest keeps waiting | Check the host is still present, request a fresh code and note the error. For LAN check private-network firewall permissions; for Steam check lobby access. |
 | Verification fails | Compare game, DLC and content settings, then verify both ZIPs against the same checksum. For a normal Mod Loader start, compare all enabled mods. |
 | Latency is missing or expires | Wait for a fresh response. Probes run about every two seconds; six seconds without a response indicates a timeout. A path change invalidates the previous reading. |
@@ -243,10 +243,10 @@ Run the following from the repository root with PowerShell 7 on Windows in a cle
 ```powershell
 ./verification/build_battle_worker.ps1
 ./verification/test_battle_worker.ps1
-./verification/build_test_package.ps1 -ReleaseTag v0.4.36
+./verification/build_test_package.ps1 -ReleaseTag v0.4.37
 ```
 
-The first two scripts compile and test the worker in `dist/`. The `.cs.txt` suffix keeps it out of the game's own C# project. The last script verifies the worker checksum and writes the bundled ZIP and its SHA-256 file to `dist/`. Omit `-ReleaseTag` for a local `Yoko-NetPotatoProbe-0.4.36-test.zip`. The package root is `mods-unpacked/Yoko-NetPotatoProbe/`. The build checks each file against its source or pinned adapter and refuses to overwrite an existing output.
+The first two scripts compile and test the worker in `dist/`. The `.cs.txt` suffix keeps it out of the game's own C# project. The last script verifies the worker checksum and writes the bundled ZIP and its SHA-256 file to `dist/`. Omit `-ReleaseTag` for a local `Yoko-NetPotatoProbe-0.4.37-test.zip`. The package root is `mods-unpacked/Yoko-NetPotatoProbe/`. The build checks each file against its source or pinned adapter and refuses to overwrite an existing output.
 
 The [release workflow](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/blob/main/.github/workflows/release.yml) tests the Windows worker before packaging it. It checks the greeting, raw fallback, gzip round trips through 256 KiB and shutdown, then compares the archived worker and checksum with those tested. After a squash merge, push a new `vX.Y.Z` tag matching `manifest.json`. GitHub Actions publishes a normal release with only the bundled ZIP and its checksum. Manual dispatch takes an unpublished tag containing the bundled packaging scripts. CI does not run Brotato or connect to Steam.
 

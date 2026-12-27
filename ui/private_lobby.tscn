@@ -57,23 +57,18 @@ placeholder_text = "来宾输入房主私发的 32 位房间密钥"
 rect_min_size = Vector2( 0, 54 )
 placeholder_text = "粘贴私人邀请口令，然后点击一键加入"
 
-[node name="CopyInvitation" type="Button" parent="Padding/Layout"]
-visible = false
-text = "复制私人邀请口令"
-
 [node name="OwnerKey" type="HBoxContainer" parent="Padding/Layout"]
 visible = false
-custom_constants/separation = 14
+custom_constants/separation = 8
 
-[node name="Reveal" type="Button" parent="Padding/Layout/OwnerKey"]
-text = "按住查看密钥"
+[node name="CopyInvitation" type="Button" parent="Padding/Layout/OwnerKey"]
+size_flags_horizontal = 3
+text = "复制私人邀请口令"
 
 [node name="Rotate" type="Button" parent="Padding/Layout/OwnerKey"]
+size_flags_horizontal = 3
 text = "作废旧口令"
 hint_tooltip = "仅房主独处且未开局时可更换密钥。旧口令将无法通过验证。"
-
-[node name="Value" type="Label" parent="Padding/Layout/OwnerKey"]
-size_flags_horizontal = 3
 
 [node name="Actions" type="HBoxContainer" parent="Padding/Layout"]
 custom_constants/separation = 14
@@ -145,13 +140,10 @@ text = "关闭"
 
 [connection signal="popup_hide" from="." to="." method="on_panel_hidden"]
 [connection signal="item_selected" from="Padding/Layout/Mode" to="." method="on_mode_selected"]
-[connection signal="button_down" from="Padding/Layout/OwnerKey/Reveal" to="." method="on_key_visibility" binds= [ true ]]
-[connection signal="button_up" from="Padding/Layout/OwnerKey/Reveal" to="." method="on_key_visibility" binds= [ false ]]
-[connection signal="focus_exited" from="Padding/Layout/OwnerKey/Reveal" to="." method="on_key_visibility" binds= [ false ]]
 [connection signal="pressed" from="Padding/Layout/Actions/Create" to="." method="on_create_pressed"]
 [connection signal="pressed" from="Padding/Layout/Actions/Wait" to="." method="on_wait_pressed"]
 [connection signal="pressed" from="Padding/Layout/Actions/JoinInvitation" to="." method="on_join_invitation_pressed"]
-[connection signal="pressed" from="Padding/Layout/CopyInvitation" to="." method="on_copy_invitation_pressed"]
+[connection signal="pressed" from="Padding/Layout/OwnerKey/CopyInvitation" to="." method="on_copy_invitation_pressed"]
 [connection signal="pressed" from="Padding/Layout/OwnerKey/Rotate" to="." method="on_rotate_invitation_pressed"]
 [connection signal="pressed" from="Padding/Layout/Actions/Invite" to="." method="on_invite_pressed"]
 [connection signal="pressed" from="Padding/Layout/Actions/Remove" to="." method="on_remove_pressed"]
