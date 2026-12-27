@@ -113,7 +113,10 @@ func run_tests() -> void:
 			guest.steam.incoming.append({"remote_steam_id": HOST, "data": (str(host.lobby_id) + ":" + JSON.print(startup)).to_utf8()})
 		host.steam.sent_packets.clear()
 		yield(self, "physics_frame")
-	while find_packet(host, EnemyStream.PACKET).empty():
+	while true:
+		var ready_pose := find_pose(host)
+		if not find_packet(host, EnemyStream.PACKET).empty() and not ready_pose.empty() and Vector2(ready_pose.x, ready_pose.y) == player.global_position.round():
+			break
 		yield(self, "physics_frame")
 		host._poll_enemies(OS.get_ticks_msec())
 	var count: int = arena._entity_spawner.enemies.size()
@@ -542,9 +545,10 @@ func find_pose(session: Node) -> Dictionary:
 
 
 func find_packet(session: Node, kind: String) -> Dictionary:
-	for packet in session.steam.sent_packets:
-		var text: String = packet.data.get_string_from_utf8()
-		var decoded = JSON.parse(text.substr(text.find(":") + 1)).result
+	for index in range(session.steam.sent_packets.size() - 1, -1, -1):
+		var packet: Dictionary = session.steam.sent_packets[index]
+		var raw: PoolByteArray = session.BattleBackend.unpack(packet.data)
+		var decoded: Dictionary = session._packet_message(session.local_player_id(), raw)
 		if decoded is Dictionary and decoded.get("type") == kind:
 			if kind == PlayerStream.PACKET:
 				assert(packet.send_type == session.P2P_SEND_UNRELIABLE_NO_DELAY)

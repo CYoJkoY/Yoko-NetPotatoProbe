@@ -9,12 +9,16 @@ const CORRECTION_MS := 100
 var _pending := []
 var _correction := Vector2.ZERO
 var _confirmed_at := -1
+var _errors := []
+var _hard_corrections := 0
 
 
 func reset() -> void:
 	_pending.clear()
 	_correction = Vector2.ZERO
 	_confirmed_at = -1
+	_errors.clear()
+	_hard_corrections = 0
 
 
 func record(number: int, direction: Vector2, now: int) -> void:
@@ -39,10 +43,23 @@ func reconcile(rules: Reference, previous: Array, confirmed: Array, applied: int
 	_correction = Vector2.ZERO
 	if smooth:
 		var difference := before - display(rules, confirmed, now)
+		_errors.append(difference.length())
+		if _errors.size() > 128:
+			_errors.pop_front()
 		if difference.length() <= float(rules.potato.speed) * CORRECTION_MS / 1000.0:
 			_correction = difference
 		else:
+			_hard_corrections += 1
 			_pending.clear()
+
+
+func statistics() -> Dictionary:
+	var ordered: Array = _errors.duplicate()
+	ordered.sort()
+	var total := 0.0
+	for value in ordered:
+		total += value
+	return {"samples": ordered.size(), "mean_distance": 0.0 if ordered.empty() else total / ordered.size(), "p95_distance": 0.0 if ordered.empty() else ordered[int(ceil(ordered.size() * 0.95)) - 1], "hard_corrections": _hard_corrections, "pending": _pending.size()}
 
 
 func display(rules: Reference, confirmed: Array, now: int) -> Vector2:

@@ -64,7 +64,7 @@ func receive(peer_id: int, message: Dictionary, now: int, probe: Reference = nul
 	if age >= TIMEOUT_MS:
 		return false
 	var sampled_at := now - age
-	var pose := {"position": Vector2(message.x, message.y), "expires": sampled_at + TIMEOUT_MS}
+	var pose := {"position": Vector2(message.x, message.y), "seen": sampled_at, "expires": sampled_at + TIMEOUT_MS}
 	if message.has("hurt"):
 		var hurt = message.hurt
 		if not hurt is Array or hurt.size() != 3 or not _valid_coordinate(hurt[0]) or not _valid_coordinate(hurt[1]) or not Store.valid_number(hurt[2], 1) or hurt[2] > 512:

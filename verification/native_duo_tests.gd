@@ -18,11 +18,18 @@ var interrupt_shop := false
 var ignore_receipt := false
 var dropped_motion := false
 var managed_packets := 0
+var impaired := false
+var binary_packets := 0
+var impaired_drops := 0
+var delayed_motion := []
+var motion_number := 0
 
 
 func run_tests() -> void:
+	get_root().get_node("CursorManager").set_process(false)
 	var arguments := OS.get_cmdline_args()
 	host_side = arguments.has("--netpotato-loopback-host")
+	impaired = arguments.has("--netpotato-impaired-path")
 	shop_test = arguments.has("--netpotato-shop-test")
 	var resuming := arguments.has("--netpotato-resume-test")
 	var reduced := arguments.has("--netpotato-reduced-test")
@@ -296,6 +303,10 @@ func run_tests() -> void:
 	if arguments.has("--netpotato-expect-compressed"):
 		assert(managed_packets > 0)
 		print("NetPotatoProbe: PASS managed motion packets=", managed_packets)
+	assert(binary_packets > 0)
+	if impaired and host_side:
+		assert(impaired_drops > 0)
+	print("NetPotatoProbe: PASS binary motion packets=%d impaired_drops=%d simulated=%s" % [binary_packets, impaired_drops, impaired])
 	print("NetPotatoProbe: PASS loopback ", "host" if host_side else "guest", "; pistol 18 -> 6 -> removed, duplicate packets ignored; not Steam")
 	quit(0)
 
@@ -520,9 +531,32 @@ func test_wave_shop(session: Node, peer_id: int, arena: Node, previous: Node, ru
 
 
 func exchange_packets(session: Node, peer_id: int) -> void:
+	var now := OS.get_ticks_msec()
+	for index in range(delayed_motion.size() - 1, -1, -1):
+		if delayed_motion[index].due <= now:
+			assert(channel.put_packet(delayed_motion[index].data) == OK)
+			delayed_motion.remove(index)
 	for packet in session.steam.sent_packets:
 		assert(packet.peer_id == peer_id)
-		var outgoing: String = session.BattleBackend.unpack(packet.data).get_string_from_utf8()
+		var raw: PoolByteArray = session.BattleBackend.unpack(packet.data)
+		var outgoing: String = session._packet_text(session.local_player_id(), raw)
+		var prefix_size: int = (str(session.lobby_id) + ":").to_utf8().size()
+		if raw.size() > prefix_size and raw[prefix_size] == session.NativeMotionCodec.MARKER:
+			binary_packets += 1
+			if not dropped_motion:
+				dropped_motion = true
+				impaired_drops += 1
+				print("NetPotatoProbe: skipped replaceable native binary frame")
+				continue
+			if impaired:
+				motion_number += 1
+				if motion_number % 7 == 0:
+					impaired_drops += 1
+					continue
+				delayed_motion.append({"due": now + (120 if motion_number % 3 == 0 else 40), "data": packet.data})
+				if motion_number % 5 == 0:
+					delayed_motion.append({"due": now + 160, "data": packet.data})
+				continue
 		if packet.data[0] == session.BattleBackend.MARKER:
 			assert(host_side and EnemyStream.PACKET in outgoing)
 			managed_packets += 1
@@ -542,24 +576,28 @@ func exchange_packets(session: Node, peer_id: int) -> void:
 	session.steam.sent_packets.clear()
 	while channel.get_available_packet_count() > 0:
 		var data := channel.get_packet()
-		var text: String = session.BattleBackend.unpack(data).get_string_from_utf8()
+		if data == "done".to_utf8():
+			peer_done = true
+			continue
+		if host_side and data == "removed".to_utf8():
+			confirmed = true
+			break
+		if host_side and data == "bullet observed".to_utf8():
+			bullet_confirmed = true
+			break
+		if not host_side and data == "death observed".to_utf8():
+			death_seen = true
+			break
+		var text: String = session._packet_text(peer_id, data)
+		var raw: PoolByteArray = session.BattleBackend.unpack(data)
+		var prefix_size: int = (str(session.lobby_id) + ":").to_utf8().size()
+		if raw.size() > prefix_size and raw[prefix_size] == session.NativeMotionCodec.MARKER:
+			binary_packets += 1
 		if data[0] == session.BattleBackend.MARKER:
 			assert(not host_side and EnemyStream.PACKET in text)
 			managed_packets += 1
 		if ignore_receipt and session.ShopBarrier.RESPONSE in text and not session.shop_barrier.saved.empty():
 			continue
-		if text == "done":
-			peer_done = true
-			continue
-		if host_side and text == "removed":
-			confirmed = true
-			break
-		if host_side and text == "bullet observed":
-			bullet_confirmed = true
-			break
-		if not host_side and text == "death observed":
-			death_seen = true
-			break
 		if host_side and PlayerStream.PACKET in text and not JSON.parse(text.substr(text.find(":") + 1)).result.alive:
 			death_seen = true
 		var incoming := {"remote_steam_id": peer_id, "data": data}

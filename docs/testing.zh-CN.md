@@ -217,6 +217,8 @@ Mod 不把密钥原文写入磁盘、日志、大厅元数据或 P2P 消息，�
 
 开发运行器禁用 Mod 后运行 `verification/sync_timing_tests.gd`，模拟两端时钟相差 50 秒、30/60/144 FPS 下的抖动校正、七名来宾同时受击、瞬时接触、重复和过期包。无需磁盘存档或 Steam 账号。
 
+`native_motion_codec_tests.gd` 校验协议 v1 二进制快照编码、字段往返、未知版本拒绝和无效包拒绝。运行：`--no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/native_motion_codec_tests.gd`。该测试不测物理网络带宽或端到端延迟。
+
 完整原版场景验证使用开发运行时，先运行 `verification/native_wave_tests.gd`（禁用 Mod）。成功标记为 `PASS full Main, solo HUD, native spawns, remote poses and timeout teardown; simulated transport`：实际加载 `main.tscn` 并设为当前场景，确认单个本地角色、单人 HUD、主机真实刷怪、来宾不重复刷怪、队友位置显示与过期清理，以及超时退出恢复原场景。还检查来宾镜像使用网络出生序号而非主机 `instance_id`，并接收带主机单调时钟时间戳的帧。该测试证明的是模拟传输下的主机权威边界，不证明不同帧率下的确定性模拟、真实网络延迟表现或原版战斗无缝迁移。另验证七个远端位置的序号和超时互不干扰。引擎退出时可能报告资源尚未释放。
 
 `native_wave_tests.gd` 在同一主机模拟两个来宾，检查移动帧分别发出 12/4 次、可靠事件均发出 12 次。`PASS native packet loss` 检查原版战斗的首帧、第 11 帧刷新、超出 1,200 字节的帧及受击、材料、消耗品事件都使用可靠发送。模拟移动帧先于受击事件抵达、重复受击、连续丢失移动帧及发送失败。来宾必须拒绝跳过事件的结算，但可在缺少第 12 帧时完成结算，之后迟到的子弹不得重新出现。

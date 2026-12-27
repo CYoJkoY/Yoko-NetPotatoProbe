@@ -67,7 +67,7 @@ jobs:
           prefix=mods-unpacked/Yoko-NetPotatoProbe
           unzip -p "$ZIP" "$prefix/manifest.json" | cmp - ../manifest.json
           unzip -Z1 "$ZIP" | sort > "$RUNNER_TEMP/packaged"
-          git -C .. ls-files manifest.json mod_main.gd steam_api_inventory.gd README.md \
+          git -C .. ls-files manifest.json mod_main.gd steam_api_inventory.gd README.md docs/testing.md docs/testing.zh-CN.md \
             extensions run session ui verification/{private_lobby_spike,room_evidence,steam_client_probe,steam_tree_smoke}.gd \
             | sed "s|^|$prefix/|" | sort | diff -u - "$RUNNER_TEMP/packaged"
 
@@ -95,6 +95,16 @@ jobs:
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
           persist-credentials: false
+      - name: Check verification script syntax
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($script in Get-ChildItem verification -Filter *.ps1) {
+            $tokens = $null
+            $parseErrors = $null
+            $null = [Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$tokens, [ref]$parseErrors)
+            if ($parseErrors.Count -gt 0) { throw ($parseErrors | Out-String) }
+          }
       - name: Compile and exercise local packet exchange
         shell: pwsh
         run: |

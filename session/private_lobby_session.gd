@@ -22,6 +22,8 @@ const RouteObservation = preload("route_observation.gd")
 const PracticeRoute = preload("practice_route.gd")
 const LanTransport = preload("lan_transport.gd")
 const BattleBackend = preload("battle_backend.gd")
+const NativeMotionCodec = preload("../run/native_motion_codec.gd")
+const NativeMotionInterest = preload("../run/native_motion_interest.gd")
 const CheckpointExchange = preload("../run/checkpoint_exchange.gd")
 const RosterRecovery = preload("../run/roster_recovery.gd")
 const LiveWave = preload("../run/live_wave.gd")
@@ -74,6 +76,7 @@ var _attempted_run := ""
 var _battle_backend: Reference
 var _managed_requested := OS.get_cmdline_args().has(BattleBackend.FLAG)
 var _backend_epoch := -1
+var _motion_interest := NativeMotionInterest.new()
 
 
 # azskills-layout
@@ -664,6 +667,7 @@ func close_enemy_stream(expected: Reference = null) -> void:
 		checkpoints.player_stream = null
 		checkpoints.enemy_stream.close()
 		checkpoints.enemy_stream = null
+		_motion_interest = NativeMotionInterest.new()
 		checkpoints.invalidate_query()
 
 
@@ -726,11 +730,22 @@ func _poll_enemies(now: int) -> void:
 	elif _battle_backend != null:
 		_close_backend()
 	if not frame.empty():
-		var bytes := (str(lobby_id) + ":" + JSON.print(checkpoints.enemy_stream.wire_frame(frame))).to_utf8()
+		var message: Dictionary = checkpoints.enemy_stream.wire_frame(frame)
 		var motion := NativeEnemyStream.replaceable(frame)
-		var queued: bool = motion and _battle_backend != null and _battle_backend.submit(bytes)
-		if not queued and not _broadcast_frame(bytes, motion, now):
-			return
+		_motion_interest.observe(frame.bullets, now)
+		if motion and players != null and _battle_backend == null:
+			for peer_id in checkpoints.peers:
+				var probe: Reference = peer_states[peer_id].probe
+				if not probe.allow_motion(now):
+					continue
+				var selected: Dictionary = _motion_interest.for_recipient(message, players.poses.get(peer_id, {}), now)
+				var packet: PoolByteArray = _native_frame_bytes(selected, true)
+				probe.motion_result(_send_bytes(peer_id, packet, P2P_SEND_UNRELIABLE_NO_DELAY), now)
+		else:
+			var bytes: PoolByteArray = _native_frame_bytes(message, motion)
+			var queued: bool = motion and _battle_backend != null and _battle_backend.submit(bytes)
+			if not queued and not _broadcast_frame(bytes, motion, now):
+				return
 	if players != null and not checkpoints.enemy_stream.epoch().empty():
 		var pose: Dictionary = players.sample(now)
 		if not pose.empty():
@@ -738,6 +753,12 @@ func _poll_enemies(now: int) -> void:
 			var pose_payload := JSON.print(pose)
 			for peer_id in checkpoints.peers:
 				send_payload(peer_id, pose_payload, P2P_SEND_UNRELIABLE_NO_DELAY)
+
+
+func _native_frame_bytes(message: Dictionary, motion: bool) -> PoolByteArray:
+	var encoded: PoolByteArray = NativeMotionCodec.encode(message) if motion else PoolByteArray()
+	var bytes: PoolByteArray = encoded if not encoded.empty() else JSON.print(message).to_utf8()
+	return (str(lobby_id) + ":").to_utf8() + bytes
 
 
 func bind_online_shop(shop: Control, now: int) -> bool:
@@ -861,13 +882,29 @@ func shutdown() -> void:
 
 
 func _packet_text(peer_id: int, bytes: PoolByteArray) -> String:
+	var message := _packet_message(peer_id, bytes)
+	return "" if message.empty() else str(lobby_id) + ":" + JSON.print(message)
+
+
+func _packet_message(peer_id: int, bytes: PoolByteArray) -> Dictionary:
 	if not bytes.empty() and bytes[0] == BattleBackend.MARKER:
 		var native_host: bool = checkpoints != null and checkpoints.enemy_stream != null and peer_id == checkpoints.enemy_stream.host
 		var practice_host: bool = live != null and str(peer_id) == live.host
 		if not (native_host or practice_host) or not peer_id in compatible_peers():
-			return ""
+			return {}
 		bytes = BattleBackend.unpack(bytes)
-	return bytes.get_string_from_utf8()
+	var prefix := (str(lobby_id) + ":").to_utf8()
+	if bytes.size() <= prefix.size():
+		return {}
+	for index in range(prefix.size()):
+		if bytes[index] != prefix[index]:
+			return {}
+	var body := bytes.subarray(prefix.size(), bytes.size() - 1)
+	if not body.empty() and body[0] == NativeMotionCodec.MARKER:
+		var message = NativeMotionCodec.decode(body)
+		return message if message is Dictionary else {}
+	var parsed := JSON.parse(body.get_string_from_utf8())
+	return parsed.result if parsed.error == OK and parsed.result is Dictionary else {}
 
 
 func _read_packets(now: int, realtime: bool = false) -> void:
@@ -875,10 +912,9 @@ func _read_packets(now: int, realtime: bool = false) -> void:
 		for packet in lan.incoming:
 			if lobby_id <= 0 or not _is_lobby_member(packet.sender) or _blocked(packet.sender):
 				continue
-			var prefix := str(lobby_id) + ":"
-			var text := _packet_text(packet.sender, packet.data)
-			if text.begins_with(prefix):
-				_handle_payload(packet.sender, text.substr(prefix.length()), now, OS.get_ticks_msec() if realtime else -1)
+			var message := _packet_message(packet.sender, packet.data)
+			if not message.empty():
+				_handle_message(packet.sender, message, now, OS.get_ticks_msec() if realtime else -1)
 		lan.incoming.clear()
 		return
 	for _packet_index in range(32):
@@ -895,18 +931,20 @@ func _read_packets(now: int, realtime: bool = false) -> void:
 		if packet_size > P2P_PACKET_LIMIT or not _is_lobby_member(peer_id) or _blocked(peer_id):
 			continue
 		var payload: PoolByteArray = packet.get("data", PoolByteArray())
-		var prefix := str(lobby_id) + ":"
-		var text := _packet_text(peer_id, payload)
-		if text.begins_with(prefix):
-			_handle_payload(peer_id, text.substr(prefix.length()), now, received_at)
+		var message := _packet_message(peer_id, payload)
+		if not message.empty():
+			_handle_message(peer_id, message, now, received_at)
 
 
 func _handle_payload(peer_id: int, payload: String, now: int = 0, received_at: int = -1) -> void:
-	var state := _peer_state(peer_id)
 	var parsed := JSON.parse(payload)
 	if parsed.error != OK or not parsed.result is Dictionary:
 		return
-	var message: Dictionary = parsed.result
+	_handle_message(peer_id, parsed.result, now, received_at)
+
+
+func _handle_message(peer_id: int, message: Dictionary, now: int = 0, received_at: int = -1) -> void:
+	var state := _peer_state(peer_id)
 	if message.get("type") == RosterRecovery.PACKET:
 		if roster_recovery != null and roster_recovery.target == checkpoints and _checkpoint_roster_valid():
 			var reply: String = roster_recovery.receive(peer_id, message, now)
@@ -969,7 +1007,7 @@ func _handle_payload(peer_id: int, payload: String, now: int = 0, received_at: i
 	if message.get("type", "") == "compatibility_offer":
 		if not RoomKey.valid(message.get("challenge")):
 			return
-		var evaluation := CompatibilityHandshake.evaluate_offer(payload, local_manifest)
+		var evaluation := CompatibilityHandshake.evaluate_offer(JSON.print(message), local_manifest)
 		var proof := RoomKey.proof(_room_key, lobby_id, local_player_id(), peer_id, message.challenge, evaluation.accepted)
 		if proof.empty():
 			return
@@ -990,7 +1028,7 @@ func _handle_payload(peer_id: int, payload: String, now: int = 0, received_at: i
 		if not evaluation.accepted:
 			_reject_peer(peer_id)
 	elif message.get("type", "") == "compatibility_decision":
-		var decision := CompatibilityHandshake.read_decision(payload)
+		var decision := CompatibilityHandshake.read_decision(JSON.print(message))
 		if not decision.valid:
 			return
 		var expected := RoomKey.proof(_room_key, lobby_id, peer_id, local_player_id(), state.challenge, decision.accepted)
