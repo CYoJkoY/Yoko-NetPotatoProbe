@@ -2,6 +2,7 @@ extends SceneTree
 
 const LanTransport = preload("../session/lan_transport.gd")
 const Manifest = preload("../session/compatibility_manifest.gd")
+const Discovery = preload("../session/lan_discovery.gd")
 
 
 func _init() -> void:
@@ -21,19 +22,35 @@ func run() -> void:
 	assert(host.open("", 10000000000000001, secret, manifest))
 	secret = LanTransport.RoomKey.generate()
 	assert(host.rotate_key(secret))
-	assert(guest.open("127.0.0.1", 10000000000000002, secret, manifest))
+	var responder := Discovery.new()
+	var seeker := Discovery.new()
+	assert(responder.open(secret, false, 0, true))
+	var invalid := LanTransport.RoomKey.generate()
+	assert(seeker.open(invalid, true, 0, true))
+	for stamp in range(0, Discovery.TIMEOUT_MS + 1, 40):
+		assert(seeker.poll(invalid, stamp).empty())
+		responder.poll(secret, stamp)
+	assert(seeker._remaining == 0 and not seeker.error.empty())
+	assert(seeker.open(secret, true, 0, true))
+	assert(not secret in seeker._query.get_string_from_ascii())
+	assert(seeker._query.get_string_from_ascii() != seeker._expected)
+	var address := ""
+	for stamp in range(Discovery.TIMEOUT_MS, Discovery.TIMEOUT_MS * 2, 40):
+		address = seeker.poll(secret, stamp - Discovery.TIMEOUT_MS)
+		responder.poll(secret, stamp)
+		if not address.empty():
+			break
+		OS.delay_msec(2)
+	assert(address == "127.0.0.1")
+	seeker.close()
+	responder.close()
+	assert(guest.open(address, 10000000000000002, secret, manifest))
 	var deadline := OS.get_ticks_msec() + 5000
-	while OS.get_ticks_msec() < deadline and guest.error.empty():
-		host.poll(OS.get_ticks_msec())
-		guest.poll(OS.get_ticks_msec())
-		OS.delay_msec(5)
-	assert(guest.error.empty())
-	deadline = OS.get_ticks_msec() + 5000
 	while OS.get_ticks_msec() < deadline and (host.members.size() != 2 or guest.members.size() != 2):
 		host.poll(OS.get_ticks_msec())
 		guest.poll(OS.get_ticks_msec())
 		OS.delay_msec(5)
-	assert(host.members.size() == 2 and guest.members.size() == 2)
+	assert(guest.error.empty() and host.members.size() == 2 and guest.members.size() == 2)
 	assert(not guest.rotate_key(secret) and not host.rotate_key(LanTransport.RoomKey.generate()))
 	var message := "lan-payload".to_utf8()
 	assert(guest.send(host.local_id, message, true))

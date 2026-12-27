@@ -86,8 +86,9 @@ func netp_probe_report_steam_api() -> void:
 		ModLoaderLog.warning("Steam lobby unavailable; enabling private LAN sessions.", LOG_NAME)
 		_lobby_session.queue_free()
 		_lobby_session = _lan_session
+	else:
+		ModLoaderLog.info("Private Steam lobby adapter ready. Select Online Co-op on the main menu.", LOG_NAME)
 	emit_signal("netp_session_changed", true)
-	ModLoaderLog.info("Private Steam lobby adapter ready. Select Online Co-op on the main menu.", LOG_NAME)
 
 
 # ══════════════════════════════════════════ Signals ══════════════════════════════════════════ #

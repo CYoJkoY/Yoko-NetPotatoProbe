@@ -4,7 +4,14 @@ An experimental Brotato online-co-op research Mod. It provides a **private Steam
 
 [Download the release](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/releases/latest) · [Build history](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/actions/workflows/release.yml) · [Report a problem](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/issues)
 
-**One download for every player.** Use `NetPotatoProbe-<version>-bundled.zip` for both hosts and guests. It includes the optional Windows compression worker. The `.zip.sha256` file verifies the download. [Steam setup](#1-verify-and-extract-the-release) includes an opt-in switch for the host.
+## Start a private game
+
+1. **Everyone:** Install the same trusted `NetPotatoProbe-<version>-bundled.zip` in Mod Loader's `mods` folder and enable it. Keep the ZIP intact, with only one version installed. Use matching game builds, DLC and enabled Mods. Restore your normal launch options if you previously used the isolated test script. No NetPotato launch options or separate EXE download are needed.
+2. **Host:** Open **Online Co-op** from the main menu. After the Mod scan, choose **Steam** for Internet play or **LAN** for a trusted local network. Create a private room, select **Copy private invitation code** and send it privately.
+3. **Guest:** Copy the entire code, open **Online Co-op** and select **Join from clipboard**. The code selects the transport. You can also paste into the invitation field. Do not enter a separate IP address, room number or Steam ID.
+4. **Host:** Wait for mutual verification and a latency reading, then select **Start Practice**. For an unfinished session, see [recovery](#resume-after-everyone-exits).
+
+Steam handles Internet routing, including direct or relay connections where available. The Mod never lists public rooms, runs its own Internet discovery service or forwards ports. A Steam code requests entry into a private lobby; Steam can still require a platform invitation. The owner can invite the guest's SteamID64 and the guest can retry the code. Non-friend admission still needs a two-PC test.
 
 Online co-op remains experimental. The Steam path currently opens a private lobby and a short practice arena. It does not yet provide the complete Brotato character-selection flow, every vanilla shop path, or a real Steam validation of all eight seats. The lobby controls are currently in Chinese; the instructions below identify them by position and purpose.
 
@@ -24,7 +31,7 @@ The table below distinguishes observed results from planned or unverified behavi
 | Private lobby creation, eight-seat limit, metadata readback and leaving the room | One Steam client running Brotato 1.2.0.8, Mod Loader 6.3.0 and GodotSteam 3.31 |
 | Private LAN compatibility handshake, independent host/guest practice simulation, RTT probe, guest departure and host port reuse | Two Godot development processes on one machine using `127.0.0.1`; not a physical-LAN test |
 | Compatibility checks, movement, host handover and checkpoint recovery | Local simulations with up to eight participants |
-| Path selection and fallback after UDP disconnect | ENet loopback against simulated Steam with injected delay |
+| Separate path comparison experiment (not enabled in play) | ENet loopback against simulated Steam with injected delay |
 | Disk recovery with a different coordinator, delayed receipts and a failed write | Two and eight simulated players, separate write and restart processes |
 | Native combat, individual shops after waves 1 and 2, and entry into wave 3 | Two development processes on one machine, with game saving disabled |
 | Isolation of vanilla progress and run data during native tests | Development runtime with Mod Loader extensions enabled |
@@ -33,15 +40,11 @@ Non-friend invitation delivery, cross-machine P2P traffic, route comparison, rea
 
 ## Private LAN mode (experimental)
 
-The lobby offers a separate LAN transport when its socket can be opened. After creating a room, the owner can copy one private invitation code; a guest pastes it and selects **Join invitation**. The code carries the private IPv4 endpoint and room secret, so anyone who receives it can attempt to join while the room is open. LAN is limited to RFC1918 IPv4 addresses and UDP port `27462`. It is not publicly listed and does not use broadcast discovery. The same compatibility manifest check runs before a guest is admitted. A joining client must use the same game, loader, DLC, enabled content and Mod files. Manual address/key entry remains available as a fallback.
+New LAN codes carry a secret, not a host address. Copying a code opens the host's discovery listener. Only joining with a LAN invitation triggers a guest search: up to four limited broadcasts on UDP `27463` over three seconds. These contain a random challenge and a keyed proof, not the key, roster or room name. A matching host replies directly. Other devices on the link can still observe discovery traffic. A verified private IPv4 reply starts ENet on UDP `27462` and a separate membership and compatibility check. Steam invitations never start LAN discovery.
 
 LAN uses a host-relayed ENet star topology. It has no Internet NAT traversal, no seamless LAN host migration, and no encryption of gameplay packets. The room key is challenge-checked but must be shared privately; this handshake is not a substitute for transport encryption. Windows Firewall, Wi-Fi client isolation, VLAN routing and multiple network adapters can prevent connections. The host must remain online for the LAN session. The LAN identity is local to the installation, not an authenticated Steam identity.
 
-### Compare a LAN path during Steam practice (opt-in)
-
-For two players on the **same trusted LAN**, the owner can launch Brotato with `--netpotato-practice-lan=host` and the guest with `--netpotato-practice-lan=192.168.1.10` (replace the address with the owner's private IPv4 address). Join the same private **Steam** room and start practice after both compatibility checks pass. Remove both launch options to disable the experiment. Do not forward UDP ports to the Internet.
-
-Steam still carries room management, confirmations and recovery. Each peer independently compares recent RTT, jitter and probe timeouts. A 12 ms score margin avoids switching on small fluctuations. Only replaceable two-player practice traffic up to 1,100 bytes can use the extra LAN connection. A failed or stale candidate falls back to Steam. LAN privacy limitations still apply. This does not force Steam to use a relay or perform NAT hole punching. Loopback tests do not establish performance on a physical LAN.
+If discovery times out, confirm both PCs share the same broadcast domain and permit Brotato on the private network, or create a new Steam room and send its code. There is no automatic Internet fallback from a private LAN invitation. Never forward these ports to the Internet.
 
 ## Battle updates (protocol 8)
 
@@ -65,14 +68,9 @@ Guests ignore updates with a missing or stale anchor. Losing one motion packet d
 
 ## Optional Windows snapshot compression
 
-Use the ZIP alone for normal play. Version 0.4.35 retains protocol 8 and adds native motion envelope v1; all players need the same ZIP, but only the combat host needs the optional worker. It compresses replaceable practice and native enemy motion packets of at least 320 bytes. Each response combines its size and payload in one socket write. Inputs, recovery writes, shop transactions and reliable combat events stay on the original path. The optional Steam/LAN route comparison takes precedence over compression. Small packets can cost less to send directly than to pass through another process; the worker does not guarantee faster frames.
+On Windows the combat host automatically tries the bundled .NET Framework 4.7.2 worker for replaceable snapshots of at least 320 bytes. Inputs, reliable events, shop transactions and saves do not pass through it. No manual extraction is needed. To opt out, use `--netpotato-no-worker`.
 
-The ZIP includes `worker/NetPotato.Battle.exe` and its `.sha256` inside `mods-unpacked/Yoko-NetPotatoProbe/`. Windows needs a real file to start the process; mounting a ZIP alone cannot launch it. Use Windows with .NET Framework 4.7.2 or later. Do not double-click the EXE.
-
-- **Isolated Steam setup:** set `$enableWorker = $true` in the [setup block](#1-verify-and-extract-the-release) on the host. It verifies the bundled worker, copies it beside the ZIP and prints the required launch options.
-- **Normal Mod Loader installation:** verify the ZIP, then extract the bundled worker and its checksum. Compare `Get-FileHash .\NetPotato.Battle.exe -Algorithm SHA256` with the bundled checksum. Copy the verified EXE to `%APPDATA%\Brotato\Yoko-NetPotatoProbe` and append `--netpotato-managed-battle --netpotato-worker-sha256=<64 hex digits>` using that digest.
-
-Start practice and check `%APPDATA%\Brotato\logs\godot.log` for `managed battle connected`. Remove both worker options to disable compression. Previously downloaded, matching v0.4.35 files still work with their original checksums. When switching to the bundle, use a fresh folder and its new ZIP checksum on every PC.
+The build embeds the tested worker's SHA-256 in the packaged adapter. The adapter verifies `worker/NetPotato.Battle.exe`, caches a digest-named copy under `user://NetPotatoProbe/worker` and checks it again before starting it. This detects mismatches, not a malicious replacement of the entire Mod. Only install trusted releases; compare the ZIP with the release checksum if in doubt. Source checkouts do not automatically start an unpinned worker.
 
 The host sends snapshots to one local process over a loopback socket. A missing executable, wrong digest, failed handshake, disconnect or late reply falls back to ordinary packets. The game polls for replies with a 50 ms deadline. Leaving closes the socket. The worker also exits after 30 seconds without a request. No worker runs for solo play or local co-op.
 
@@ -84,21 +82,13 @@ The open-source [BrotatoOnline](https://github.com/xx666zz/BrotatoOnline) is a s
 
 With NetPotatoProbe enabled in Mod Loader, launch Brotato with your normal launch options. Select **Online Co-op** just below **Start** with the mouse or the menu's usual confirm action. The button opens a private lobby panel and scans the active mods. It does not create a room. Steam networking selects the private Steam path; without Steam, the panel can use private LAN when ENet is available. No function key is reserved.
 
-Use the same game, DLC, mod versions and content on both PCs. Once the scan finishes, skip to [Invite a player](#3-invite-a-player). The isolated test below is an alternative, not a prerequisite.
+Once the scan finishes, follow [Start a private game](#start-a-private-game). The isolated test below is for developers only.
 
 ### Compatibility with custom menus
 
 The button follows the Start control rather than a fixed screen position. The main menu extension also tries Options and Quit if Start is unavailable. It does not copy another button's callbacks, change its focus links or forward menu clicks between PCs. The lobby will not open over an existing modal.
 
 Mods replacing the main menu can call `netp_mount_online_button(menu, anchor)` on `/root/ModLoader/Yoko-NetPotatoProbe` after their title screen becomes the current scene. Pass the menu control and an existing button inside a box or grid container. The call returns the existing or new button, or `null` for an unsupported layout. A replacement title scene must inherit `TitleScreen` or use the path registered in `MenuData.title_screen_scene`. Custom gameplay interactions still need separate multiplayer testing; matching manifests alone do not synchronize them.
-
-### Start a private LAN session
-
-1. Select **LAN · Private LAN**, choose **Create LAN Room**, then copy the private invitation and share it privately.
-2. The guest selects LAN and joins from the clipboard. Both sides wait for compatibility and RTT checks. Manual address and key entry are optional.
-3. The host chooses **Start Practice**. The host must stay connected. The same private key is required to join; there is no public browser or LAN broadcast discovery.
-
-This path has only been exercised with two local development processes on loopback. Before relying on it across PCs, test firewall rules and the actual LAN topology; do not assume that a successful loopback test proves physical-LAN reachability.
 
 ### Read connection quality
 
@@ -119,7 +109,7 @@ The host sees **Local** rather than a fabricated `0 ms`. Changing Steam routes c
 
 The icons share a Magpie-generated source glyph for consistent outlines and geometry. To rebuild the five-state atlas, install Pillow in your development environment and run `python verification/build_signal_icons.py`. This is an artwork build step only; players do not need Python or Pillow.
 
-## Isolated Steam test
+## Isolated Steam test (developers only)
 
 Use two PCs first. Each needs an online Steam account that owns Brotato, the same game build, matching DLC and enabled content, and the **same release ZIP**. To test non-friend invitations, use accounts that are not Steam friends. You do not need to install a separate Steam library, subscribe to a Workshop item or edit the game directory.
 
@@ -130,8 +120,7 @@ On each PC, open [Releases](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/relea
 Run this in PowerShell. It checks the archive before extracting any launch script and prints a single line for Steam:
 
 ```powershell
-$enableWorker = $false
-$version = Read-Host 'Downloaded version without the v prefix (for example, 0.4.35)'
+$version = Read-Host 'Downloaded version without the v prefix (for example, 0.4.36)'
 $zip = "C:\Tests\NetPotatoProbe-$version-bundled.zip"
 $expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw -ErrorAction Stop) -split '\s+')[0]
 $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256 -ErrorAction Stop).Hash
@@ -140,15 +129,6 @@ $folder = $zip -replace '\.zip$', ''
 Expand-Archive -LiteralPath $zip -DestinationPath $folder -ErrorAction Stop
 $mod = Join-Path $folder 'mods-unpacked\Yoko-NetPotatoProbe'
 $options = "--disable-mods -s `"$mod\verification\steam_tree_smoke.gd`" `"--netpotato-zip=$zip`" --netpotato-sha256=$actual --netpotato-lobby"
-if ($enableWorker) {
-    $worker = Join-Path $mod 'worker\NetPotato.Battle.exe'
-    $digest = (Get-FileHash -LiteralPath $worker -Algorithm SHA256 -ErrorAction Stop).Hash
-    if ((Get-Content -LiteralPath "$worker.sha256" -Raw -ErrorAction Stop).Trim() -ne "$digest  NetPotato.Battle.exe") { throw 'Worker checksum mismatch' }
-    $target = Join-Path (Split-Path $zip) 'NetPotato.Battle.exe'
-    if (-not (Test-Path -LiteralPath $target)) { [IO.File]::Copy($worker, $target, $false) }
-    if ((Get-FileHash -LiteralPath $target -Algorithm SHA256 -ErrorAction Stop).Hash -ne $digest) { throw 'Different worker exists. Use a fresh folder.' }
-    $options += " --netpotato-managed-battle --netpotato-worker-sha256=$digest"
-}
 $options
 ```
 
@@ -165,8 +145,8 @@ This isolated launch disables other mods. It tests the packaged mod and the game
 Before joining, the action row shows room creation and invitation controls. The owner can share a single invitation code rather than exchanging SteamID64 and a separate room key. The code identifies the private lobby and carries its room key; it does not make the room public.
 
 1. **Owner:** Select **Create**, then select **Copy private invitation code** and send the clipboard contents privately.
-2. **Guest:** Paste the code into the invitation field or leave it empty and select **Join from clipboard**. Steam lobby metadata and the room key are checked before joining; LAN codes connect to the encoded private IPv4 endpoint.
-3. **Both:** Wait for mutual compatibility verification and a round-trip reading for the other player. Repeat with each guest before starting. Manual SteamID64/key fields and the platform invitation button remain available as fallbacks.
+2. **Guest:** Paste the code into the invitation field or leave it empty and select **Join from clipboard**. Steam lobby metadata and the room key are checked before joining.
+3. **Both:** Wait for mutual compatibility verification and a round-trip reading for the other player. Repeat with each guest before starting.
 
 Invitation codes use a versioned `NP1.` representation, expire after 24 hours, and are **encoded, not encrypted**. Treat a code like a bearer credential: anyone who receives it can try to join that room while it remains valid and the room is open. The code is not stored by the Mod, and parsing clears its input field after use. The Mod does not write the plain key to logs, checkpoints or lobby metadata. Avoid sharing screenshots of the code or unredacted logs. Closing the room invalidates its room-bound key; copy a fresh code for each new room.
 
@@ -187,7 +167,7 @@ After everyone passes verification, the owner can use the next two buttons after
 
 If the host leaves the Steam lobby, the owner selects a remaining original player to take over. Clients exchange in-memory snapshots and agree on a starting frame before play resumes. Expect a pause. If the latest frames conflict or a required peer does not reply, the session waits rather than guessing. A temporary P2P outage alone does not trigger a transfer.
 
-To bring the original owner back, have them wait for the current owner's ID and current key, then invite them again. Once verified, they can regain room management without moving the simulation back. Do not remove the original owner to test this path: have them leave voluntarily.
+To bring the original Steam owner back, send a fresh code from the current owner. Once verified, they can regain room management without moving the simulation back. Do not remove the original owner to test this path: have them leave voluntarily.
 
 ### Resume after everyone exits
 
@@ -199,7 +179,7 @@ Practice data lives in `user://Yoko-NetPotatoProbe/practice`, separately from va
 
 ## Compatibility and network behavior
 
-Version 0.4.35 retains protocol 8 for independent motion deltas and adds native motion envelope v1. All players need the same build, even when the protocol number matches. Finish any interrupted run on the original build before upgrading.
+Version 0.4.36 retains protocol 8 and native motion envelope v1. All players need the same build, even when the protocol number matches. Finish any interrupted run on the original build before upgrading. After the host acknowledges a stop, practice guests send idle input every 200 ms instead of every 50 ms. Movement resumes at normal cadence without waiting for the next heartbeat.
 
 - **Before joining:** The guest requests lobby metadata and checks the protocol, game, Mod Loader and compatibility digest. Missing, timed-out or incompatible data stops the join.
 - **After joining:** Peers compare DLC, enabled content, mod IDs, versions and file digests in both directions. The compatibility check hashes relative paths and file bytes for scripts, assemblies, scenes, resources, JSON and CFG files. Hidden entries and this mod's `verification/` directory are excluded. Even different line endings can matter. External settings and dynamically generated content are not exhaustively covered.
@@ -238,8 +218,8 @@ On Windows, check the newest log in `%APPDATA%\Brotato\logs` **before restarting
 
 | Symptom | Next check |
 | --- | --- |
-| The lobby does not open | Confirm Steam is online, both absolute paths exist, the script came from the verified archive and the printed line includes `--netpotato-lobby`. |
-| The guest keeps waiting | Check both SteamID64 values and repeat **Wait** before **Invite**. Record any invitation or metadata error on the guest. |
+| The lobby does not open | Confirm the Mod is enabled once, no old isolated test options remain and the menu scan completes. |
+| The guest keeps waiting | Check the host is still present, request a fresh code and note the error. For LAN check private-network firewall permissions; for Steam check lobby access. |
 | Verification fails | Compare game, DLC and content settings, then verify both ZIPs against the same checksum. For a normal Mod Loader start, compare all enabled mods. |
 | Latency is missing or expires | Wait for a fresh response. Probes run about every two seconds; six seconds without a response indicates a timeout. A path change invalidates the previous reading. |
 | Resume is unavailable | Confirm the original roster, local files and version match. Do not start a new practice while diagnosing a missing save. |
@@ -263,10 +243,10 @@ Run the following from the repository root with PowerShell 7 on Windows in a cle
 ```powershell
 ./verification/build_battle_worker.ps1
 ./verification/test_battle_worker.ps1
-./verification/build_test_package.ps1 -ReleaseTag v0.4.35
+./verification/build_test_package.ps1 -ReleaseTag v0.4.36
 ```
 
-The first two scripts compile and test the worker in `dist/`. The `.cs.txt` suffix keeps it out of the game's own C# project. The last script verifies the worker checksum and writes the bundled ZIP and its SHA-256 file to `dist/`. Omit `-ReleaseTag` for a local `Yoko-NetPotatoProbe-0.4.35-test.zip`. The package root is `mods-unpacked/Yoko-NetPotatoProbe/`. The build checks each file against its source and refuses to overwrite an existing output.
+The first two scripts compile and test the worker in `dist/`. The `.cs.txt` suffix keeps it out of the game's own C# project. The last script verifies the worker checksum and writes the bundled ZIP and its SHA-256 file to `dist/`. Omit `-ReleaseTag` for a local `Yoko-NetPotatoProbe-0.4.36-test.zip`. The package root is `mods-unpacked/Yoko-NetPotatoProbe/`. The build checks each file against its source or pinned adapter and refuses to overwrite an existing output.
 
 The [release workflow](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/blob/main/.github/workflows/release.yml) tests the Windows worker before packaging it. It checks the greeting, raw fallback, gzip round trips through 256 KiB and shutdown, then compares the archived worker and checksum with those tested. After a squash merge, push a new `vX.Y.Z` tag matching `manifest.json`. GitHub Actions publishes a normal release with only the bundled ZIP and its checksum. Manual dispatch takes an unpublished tag containing the bundled packaging scripts. CI does not run Brotato or connect to Steam.
 

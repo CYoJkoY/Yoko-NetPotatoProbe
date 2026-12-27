@@ -90,10 +90,7 @@ func rotate_key(secret: String) -> bool:
 
 func close() -> void:
 	if socket != null and socket.get_connection_status() != NetworkedMultiplayerPeer.CONNECTION_DISCONNECTED:
-		if owner != local_id and socket.get_connection_status() == NetworkedMultiplayerPeer.CONNECTION_CONNECTED:
-			socket.disconnect_peer(1, true)
-		else:
-			socket.close_connection(0)
+		socket.close_connection(0)
 	socket = null
 	_key = ""
 	_challenge = ""

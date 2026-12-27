@@ -1,12 +1,14 @@
 extends PopupPanel
 
 const LatencyIndicator = preload("latency_indicator.gd")
+const InvitationCode = preload("../session/invitation_code.gd")
 const MEMBER_FONT = preload("res://resources/fonts/actual/base/font_26.tres")
 
 const PHASES := {
 	"idle": "未连接 · 私人合作练习，不影响原版存档",
 	"waiting": "正在等待指定房主的邀请",
 	"creating": "正在创建私人房间",
+	"discovering": "正在同一局域网内查找受邀房间…",
 	"checking": "收到邀请，正在入房前核对版本和 Mod 清单",
 	"joining": "预检通过，正在加入 Steam 大厅",
 	"cancelling": "正在取消上次请求，请等待 Steam 返回",
@@ -25,6 +27,7 @@ var native_pending := false
 var native_hidden := false
 var native_return_pending := false
 var copied_digest := ""
+var clipboard_api = OS
 
 
 # ══════════════════════════════════════════ Extensions ══════════════════════════════════════════ #
@@ -108,20 +111,20 @@ func refresh() -> void:
 	layout.get_node("Actions/Practice").text = "房间管理" if in_arena else ("返回练习" if active_wave != null else "开始练习")
 	layout.get_node("Identity").text = ("本机 LAN 身份：%s" % state.local_id) if session.lan != null else ("我的 SteamID64：%s" % state.local_id)
 	layout.get_node("Actions/Create").visible = idle
-	layout.get_node("Actions/Wait").visible = idle
+	layout.get_node("Actions/Wait").visible = false
 	layout.get_node("Actions/JoinInvitation").visible = idle
-	layout.get_node("Actions/JoinInvitation").text = "从剪贴板加入"
+	layout.get_node("Actions/JoinInvitation").text = "从剪贴板加入" if layout.get_node("InvitationCode").text.empty() else "使用口令加入"
 	layout.get_node("InvitationCode").visible = idle
 	layout.get_node("InvitationCode").placeholder_text = "可粘贴到此处，也可点“从剪贴板加入”"
 	layout.get_node("CopyInvitation").visible = state.owner and not in_arena and (session.lan != null or not session.invitation_code().empty())
 	layout.get_node("CopyInvitation").text = "复制私人邀请口令"
 	layout.get_node("Actions/Invite").visible = state.owner and not in_arena and session.lan == null
 	layout.get_node("Actions/Remove").visible = state.owner and not in_arena
-	layout.get_node("Peer").visible = idle or (state.owner and not in_arena)
-	layout.get_node("Peer").placeholder_text = "房主私网 IPv4，清退时填成员 ID" if session.lan != null else "输入对方的 17 位 SteamID64"
+	layout.get_node("Peer").visible = state.owner and not in_arena
+	layout.get_node("Peer").placeholder_text = "清退时填成员 ID" if session.lan != null else "邀请或清退时填对方的 SteamID64"
 	layout.get_node("Actions/Wait").text = "连接 LAN 房间" if session.lan != null else "等待此人邀请"
 	layout.get_node("Actions/Create").text = "创建 LAN 房间" if session.lan != null else "创建私人房间"
-	layout.get_node("Key").visible = idle
+	layout.get_node("Key").visible = false
 	if not idle:
 		layout.get_node("Key").clear()
 	layout.get_node("OwnerKey").visible = state.owner and not in_arena
@@ -145,11 +148,17 @@ func refresh() -> void:
 		layout.get_node("Phase").text = PHASES[state.phase]
 		if session.lan != null:
 			layout.get_node("Phase").text = "正在连接并校验 LAN 房间" if state.phase == "joining" else PHASES[state.phase]
-			set_member_notice("LAN 房主：复制私人邀请口令后发给受邀玩家。\nLAN 来宾：粘贴口令并一键加入；仅允许 RFC1918 私网地址。")
+			set_member_notice("局域网房主：建房并复制口令。\n来宾：粘贴口令即可自动查找同一局域网内的房主。")
 		else:
-			set_member_notice("房主：创建后复制私人邀请口令。\n来宾：粘贴口令并一键加入；旧版手工字段仍可作为备用。")
+			set_member_notice("房主：互联网选 Steam，同一网络可选 LAN。建房后复制口令。\n来宾：直接粘贴口令加入，无需切换模式。")
 		return
-	clear_member_rows()
+	var rows := layout.get_node("Members")
+	if rows.get_child_count() > 0 and rows.get_child(0) is Label:
+		clear_member_rows()
+	while rows.get_child_count() > state.members.size():
+		var extra := rows.get_child(rows.get_child_count() - 1)
+		extra.free()
+	var index := 0
 	for member in state.members:
 		var role := "房主" if member.owner else "成员"
 		var result: String = "双向校验通过 · %s" % LatencyIndicator.ROUTES[member.route] if member.ready else "未通过双向校验"
@@ -157,16 +166,19 @@ func refresh() -> void:
 			result += " · 超时重试"
 		elif member.ready and member.rtt_ms < 0:
 			result += " · 换线测速" if member.quality.switching else " · 测速中"
-		var row := HBoxContainer.new()
-		layout.get_node("Members").add_child(row)
-		var identity := Label.new()
-		identity.add_font_override("font", MEMBER_FONT)
-		identity.text = "%s  %s   %s" % [role, member.id, result]
-		identity.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(identity)
-		var latency := LatencyIndicator.new()
-		row.add_child(latency)
-		latency.get_node("Milliseconds").add_font_override("font", MEMBER_FONT)
+		if index >= rows.get_child_count():
+			var new_row := HBoxContainer.new()
+			rows.add_child(new_row)
+			var identity := Label.new()
+			identity.add_font_override("font", MEMBER_FONT)
+			identity.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			new_row.add_child(identity)
+			new_row.add_child(LatencyIndicator.new())
+			new_row.get_child(1).get_node("Milliseconds").add_font_override("font", MEMBER_FONT)
+		var row := rows.get_child(index)
+		index += 1
+		row.get_child(0).text = "%s  %s   %s" % [role, member.id, result]
+		var latency := row.get_child(1)
 		latency.set_reading(member.rtt_ms, member.timeout, member.ready)
 		latency.set_quality(member.quality)
 		latency.hint_tooltip = "本机与该成员的往返延迟。" + latency.hint_tooltip
@@ -192,6 +204,9 @@ func clear_member_rows() -> void:
 
 
 func set_member_notice(text: String) -> void:
+	var rows := $Padding/Layout/Members
+	if rows.get_child_count() == 1 and rows.get_child(0) is Label and rows.get_child(0).text == text:
+		return
 	clear_member_rows()
 	var label := Label.new()
 	label.text = text
@@ -281,27 +296,26 @@ func on_mode_selected(index: int) -> void:
 func on_create_pressed() -> void:
 	$Padding/Layout/Notice.text = "" if session.create_private_room() else "暂时无法创建房间。"
 	if session.lan != null and session.is_room_owner():
-		var addresses := PoolStringArray()
-		for address in IP.get_local_addresses():
-			if session.LanTransport.private_address(address) and address != "127.0.0.1":
-				addresses.append(address)
-		$Padding/Layout/Notice.text = "LAN 地址：%s · UDP 27462。仅向受邀玩家分享地址与密钥。" % addresses.join(" / ")
+		$Padding/Layout/Notice.text = "请复制口令，私发给同一局域网内的玩家。"
 	refresh()
 
 
 func on_copy_invitation_pressed() -> void:
 	var code: String = session.invitation_code()
 	if code.empty():
-		$Padding/Layout/Notice.text = "没有可分享的 LAN 私网 IPv4 地址，或房间尚未准备好。请检查网络连接后重试。"
+		$Padding/Layout/Notice.text = "房间尚未就绪，或局域网发现端口 UDP 27463 不可用。"
 		return
-	OS.clipboard = code
+	clipboard_api.clipboard = code
+	if clipboard_api.clipboard != code:
+		$Padding/Layout/Notice.text = "剪贴板不可用，请稍后再试。"
+		return
 	copied_digest = code.sha256_text()
 	$Padding/Layout/Notice.text = "私人邀请口令已复制。口令是可转发的入房凭证，请只发送给受邀玩家。"
 
 
 func _clear_copied_invitation() -> void:
-	if not copied_digest.empty() and OS.clipboard.sha256_text() == copied_digest:
-		OS.clipboard = ""
+	if not copied_digest.empty() and clipboard_api.clipboard.sha256_text() == copied_digest:
+		clipboard_api.clipboard = ""
 	copied_digest = ""
 
 
@@ -319,13 +333,29 @@ func on_join_invitation_pressed() -> void:
 	var code: String = $Padding/Layout/InvitationCode.text.strip_edges()
 	var from_clipboard := code.empty()
 	if from_clipboard:
-		code = OS.clipboard.strip_edges()
-	var reason: String = session.join_invitation_code(code)
+		code = clipboard_api.clipboard.strip_edges()
+	var reason := _join_code(code)
 	$Padding/Layout/InvitationCode.clear()
 	$Padding/Layout/Notice.text = "" if reason.empty() else reason
-	if reason.empty() and from_clipboard and OS.clipboard.strip_edges() == code:
-		OS.clipboard = ""
+	if reason.empty() and from_clipboard and clipboard_api.clipboard.strip_edges() == code:
+		clipboard_api.clipboard = ""
 	refresh()
+
+
+func _join_code(code: String) -> String:
+	if scan != null or not scan_error.empty() or not session._idle_session():
+		return "请先完成 Mod 检查并退出当前房间。"
+	var invitation := InvitationCode.decode(code)
+	if invitation.empty():
+		return "口令无效或已过期，请房主重新复制。"
+	var local: bool = invitation.transport == InvitationCode.LAN
+	for index in range(sessions.size()):
+		if (sessions[index].lan != null) == local:
+			if sessions[index] != session:
+				on_mode_selected(index)
+				$Padding/Layout/Mode.select(index)
+			return session.join_invitation_code(code)
+	return "局域网功能不可用。" if local else "请登录 Steam 并重新启动游戏后加入。"
 
 
 func on_practice_pressed() -> void:

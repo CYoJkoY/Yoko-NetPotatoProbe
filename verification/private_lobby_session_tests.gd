@@ -379,6 +379,10 @@ func netp_test_invitation_codes() -> void:
 	assert(PrivateLobbySession.InvitationCode.decode(code, int(decoded.expires_at)).empty())
 	assert(PrivateLobbySession.InvitationCode.decode(code, int(decoded.expires_at) - PrivateLobbySession.InvitationCode.VALIDITY_SECONDS - 1).empty())
 	var lan_key := RoomKey.generate()
+	var exact := PrivateLobbySession.InvitationCode.steam(109775240000000001, decoded.owner, lan_key)
+	assert(PrivateLobbySession.InvitationCode.decode(exact).room == 109775240000000001)
+	var local := PrivateLobbySession.InvitationCode.local(lan_key)
+	assert(PrivateLobbySession.InvitationCode.decode(local).address.empty())
 	var lan_code := PrivateLobbySession.InvitationCode.lan("192.168.1.20", lan_key)
 	decoded = PrivateLobbySession.InvitationCode.decode(lan_code)
 	assert(decoded.transport == PrivateLobbySession.InvitationCode.LAN)
@@ -520,8 +524,23 @@ func netp_test_lobby_panel() -> void:
 	var session := PrivateLobbySession.new()
 	assert(session.initialize(steam, sample_manifest()))
 	var panel := LobbyPanel.instance()
-	panel.bind_session(session)
+	panel.clipboard_api = {"clipboard": ""}
+	var local := PrivateLobbySession.new()
+	assert(local.initialize_lan(sample_manifest(), peer_id))
+	panel.bind_session(session, null, local)
 	var layout := panel.get_node("Padding/Layout")
+	assert(not layout.get_node("Key").visible and not layout.get_node("Peer").visible)
+	layout.get_node("InvitationCode").text = PrivateLobbySession.InvitationCode.local(RoomKey.generate())
+	panel.on_join_invitation_pressed()
+	assert(panel.session == local and local.room_status().phase == "discovering")
+	assert(not local.create_private_room() and local.lan.socket == null)
+	local.leave_room()
+	assert(local._discovery.socket == null and local._room_key.empty())
+	layout.get_node("InvitationCode").text = PrivateLobbySession.InvitationCode.steam(700, peer_id, RoomKey.generate())
+	panel.on_join_invitation_pressed()
+	assert(panel.session == session and session.checking_lobby_id == 700 and local._discovery.socket == null)
+	session.leave_room()
+	panel.refresh()
 	assert(not layout.get_node("Native").visible)
 	assert(layout.get_node("Actions/Create").visible)
 	assert(not layout.get_node("Actions/Remove").visible)
@@ -543,18 +562,17 @@ func netp_test_lobby_panel() -> void:
 	panel.refresh()
 	assert(layout.get_node("Actions/Invite").visible)
 	assert(layout.get_node("CopyInvitation").visible)
-	var previous_clipboard := OS.clipboard
 	steam.members = [steam.local_id]
 	panel.on_copy_invitation_pressed()
 	panel.on_rotate_invitation_pressed()
-	assert(OS.clipboard.empty())
+	assert(panel.clipboard_api.clipboard.empty())
 	panel.on_copy_invitation_pressed()
-	OS.clipboard = "unrelated text"
+	panel.clipboard_api.clipboard = "unrelated text"
 	panel.on_rotate_invitation_pressed()
-	assert(OS.clipboard == "unrelated text")
+	assert(panel.clipboard_api.clipboard == "unrelated text")
 	steam.members.append(peer_id)
 	panel.on_copy_invitation_pressed()
-	var copied_code: String = OS.clipboard
+	var copied_code: String = panel.clipboard_api.clipboard
 	assert(PrivateLobbySession.InvitationCode.decode(copied_code).transport == PrivateLobbySession.InvitationCode.STEAM)
 	session.leave_room()
 	assert(session.room_status().phase == "idle")
@@ -571,10 +589,9 @@ func netp_test_lobby_panel() -> void:
 	session.leave_room()
 	steam.requested_room = 0
 	layout.get_node("InvitationCode").clear()
-	OS.clipboard = copied_code
+	panel.clipboard_api.clipboard = copied_code
 	panel.on_join_invitation_pressed()
-	assert(steam.requested_room == 700 and OS.clipboard.empty())
-	OS.clipboard = previous_clipboard
+	assert(steam.requested_room == 700 and panel.clipboard_api.clipboard.empty())
 	session.leave_room()
 	steam.requested_room = 0
 	steam.local_id = steam.owner_id
@@ -604,6 +621,7 @@ func netp_test_lobby_panel() -> void:
 	panel.on_remove_pressed()
 	assert(session.compatible_peers().empty())
 	panel.free()
+	local.free()
 	session.shutdown()
 	session.free()
 

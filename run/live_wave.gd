@@ -10,6 +10,7 @@ const KEY := "netpotato_wave_v1"
 const PACKET := "practice_v3"
 const STEP_MS := Prediction.STEP_MS
 const INPUT_TIMEOUT := 500
+const IDLE_HEARTBEAT_MS := 200
 const STALL_MS := 3000
 
 var rules := Wave.new()
@@ -37,6 +38,8 @@ var _next_step := 0
 var _next_send := 0
 var _last_frame := -1
 var _input_number := 0
+var _stopped_at_input := 0
+var _next_idle := 0
 var _origin_epoch := 0
 var _before_absence := ""
 
@@ -87,6 +90,8 @@ func accept(description: String, local_id: String, launching := false) -> bool:
 	_applied.clear()
 	_prediction.reset()
 	_input_number = 0
+	_stopped_at_input = 0
+	_next_idle = 0
 	_ack.clear()
 	_baseline = ""
 	_next_send = 0
@@ -249,12 +254,15 @@ func _receive_frame(message: Dictionary, now: int, probe: Reference) -> void:
 			return
 		if phase != "running" or stalled(now):
 			_next_send = 0
+			_stopped_at_input = 0
 		phase = "finished" if rules.finished(message.frame) else "running"
 		if phase == "running" and not message.has("anchor"):
 			_remember(message.frame)
 	if phase == "running":
 		var previous: Array = frame.players[player] if not frame.empty() else []
 		var applied := int(message.applied.get(player, 0))
+		if _stopped_at_input > 0 and applied >= _stopped_at_input:
+			_stopped_at_input = -1
 		_input_number = int(max(_input_number, applied))
 		if probe != null and probe.packet_age(int(message.host_ms), now) >= Prediction.HORIZON_MS:
 			_prediction.reset()
@@ -295,8 +303,15 @@ func _guest_message(now: int) -> String:
 		return ""
 	if now - _last_frame >= STALL_MS:
 		return _message("report", _replica())
-	_input_number += 1
 	var quantized := (movement.limit_length(1.0) * 100).round()
+	if quantized != Vector2.ZERO:
+		_stopped_at_input = 0
+	elif _stopped_at_input < 0 and now < _next_idle:
+		return ""
+	elif _stopped_at_input == 0:
+		_stopped_at_input = _input_number + 1
+	_next_idle = now + IDLE_HEARTBEAT_MS
+	_input_number += 1
 	if frame.players[player][Wave.HP] > 0:
 		_prediction.record(_input_number, quantized / 100.0, now)
 	return _message("input", {"number": _input_number, "sample_ms": now, "horizontal": int(quantized.x) + 100, "vertical": int(quantized.y) + 100})
