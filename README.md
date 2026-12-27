@@ -2,9 +2,11 @@
 
 An experimental Brotato online-co-op research Mod. It provides a **private Steam lobby**, one independent game client per player, compatibility checks, a host-authoritative practice wave, host and room-owner handover experiments, and local checkpoint recovery. It does not require a public room browser or a self-hosted cloud game server.
 
-[Download a test build](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/releases) · [Build history](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/actions/workflows/release.yml) · [Report a problem](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/issues)
+[Download the release](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/releases/latest) · [Build history](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/actions/workflows/release.yml) · [Report a problem](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/issues)
 
-**Experimental prerelease.** This repository is a development probe, not a finished eight-player release. The Steam path currently opens a private lobby and a short practice arena. It does not yet provide the complete Brotato character-selection flow, every vanilla shop path, or a real Steam validation of all eight seats. The lobby controls are currently in Chinese; the instructions below identify them by position and purpose.
+**One download for every player.** Use `NetPotatoProbe-<version>-bundled.zip` for both hosts and guests. It includes the optional Windows compression worker. The `.zip.sha256` file verifies the download. [Steam setup](#1-verify-and-extract-the-release) includes an opt-in switch for the host.
+
+Online co-op remains experimental. The Steam path currently opens a private lobby and a short practice arena. It does not yet provide the complete Brotato character-selection flow, every vanilla shop path, or a real Steam validation of all eight seats. The lobby controls are currently in Chinese; the instructions below identify them by position and purpose.
 
 ## Scope and evidence
 
@@ -65,9 +67,12 @@ Guests ignore updates with a missing or stale anchor. Losing one motion packet d
 
 Use the ZIP alone for normal play. Version 0.4.35 retains protocol 8 and adds native motion envelope v1; all players need the same ZIP, but only the combat host needs the optional worker. It compresses replaceable practice and native enemy motion packets of at least 320 bytes. Each response combines its size and payload in one socket write. Inputs, recovery writes, shop transactions and reliable combat events stay on the original path. The optional Steam/LAN route comparison takes precedence over compression. Small packets can cost less to send directly than to pass through another process; the worker does not guarantee faster frames.
 
-1. Download `NetPotato.Battle.exe` and `NetPotato.Battle.exe.sha256` from the **same release**. The worker targets Windows with .NET Framework 4.7.2 or later. It is separate because mounting a DLL beside a C# script did not register a usable script class in Brotato.
-2. Put the executable in `%APPDATA%\Brotato\Yoko-NetPotatoProbe` for a normal installation, or **beside the ZIP** when using the isolated Steam test. No game files need replacing. Check `Get-FileHash .\NetPotato.Battle.exe -Algorithm SHA256` against the release checksum before running it.
-3. Append `--netpotato-managed-battle --netpotato-worker-sha256=<64 hex digits>` to the launch options, replacing the placeholder with the verified digest. Start practice. Check `%APPDATA%\Brotato\logs\godot.log` for `managed battle connected`. Remove both options to disable it.
+The ZIP includes `worker/NetPotato.Battle.exe` and its `.sha256` inside `mods-unpacked/Yoko-NetPotatoProbe/`. Windows needs a real file to start the process; mounting a ZIP alone cannot launch it. Use Windows with .NET Framework 4.7.2 or later. Do not double-click the EXE.
+
+- **Isolated Steam setup:** set `$enableWorker = $true` in the [setup block](#1-verify-and-extract-the-release) on the host. It verifies the bundled worker, copies it beside the ZIP and prints the required launch options.
+- **Normal Mod Loader installation:** verify the ZIP, then extract the bundled worker and its checksum. Compare `Get-FileHash .\NetPotato.Battle.exe -Algorithm SHA256` with the bundled checksum. Copy the verified EXE to `%APPDATA%\Brotato\Yoko-NetPotatoProbe` and append `--netpotato-managed-battle --netpotato-worker-sha256=<64 hex digits>` using that digest.
+
+Start practice and check `%APPDATA%\Brotato\logs\godot.log` for `managed battle connected`. Remove both worker options to disable compression. Previously downloaded, matching v0.4.35 files still work with their original checksums. When switching to the bundle, use a fresh folder and its new ZIP checksum on every PC.
 
 The host sends snapshots to one local process over a loopback socket. A missing executable, wrong digest, failed handshake, disconnect or late reply falls back to ordinary packets. The game polls for replies with a 50 ms deadline. Leaving closes the socket. The worker also exits after 30 seconds without a request. No worker runs for solo play or local co-op.
 
@@ -120,20 +125,31 @@ Use two PCs first. Each needs an online Steam account that owns Brotato, the sam
 
 ### 1. Verify and extract the release
 
-On each PC, open [Releases](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/releases) and download the same `NetPotatoProbe-<version>.zip` and matching `.zip.sha256` into `C:\Tests`. Use the named assets, **not** GitHub's source archives. Use a fresh extraction directory for each build.
+On each PC, open [Releases](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/releases) and download the same `NetPotatoProbe-<version>-bundled.zip` and matching `.zip.sha256` into a fresh `C:\Tests` folder. Use the named assets, **not** GitHub's source archives.
 
 Run this in PowerShell. It checks the archive before extracting any launch script and prints a single line for Steam:
 
 ```powershell
-$version = Read-Host 'Downloaded version without the v prefix (for example, 0.4.21)'
-$zip = "C:\Tests\NetPotatoProbe-$version.zip"
-$expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw) -split '\s+')[0]
+$enableWorker = $false
+$version = Read-Host 'Downloaded version without the v prefix (for example, 0.4.35)'
+$zip = "C:\Tests\NetPotatoProbe-$version-bundled.zip"
+$expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw -ErrorAction Stop) -split '\s+')[0]
 $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256 -ErrorAction Stop).Hash
 if ($actual -ne $expected) { throw 'Checksum mismatch. Download both assets again.' }
 $folder = $zip -replace '\.zip$', ''
 Expand-Archive -LiteralPath $zip -DestinationPath $folder -ErrorAction Stop
 $mod = Join-Path $folder 'mods-unpacked\Yoko-NetPotatoProbe'
-"--disable-mods -s `"$mod\verification\steam_tree_smoke.gd`" `"--netpotato-zip=$zip`" --netpotato-sha256=$actual --netpotato-lobby"
+$options = "--disable-mods -s `"$mod\verification\steam_tree_smoke.gd`" `"--netpotato-zip=$zip`" --netpotato-sha256=$actual --netpotato-lobby"
+if ($enableWorker) {
+    $worker = Join-Path $mod 'worker\NetPotato.Battle.exe'
+    $digest = (Get-FileHash -LiteralPath $worker -Algorithm SHA256 -ErrorAction Stop).Hash
+    if ((Get-Content -LiteralPath "$worker.sha256" -Raw -ErrorAction Stop).Trim() -ne "$digest  NetPotato.Battle.exe") { throw 'Worker checksum mismatch' }
+    $target = Join-Path (Split-Path $zip) 'NetPotato.Battle.exe'
+    if (-not (Test-Path -LiteralPath $target)) { [IO.File]::Copy($worker, $target, $false) }
+    if ((Get-FileHash -LiteralPath $target -Algorithm SHA256 -ErrorAction Stop).Hash -ne $digest) { throw 'Different worker exists. Use a fresh folder.' }
+    $options += " --netpotato-managed-battle --netpotato-worker-sha256=$digest"
+}
+$options
 ```
 
 Keep both the ZIP and its extracted folder. Steam runs the external startup script, which checks the ZIP again and mounts it for this process only.
@@ -222,7 +238,7 @@ On Windows, check the newest log in `%APPDATA%\Brotato\logs` **before restarting
 
 | Symptom | Next check |
 | --- | --- |
-| The lobby does not open | Confirm Steam is online, both absolute paths exist, the script came from the verified archive and the printed line ends with `--netpotato-lobby`. |
+| The lobby does not open | Confirm Steam is online, both absolute paths exist, the script came from the verified archive and the printed line includes `--netpotato-lobby`. |
 | The guest keeps waiting | Check both SteamID64 values and repeat **Wait** before **Invite**. Record any invitation or metadata error on the guest. |
 | Verification fails | Compare game, DLC and content settings, then verify both ZIPs against the same checksum. For a normal Mod Loader start, compare all enabled mods. |
 | Latency is missing or expires | Wait for a fresh response. Probes run about every two seconds; six seconds without a response indicates a timeout. A path change invalidates the previous reading. |
@@ -242,16 +258,16 @@ Place the checkout at `mods-unpacked/Yoko-NetPotatoProbe` in a compatible Brotat
 | `ui/` | Private lobby, practice arena and development-only shop integration |
 | `verification/` | Build script, Steam probes, simulations and development tests |
 
-Run the following from the repository root with PowerShell 7 in a clean checkout. Use the version in `manifest.json`:
+Run the following from the repository root with PowerShell 7 on Windows in a clean checkout. Use the version in `manifest.json`:
 
 ```powershell
-./verification/build_test_package.ps1 -ReleaseTag v0.4.35
 ./verification/build_battle_worker.ps1
 ./verification/test_battle_worker.ps1
+./verification/build_test_package.ps1 -ReleaseTag v0.4.35
 ```
 
-The first script writes the release ZIP and its SHA-256 file to `dist/`. Omit `-ReleaseTag` for a local `Yoko-NetPotatoProbe-0.4.35-test.zip`. The package root is `mods-unpacked/Yoko-NetPotatoProbe/`. The build checks each file against its source and refuses to overwrite an existing output. The last two commands require Windows. The `.cs.txt` suffix keeps the worker out of the game's own C# project.
+The first two scripts compile and test the worker in `dist/`. The `.cs.txt` suffix keeps it out of the game's own C# project. The last script verifies the worker checksum and writes the bundled ZIP and its SHA-256 file to `dist/`. Omit `-ReleaseTag` for a local `Yoko-NetPotatoProbe-0.4.35-test.zip`. The package root is `mods-unpacked/Yoko-NetPotatoProbe/`. The build checks each file against its source and refuses to overwrite an existing output.
 
-The [release workflow](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/blob/main/.github/workflows/release.yml) checks the archive, verification script syntax and Windows worker on pull requests. The worker test covers the greeting, raw fallback, gzip round trips through 256 KiB and shutdown. After a squash merge, push a `vX.Y.Z` tag on the merged commit matching `manifest.json`. GitHub Actions publishes the ZIP and optional EXE with separate checksums as a prerelease. Manual dispatch takes an existing tag. CI does not run Brotato or connect to Steam.
+The [release workflow](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/blob/main/.github/workflows/release.yml) tests the Windows worker before packaging it. It checks the greeting, raw fallback, gzip round trips through 256 KiB and shutdown, then compares the archived worker and checksum with those tested. After a squash merge, push a new `vX.Y.Z` tag matching `manifest.json`. GitHub Actions publishes a normal release with only the bundled ZIP and its checksum. Manual dispatch takes an unpublished tag containing the bundled packaging scripts. CI does not run Brotato or connect to Steam.
 
 For a one-client Steam smoke test, remove only `--netpotato-lobby` from the printed launch options. The game should exit after checking callbacks, creating a private lobby and leaving it. Look for `PASS: SteamPlatform identity, automatic room callback, seats=8, clients=1, tree exit cleanup`. For development coverage, see `verification/live_wave_tests.gd`, `verification/sync_timing_tests.gd`, `verification/practice_recovery_tests.gd` and `verification/native_duo_tests.gd`. The [original developer test notes](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/blob/main/docs/testing.zh-CN.md) are available in Chinese.
