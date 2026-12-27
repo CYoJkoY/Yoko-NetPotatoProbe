@@ -43,6 +43,14 @@ Steam still carries room management, confirmations and recovery. Each peer indep
 
 ## Battle updates (protocol 8)
 
+Replaceable native motion frames use a **v1 binary envelope**: a bounded JSON metadata header followed by variable-length integer enemy deltas and bullet positions. Reliable combat events, damage, drops, wave completion and recovery remain the existing validated JSON messages. Unknown binary versions, truncation, trailing bytes and invalid coordinates are rejected, not reinterpreted as JSON. The Steam and LAN receivers dispatch decoded motion directly without serializing it back to JSON. The optional C# worker treats this envelope as opaque bytes; it does not become a combat authority.
+
+Without the optional worker, native motion is selected per recipient. Far-away bullet positions may be omitted when a recent player pose is available, using a 1,600-pixel radius plus 350 ms of measured bullet travel. New, fast or uncertain bullets are retained; poses older than 250 ms disable culling. Reliable refreshes and authoritative collision/damage remain complete. **Enemies are not culled**: their identity baseline, targeting and lifecycle still require the complete roster. The worker keeps its existing shared-frame path rather than multiplying IPC requests for recipient variants.
+
+Practice movement prediction exposes a bounded 128-sample correction-distance window (mean, p95, hard corrections and pending inputs). It remains visual-only, with the existing 250 ms prediction horizon and 100 ms correction fade. Native combat player movement is **not** replayed from practice rules: native Stats, collision, effects and Mod-specific movement require a different reconciliation contract. Native AI/state cannot yet be reconstructed safely during mid-wave host handoff; checkpoint/reduced-roster recovery is the supported boundary.
+
+Local v0.4.35 measurements: the mixed native codec fixture is 499 bytes versus 692 bytes of JSON (27.9% smaller). The GDScript codec round trip measured roughly 277/303 microseconds median/p95 versus 61/67 for JSON on this machine: compact encoding saves bandwidth, **not a demonstrated CPU speedup**. The prediction trace at 30 FPS and 100 ms snapshot delay reduced mean visual distance from 56.09 to 15.39 pixels. These are scripted local fixtures, not internet latency claims. Commands, limits and the cross-device checklist are in [Testing](docs/testing.md).
+
 The host sends a reliable full practice state about once a second. Native combat sends one every tenth sample and on contact, drop or consumable events. Each intervening packet describes the current roster relative to that full state, **not** the preceding packet. An unchanged enemy costs one birth ID; a moving enemy needs only its ID and coordinates. New or otherwise changed enemies use complete rows. Omitted enemies disappear. Native bullets still use complete samples. In practice, omitted player rows come from the same anchor.
 
 Guests ignore updates with a missing or stale anchor. Losing one motion packet does not break the next one. Recovery writes use full confirmed state, never a delta. An authority change resets practice baselines. This does not add mid-wave migration to native combat.
@@ -55,7 +63,7 @@ Guests ignore updates with a missing or stale anchor. Losing one motion packet d
 
 ## Optional Windows snapshot compression
 
-Use the ZIP alone for normal play. Version 0.4.34 uses protocol 8; all players need the same ZIP, but only the combat host needs the optional worker. It compresses replaceable practice and native enemy motion packets of at least 320 bytes. Each response combines its size and payload in one socket write. Inputs, recovery writes, shop transactions and reliable combat events stay on the original path. The optional Steam/LAN route comparison takes precedence over compression. Small packets can cost less to send directly than to pass through another process; the worker does not guarantee faster frames.
+Use the ZIP alone for normal play. Version 0.4.35 retains protocol 8 and adds native motion envelope v1; all players need the same ZIP, but only the combat host needs the optional worker. It compresses replaceable practice and native enemy motion packets of at least 320 bytes. Each response combines its size and payload in one socket write. Inputs, recovery writes, shop transactions and reliable combat events stay on the original path. The optional Steam/LAN route comparison takes precedence over compression. Small packets can cost less to send directly than to pass through another process; the worker does not guarantee faster frames.
 
 1. Download `NetPotato.Battle.exe` and `NetPotato.Battle.exe.sha256` from the **same release**. The worker targets Windows with .NET Framework 4.7.2 or later. It is separate because mounting a DLL beside a C# script did not register a usable script class in Brotato.
 2. Put the executable in `%APPDATA%\Brotato\Yoko-NetPotatoProbe` for a normal installation, or **beside the ZIP** when using the isolated Steam test. No game files need replacing. Check `Get-FileHash .\NetPotato.Battle.exe -Algorithm SHA256` against the release checksum before running it.
@@ -175,7 +183,7 @@ Practice data lives in `user://Yoko-NetPotatoProbe/practice`, separately from va
 
 ## Compatibility and network behavior
 
-Version 0.4.34 uses protocol 8 for independent motion deltas. All players need the same build, even when the protocol number matches. Finish any interrupted run on the original build before upgrading.
+Version 0.4.35 retains protocol 8 for independent motion deltas and adds native motion envelope v1. All players need the same build, even when the protocol number matches. Finish any interrupted run on the original build before upgrading.
 
 - **Before joining:** The guest requests lobby metadata and checks the protocol, game, Mod Loader and compatibility digest. Missing, timed-out or incompatible data stops the join.
 - **After joining:** Peers compare DLC, enabled content, mod IDs, versions and file digests in both directions. The compatibility check hashes relative paths and file bytes for scripts, assemblies, scenes, resources, JSON and CFG files. Hidden entries and this mod's `verification/` directory are excluded. Even different line endings can matter. External settings and dynamically generated content are not exhaustively covered.
@@ -237,13 +245,13 @@ Place the checkout at `mods-unpacked/Yoko-NetPotatoProbe` in a compatible Brotat
 Run the following from the repository root with PowerShell 7 in a clean checkout. Use the version in `manifest.json`:
 
 ```powershell
-./verification/build_test_package.ps1 -ReleaseTag v0.4.34
+./verification/build_test_package.ps1 -ReleaseTag v0.4.35
 ./verification/build_battle_worker.ps1
 ./verification/test_battle_worker.ps1
 ```
 
-The first script writes the release ZIP and its SHA-256 file to `dist/`. Omit `-ReleaseTag` for a local `Yoko-NetPotatoProbe-0.4.34-test.zip`. The package root is `mods-unpacked/Yoko-NetPotatoProbe/`. The build checks each file against its source and refuses to overwrite an existing output. The last two commands require Windows. The `.cs.txt` suffix keeps the worker out of the game's own C# project.
+The first script writes the release ZIP and its SHA-256 file to `dist/`. Omit `-ReleaseTag` for a local `Yoko-NetPotatoProbe-0.4.35-test.zip`. The package root is `mods-unpacked/Yoko-NetPotatoProbe/`. The build checks each file against its source and refuses to overwrite an existing output. The last two commands require Windows. The `.cs.txt` suffix keeps the worker out of the game's own C# project.
 
-The [release workflow](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/blob/main/.github/workflows/release.yml) checks the archive and Windows worker on pull requests. The worker test covers the greeting, raw fallback, gzip round trips through 256 KiB and shutdown. After a squash merge, push a `vX.Y.Z` tag on the merged commit matching `manifest.json`. GitHub Actions publishes the ZIP and optional EXE with separate checksums as a prerelease. Manual dispatch takes an existing tag. CI does not run Brotato or connect to Steam.
+The [release workflow](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/blob/main/.github/workflows/release.yml) checks the archive, verification script syntax and Windows worker on pull requests. The worker test covers the greeting, raw fallback, gzip round trips through 256 KiB and shutdown. After a squash merge, push a `vX.Y.Z` tag on the merged commit matching `manifest.json`. GitHub Actions publishes the ZIP and optional EXE with separate checksums as a prerelease. Manual dispatch takes an existing tag. CI does not run Brotato or connect to Steam.
 
 For a one-client Steam smoke test, remove only `--netpotato-lobby` from the printed launch options. The game should exit after checking callbacks, creating a private lobby and leaving it. Look for `PASS: SteamPlatform identity, automatic room callback, seats=8, clients=1, tree exit cleanup`. For development coverage, see `verification/live_wave_tests.gd`, `verification/sync_timing_tests.gd`, `verification/practice_recovery_tests.gd` and `verification/native_duo_tests.gd`. The [original developer test notes](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/blob/main/docs/testing.zh-CN.md) are available in Chinese.

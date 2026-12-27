@@ -1,0 +1,81 @@
+#Requires -Version 7.0
+param(
+    [Parameter(Mandatory = $true)][string]$RuntimeRunner,
+    [ValidateSet('native', 'native-impaired', 'native-managed', 'shop', 'lan', 'lan-managed')][string]$Mode = 'native',
+    [string]$CheckpointPrefix
+)
+
+$ErrorActionPreference = 'Stop'
+$modRoot = Split-Path $PSScriptRoot -Parent
+$projectRoot = Split-Path (Split-Path $modRoot -Parent) -Parent
+$RuntimeRunner = (Resolve-Path -LiteralPath $RuntimeRunner).Path
+$runs = @()
+$oldKey = $env:NETPOTATO_TEST_KEY
+$oldDigest = $env:NETPOTATO_TEST_WORKER_DIGEST
+
+function Start-DuoClient([string]$Role) {
+    $info = [Diagnostics.ProcessStartInfo]::new('node')
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $info.WorkingDirectory = $projectRoot
+    $arguments = @($RuntimeRunner, '--project', $projectRoot, '--', '--no-window')
+    if ($Mode -ne 'shop') { $arguments += '--disable-mods' }
+    if ($Mode.StartsWith('lan')) {
+        $arguments += @('-s', 'res://mods-unpacked/Yoko-NetPotatoProbe/verification/lan_duo_tests.gd', "--netpotato-lan-$Role")
+    } else {
+        $arguments += @('-s', 'res://mods-unpacked/Yoko-NetPotatoProbe/verification/native_duo_tests.gd', "--netpotato-loopback-$Role")
+    }
+    if ($Mode -eq 'shop') { $arguments += @('--netpotato-shop-test', "--netpotato-test-dir=$CheckpointPrefix-$Role-checkpoints") }
+    if ($Mode -eq 'native-impaired') { $arguments += '--netpotato-impaired-path' }
+    if ($Mode.EndsWith('managed') -and $Role -eq 'host') {
+        $arguments += @('--netpotato-managed-battle', "--netpotato-worker-sha256=$env:NETPOTATO_TEST_WORKER_DIGEST")
+        if ($Mode -eq 'native-managed') { $arguments += '--netpotato-expect-compressed' }
+    }
+    foreach ($argument in $arguments) { $info.ArgumentList.Add($argument) }
+    $process = [Diagnostics.Process]::Start($info)
+    return @{ Role = $Role; Process = $process; Output = $process.StandardOutput.ReadToEndAsync(); Error = $process.StandardError.ReadToEndAsync() }
+}
+
+try {
+    if (-not (Test-Path -LiteralPath (Join-Path $projectRoot 'project.godot'))) { throw 'Place this checkout under the Brotato project mods-unpacked directory.' }
+    if ($Mode -eq 'shop') {
+        if ($CheckpointPrefix -notmatch '^\.tmp_[A-Za-z0-9_-]+$') { throw 'Shop mode needs -CheckpointPrefix with a new .tmp_ filename prefix. Register both checkpoint directories before running.' }
+        foreach ($role in @('host', 'guest')) {
+            if (Test-Path -LiteralPath (Join-Path $projectRoot "$CheckpointPrefix-$role-checkpoints")) { throw 'Shop checkpoint directories must not already exist.' }
+        }
+    }
+    if ($Mode.StartsWith('lan')) {
+        $secret = [byte[]]::new(16)
+        [Security.Cryptography.RandomNumberGenerator]::Fill($secret)
+        $env:NETPOTATO_TEST_KEY = [Convert]::ToHexString($secret).ToLowerInvariant()
+    }
+    if ($Mode.EndsWith('managed')) {
+        $exe = Join-Path $modRoot 'dist/NetPotato.Battle.exe'
+        $env:NETPOTATO_TEST_WORKER_DIGEST = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    $runs += Start-DuoClient 'host'
+    Start-Sleep -Seconds 2
+    $runs += Start-DuoClient 'guest'
+    foreach ($run in $runs) {
+        if (-not $run.Process.WaitForExit(90000)) { throw "$Mode $($run.Role) timed out." }
+        $text = $run.Output.Result + $run.Error.Result
+        $text -split "`n" | Where-Object { $_ -match 'NetPotatoProbe:|SCRIPT ERROR|Assertion|at:.*\.gd:' } | Write-Output
+        if ($run.Process.ExitCode -ne 0 -or $text -match 'SCRIPT ERROR|Assertion failed') { throw "$Mode $($run.Role) failed ($($run.Process.ExitCode))." }
+        $marker = if ($Mode.StartsWith('lan')) { "independent LAN $($run.Role) running tick=" } elseif ($Mode -eq 'shop') { "PASS loopback shop $($run.Role)" } else { "PASS loopback $($run.Role)" }
+        if (-not $text.Contains($marker)) { throw "$Mode $($run.Role) missing completion marker." }
+        if ($Mode.StartsWith('lan')) {
+            $cleanup = if ($run.Role -eq 'host') { 'host membership cleanup and port reuse passed' } else { 'guest exit passed' }
+            if (-not $text.Contains($cleanup)) { throw "$Mode $($run.Role) did not clean up." }
+        }
+    }
+    Write-Output "NetPotatoProbe: PASS duo mode=$Mode; local simulation only, not physical LAN or Steam"
+} finally {
+    foreach ($run in $runs) {
+        if (-not $run.Process.HasExited) { $run.Process.Kill($true); $run.Process.WaitForExit() }
+        $run.Process.Dispose()
+    }
+    $env:NETPOTATO_TEST_KEY = $oldKey
+    $env:NETPOTATO_TEST_WORKER_DIGEST = $oldDigest
+}

@@ -1,0 +1,59 @@
+# Testing and cross-device readiness
+
+## v0.4.35 contract
+
+Only replaceable native enemy/bullet motion uses binary v1. It contains a metadata header, up to 512 enemy rows and 512 bullet rows, bounded signed coordinates and an explicit version marker. Each motion frame still depends on its last reliable event and reliable enemy identity baseline. Binary decoding does not bypass those checks. JSON remains the path for reliable events and control messages. Tests exercise mixed row types, coordinate boundaries, every truncation point, unknown versions, trailing bytes, malformed values and wrong room prefixes.
+
+Per-recipient interest is a presentation optimization for native bullet motion, not enemy simulation or damage. The 1,600-pixel radius includes travel measured over the preceding sample projected 350 ms forward. Unknown/new bullets and stale/absent player poses disable omission. Full reliable refreshes retain all bullets. Fast custom bullets can still change velocity abruptly; this heuristic does not guarantee flawless visuals for every Mod. Enemy membership cannot be culled safely with the current shared baseline and lifecycle contract. The optional worker continues to compress one shared complete frame.
+
+Movement prediction remains the practice-mode implementation. Its diagnostics retain at most 128 correction-distance samples and report mean/p95, hard corrections and queued inputs. The deterministic trace varies rendering cadence (30/60/144 FPS), snapshot delay (40/100/220 ms), jitter and every-seventh missing snapshot. It compares display position to current host truth, checks bounded queues, stale-state fade, teleport correction and immutable authoritative rows. It does not emulate native movement physics or measure real RTT.
+
+Native mid-combat host handoff remains unsupported. Enemy AI timers, custom effects, physics contacts and random state cannot yet be reconstructed from the current presentation snapshots. Adding a cosmetic role switch would risk divergent damage/rewards. Existing validated checkpoints, shop barriers and explicit reduced-roster recovery remain unchanged.
+
+## Local commands
+
+Run from the Brotato development project root using its configured Godot **3.x Mono** runner. Do not use Godot 4 or a different downloaded executable. Substitute your configured runner path for `<runner>`; this path belongs to local development tooling, not the Mod:
+
+```powershell
+node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/native_motion_codec_tests.gd
+node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/motion_stage_tests.gd
+node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/native_wave_tests.gd
+```
+
+Use the retained two-process harness with PowerShell 7. It captures output in memory, stops both processes on failure, restores test environment values and rejects script errors even when Godot exits with code zero:
+
+```powershell
+./mods-unpacked/Yoko-NetPotatoProbe/verification/run_duo_tests.ps1 -RuntimeRunner <runner> -Mode native
+./mods-unpacked/Yoko-NetPotatoProbe/verification/run_duo_tests.ps1 -RuntimeRunner <runner> -Mode native-impaired
+./mods-unpacked/Yoko-NetPotatoProbe/verification/run_duo_tests.ps1 -RuntimeRunner <runner> -Mode lan
+```
+
+The native impaired mode delays only replaceable motion by 40/120 ms, drops every seventh packet, duplicates every fifth with a 160 ms delay and allows reordered delivery. Reliable damage, materials and control messages retain their delivery contract. The native test checks real game entities, bullet contact, duplicate damage suppression and guest death. This is impairment above a localhost TCP fixture, not a real packet-loss measurement. The LAN mode uses two real ENet endpoints on `127.0.0.1`, verifies independent practice progress and RTT samples, then closes and reuses the host port; it is not physical LAN evidence.
+
+For the optional Windows worker, run `verification/build_battle_worker.ps1` then `verification/test_battle_worker.ps1` from the Mod root (remove only a confirmed disposable previous build if present). Add `-Mode native-managed` or `-Mode lan-managed` to the duo harness. Checksum, handshake, raw fallback, gzip round trip and shutdown must pass. `-Mode shop -CheckpointPrefix .tmp_<new-name>` exercises the existing two-wave native shop loop with Mod Loader enabled and saving disabled. Register `.tmp_<new-name>-host-checkpoints` and `.tmp_<new-name>-guest-checkpoints` and their checkpoint files before running, and clean them after both processes stop. Save/restart scenarios remain in the [historical guide](testing.zh-CN.md).
+
+Require every expected PASS marker and no `SCRIPT ERROR`/failed assertion. Static checks do not replace runtime tests. Existing CI verifies packaged file contents and checksums, PowerShell syntax and optional Windows worker behavior. It cannot run proprietary Brotato scenes without the local game project.
+
+## Recorded local evidence
+
+- Binary fixture: 499 vs 692 JSON bytes (27.9% reduction). At 100 iterations, approximately 277/303 us median/p95 for binary encode/decode vs 61/67 us for JSON. Timings are machine-dependent and include validation, not network traffic.
+- Prediction trace: all nine cadence/delay combinations preserve authoritative rows, bound pending input and fade stale prediction. At 30 FPS/100 ms snapshot delay, mean display error was 15.39 pixels vs 56.09 without prediction; correction-distance p95 was 23 pixels.
+- Recipient fixtures: distinct near/far bullet lists, re-entry, retained fast/new bullets, stale-pose fallback and unmodified enemy/event rows. The host remains authoritative for hits when bullet visuals are omitted.
+- Local native impaired trace: both processes completed material pickup, bullet contact and death/retargeting. The host observed 37 binary motion packets and six intentional omissions. Counts depend on frame scheduling.
+
+These are local simulations. Do not advertise low internet latency, arbitrary-Mod compatibility, eight-player native completion, NAT traversal or seamless native combat migration as verified.
+
+## Cross-device release checklist
+
+Use the same prerelease ZIP and verified SHA-256 on each installation. Do not publish room invitations or credentials in logs.
+
+| Scenario | Required evidence | Status |
+| --- | --- | --- |
+| Two Steam clients, separate PCs/accounts, not friends | Private invitation, version/Mod rejection, stable motion/events and RTT display | Pending physical test |
+| Two PCs on trusted Ethernet/Wi-Fi | Private LAN join, firewall guidance, measured jitter/loss, guest departure and host port reuse | Pending physical test |
+| Steam plus optional same-LAN candidate | Actual per-peer route measurements and stable fallback; no assumed relay preference | Pending physical test |
+| Different internet NATs | Record Steam-provided route and failure behavior; no custom NAT traversal claim | Pending physical test |
+| Two through eight independent clients | Native combat/shop performance, entity load, bytes/s and frame-time p95 | Pending physical test |
+| Abrupt native host loss | Safe stop/checkpoint recovery without duplicated rewards, not cosmetic live authority switching | Pending physical test |
+
+Record build/ZIP digest, platform, player count, route, frame-time median/p95, RTT/jitter/loss window, reconnect/recovery outcome and exact failures. Redact Steam IDs and invitations before sharing. Compare worker on/off and interest on/off where supported using the same scenario; do not infer a network speedup from byte savings alone.

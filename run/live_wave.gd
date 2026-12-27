@@ -282,6 +282,10 @@ func local_position(now: int) -> Vector2:
 	return _prediction.display(rules, row, now)
 
 
+func prediction_statistics() -> Dictionary:
+	return _prediction.statistics()
+
+
 func _guest_message(now: int) -> String:
 	if phase == "collecting":
 		return _message("report", _replica())
