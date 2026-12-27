@@ -45,6 +45,7 @@ func netp_run_tests() -> void:
 	netp_test_prediction()
 	netp_test_input_clock()
 	netp_test_input_cadence()
+	assert(test_idle_traffic())
 	netp_test_disagreement()
 	netp_test_playback()
 	netp_test_replaceable_snapshot_transport()
@@ -406,6 +407,36 @@ func netp_test_replaceable_snapshot_transport() -> void:
 	session.free()
 	print("NetPotatoProbe: PASS replaceable snapshot MTU fallback and reliable delivery")
 	completed += 1
+
+
+func test_idle_traffic() -> bool:
+	var team := [str(FIRST), str(FIRST + 1)]
+	var descriptor := Live.descriptor("idle".sha256_text(), 1, team[0], team)
+	var host := Live.new()
+	var guest := Live.new()
+	assert(host.accept(descriptor, team[0], true) and guest.accept(descriptor, team[1]))
+	host.set_present(team)
+	guest.set_present(team)
+	host.phase = "running"
+	host._next_step = 1050
+	var sent := 0
+	var total := 0
+	for stamp in range(1000, 3000, 50):
+		var state := host.step(stamp, [FIRST + 1])
+		if not state.empty():
+			guest.receive(team[0], JSON.parse(state).result, stamp)
+		var input := guest.step(stamp, [FIRST])
+		if not input.empty():
+			sent += 1
+			total += input.to_utf8().size()
+			host.receive(team[1], JSON.parse(input).result, stamp)
+	assert(sent >= 10 and sent <= 12)
+	guest.movement = Vector2.RIGHT
+	assert(not guest.step(3000, [FIRST]).empty())
+	guest.movement = Vector2.ZERO
+	assert(not guest.step(3050, [FIRST]).empty() and not guest.step(3100, [FIRST]).empty())
+	print("NetPotatoProbe: PASS idle traffic packets=", sent, "/40 bytes=", total, " move and unacknowledged stop sent")
+	return true
 
 
 func netp_test_input_cadence() -> void:

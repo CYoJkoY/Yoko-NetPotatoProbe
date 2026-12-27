@@ -34,8 +34,10 @@ func start() -> void:
 	if host_side:
 		assert(session.lan.open("", session.local_player_id(), key, manifest))
 		session._room_key = key
+		assert(session._discovery.open(key, false, OS.get_ticks_msec(), true))
 	else:
-		assert(session.join_lan("127.0.0.1", key))
+		assert(session.join_invitation_code(session.InvitationCode.local(key)).empty())
+		assert(session._discovery.open(key, true, OS.get_ticks_msec(), true))
 	while OS.get_ticks_msec() < deadline:
 		if session.compatible_peers().size() == 1:
 			joined = true

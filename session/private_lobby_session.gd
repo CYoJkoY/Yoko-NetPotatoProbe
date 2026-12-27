@@ -21,6 +21,7 @@ const LinkProbe = preload("link_probe.gd")
 const RouteObservation = preload("route_observation.gd")
 const PracticeRoute = preload("practice_route.gd")
 const LanTransport = preload("lan_transport.gd")
+const LanDiscovery = preload("lan_discovery.gd")
 const BattleBackend = preload("battle_backend.gd")
 const NativeMotionCodec = preload("../run/native_motion_codec.gd")
 const NativeMotionInterest = preload("../run/native_motion_interest.gd")
@@ -70,12 +71,13 @@ var practice_folder := "user://Yoko-NetPotatoProbe/practice"
 var _description := ""
 var _next_reattach := 0
 var _room_key := ""
-var _route_target := PracticeRoute.requested()
+var _route_target := ""
 var _practice_route: Reference
 var _attempted_run := ""
 var _battle_backend: Reference
-var _managed_requested := OS.get_cmdline_args().has(BattleBackend.FLAG)
+var _managed_requested := BattleBackend.requested()
 var _backend_epoch := -1
+var _discovery := LanDiscovery.new()
 var _motion_interest := NativeMotionInterest.new()
 
 
@@ -93,10 +95,20 @@ func _exit_tree() -> void:
 # ══════════════════════════════════════════ Methods ══════════════════════════════════════════ #
 
 func poll(now: int = -1) -> void:
+	if not initialized or (lan != null and lan.socket == null and not _discovery.searching):
+		return
 	var realtime := now < 0
 	if realtime:
 		now = OS.get_ticks_msec()
 	if lan != null:
+		if _discovery.socket != null:
+			var address := _discovery.poll(_room_key, now)
+			if not _discovery.error.empty():
+				lan.error = _discovery.error
+			elif not address.empty():
+				_discovery.close()
+				if not lan.open(address, lan.local_id, _room_key, local_manifest):
+					lan.error = "找到房主，但无法建立局域网连接。"
 		lan.poll(now)
 		if not lan.error.empty():
 			var reason: String = lan.error
@@ -281,7 +293,7 @@ func join_lan(address: String, secret: String) -> bool:
 
 
 func _idle_session() -> bool:
-	return initialized and lobby_id == 0 and not creating and invited_by == 0 and pending_lobby_id == 0 and (lan == null or lan.socket == null)
+	return initialized and lobby_id == 0 and not creating and invited_by == 0 and pending_lobby_id == 0 and not _discovery.searching and (lan == null or lan.socket == null)
 
 
 func update_manifest(manifest: Dictionary) -> bool:
@@ -303,6 +315,8 @@ func room_status() -> Dictionary:
 		status.phase = "checking"
 	elif invited_by > 0:
 		status.phase = "waiting"
+	elif _discovery.searching:
+		status.phase = "discovering"
 	elif lan != null and lan.socket != null and lobby_id == 0:
 		status.phase = "joining"
 	elif lobby_id > 0:
@@ -396,14 +410,9 @@ func invitation_code() -> String:
 	if not is_room_owner() or _room_key.empty():
 		return ""
 	if lan != null:
-		var addresses := []
-		for address in IP.get_local_addresses():
-			if InvitationCode._valid_address(address) and address != "127.0.0.1":
-				addresses.append(address)
-		if addresses.empty():
+		if _discovery.socket == null and not _discovery.open(_room_key, false, OS.get_ticks_msec()):
 			return ""
-		addresses.sort()
-		return InvitationCode.lan(addresses[0], _room_key)
+		return InvitationCode.local(_room_key)
 	return InvitationCode.steam(lobby_id, local_player_id(), _room_key)
 
 
@@ -414,6 +423,11 @@ func join_invitation_code(value: String) -> String:
 	if invitation.transport == InvitationCode.LAN:
 		if lan == null:
 			return "这是 LAN 口令，请切换到 LAN 模式。"
+		if invitation.address.empty():
+			if not _idle_session() or CompatibilityManifest.lobby_stamp(local_manifest).empty() or not _discovery.open(invitation.secret, true, OS.get_ticks_msec()):
+				return "无法启动局域网查找。请检查网络连接或退出当前房间。"
+			_room_key = invitation.secret
+			return ""
 		return "" if join_lan(invitation.address, invitation.secret) else "无法连接 LAN 房间，请确认房主在线且口令未失效。"
 	if lan != null:
 		return "这是 Steam 口令，请切换到 Steam 模式。"
@@ -733,7 +747,7 @@ func _poll_enemies(now: int) -> void:
 		var message: Dictionary = checkpoints.enemy_stream.wire_frame(frame)
 		var motion := NativeEnemyStream.replaceable(frame)
 		_motion_interest.observe(frame.bullets, now)
-		if motion and players != null and _battle_backend == null:
+		if motion and players != null and (_battle_backend == null or not _battle_backend.ready):
 			for peer_id in checkpoints.peers:
 				var probe: Reference = peer_states[peer_id].probe
 				if not probe.allow_motion(now):
@@ -835,6 +849,7 @@ func shared_checkpoint(now: int) -> Dictionary:
 
 
 func leave_room() -> void:
+	_discovery.close()
 	_close_practice_route()
 	_close_backend()
 	_attempted_run = ""

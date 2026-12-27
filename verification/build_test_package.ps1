@@ -57,12 +57,17 @@ $sources = @{
 foreach ($relative in $paths) {
     $sources[$relative] = Join-Path $root $relative
 }
+$backend = 'session/battle_backend.gd'
+$marker = 'const BUNDLED_SHA256 := ""'
+$script = [IO.File]::ReadAllText($sources[$backend])
+if ($script.Split($marker, [StringSplitOptions]::None).Length -ne 2) { throw 'Expected a single worker pin marker' }
+$pinned = [Text.Encoding]::UTF8.GetBytes($script.Replace($marker, ('const BUNDLED_SHA256 := "{0}"' -f $workerDigest)))
 $archive = [IO.Compression.ZipFile]::Open($output, [IO.Compression.ZipArchiveMode]::Create)
 try {
     foreach ($relative in ($sources.Keys | Sort-Object)) {
         $entry = $archive.CreateEntry("mods-unpacked/$modId/$relative")
         $entry.LastWriteTime = [DateTimeOffset]::Parse('2000-01-01T00:00:00Z')
-        $inputStream = [IO.File]::OpenRead($sources[$relative])
+        $inputStream = if ($relative -eq $backend) { [IO.MemoryStream]::new($pinned) } else { [IO.File]::OpenRead($sources[$relative]) }
         $outputStream = $entry.Open()
         try {
             $inputStream.CopyTo($outputStream)
@@ -80,8 +85,10 @@ try {
     foreach ($relative in $sources.Keys) {
         $stream = $archive.GetEntry("mods-unpacked/$modId/$relative").Open()
         try {
-            $expected = Get-FileHash -LiteralPath $sources[$relative] -Algorithm SHA256
-            if ((Get-FileHash -InputStream $stream -Algorithm SHA256).Hash -ne $expected.Hash) {
+            $expected = if ($relative -eq $backend) {
+                [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($pinned))
+            } else { (Get-FileHash -LiteralPath $sources[$relative] -Algorithm SHA256).Hash }
+            if ((Get-FileHash -InputStream $stream -Algorithm SHA256).Hash -ne $expected) {
                 throw "Content mismatch: $relative"
             }
         } finally {

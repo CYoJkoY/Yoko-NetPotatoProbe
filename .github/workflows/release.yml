@@ -83,6 +83,8 @@ jobs:
           prefix=mods-unpacked/Yoko-NetPotatoProbe
           unzip -p "$ZIP" "$prefix/manifest.json" | cmp - ../manifest.json
           sha256sum --check NetPotato.Battle.exe.sha256
+          digest=$(sha256sum NetPotato.Battle.exe | cut -d' ' -f1)
+          unzip -p "$ZIP" "$prefix/session/battle_backend.gd" | grep -Fx "const BUNDLED_SHA256 := \"$digest\""
           for file in NetPotato.Battle.exe NetPotato.Battle.exe.sha256; do
             unzip -p "$ZIP" "$prefix/worker/$file" | cmp - "$file"
           done
@@ -161,4 +163,4 @@ jobs:
           sha256sum --check "$ZIP.sha256"
           gh release create "$TAG" "$ZIP" "$ZIP.sha256" --repo "$GITHUB_REPOSITORY" \
             --verify-tag --generate-notes --title "NetPotatoProbe $TAG" \
-            --notes "Download $ZIP for private Steam/LAN practice. The ZIP includes the optional Windows compression worker, off by default. Use the same ZIP on every PC. See the [setup guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md) before launching."
+            --notes "Install the same $ZIP through Mod Loader on each PC. Use Online Co-op to create a private Steam or LAN room and share a code. Windows hosts automatically try the bundled compression worker with a built-in fallback. See the [setup guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md) for verification limits."

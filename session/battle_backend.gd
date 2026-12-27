@@ -2,6 +2,10 @@ extends Reference
 
 const FLAG := "--netpotato-managed-battle"
 const EXECUTABLE := "NetPotato.Battle.exe"
+const BUNDLED_SHA256 := ""
+const BUNDLED_PATH := "res://mods-unpacked/Yoko-NetPotatoProbe/worker/NetPotato.Battle.exe"
+const CACHE := "user://NetPotatoProbe/worker"
+const DISABLE := "--netpotato-no-worker"
 const DIGEST_ARG := "--netpotato-worker-sha256="
 const ZIP_ARG := "--netpotato-zip="
 const LIMIT := 262144
@@ -37,7 +41,42 @@ static func unpack(packet: PoolByteArray) -> PoolByteArray:
 	return raw if raw.size() == length else PoolByteArray()
 
 
+static func requested() -> bool:
+	var args := OS.get_cmdline_args()
+	return OS.get_name() == "Windows" and not args.has(DISABLE) and (BUNDLED_SHA256.length() == 64 or args.has(FLAG))
+
+
+static func stage_worker(source: String, digest: String, folder: String) -> String:
+	var file := File.new()
+	if digest.length() != 64 or not file.file_exists(source) or file.get_sha256(source) != digest:
+		return ""
+	var directory := Directory.new()
+	if not directory.dir_exists(folder) and directory.make_dir_recursive(folder) != OK:
+		return ""
+	var path := folder.plus_file(digest + ".exe")
+	if not file.file_exists(path):
+		if file.open(source, File.READ) != OK:
+			return ""
+		var length := file.get_len()
+		if length <= 0 or length > 1048576:
+			file.close()
+			return ""
+		var data := file.get_buffer(length)
+		file.close()
+		if data.size() != length or file.open(path, File.WRITE) != OK:
+			return ""
+		file.store_buffer(data)
+		file.close()
+		if file.get_sha256(path) != digest:
+			directory.remove(path)
+			return ""
+	return ProjectSettings.globalize_path(path) if file.get_sha256(path) == digest else ""
+
+
 func start() -> void:
+	if not requested():
+		_fallback()
+		return
 	var folder := OS.get_user_data_dir().plus_file("Yoko-NetPotatoProbe")
 	var digest := ""
 	for argument in OS.get_cmdline_args():
@@ -48,10 +87,13 @@ func start() -> void:
 	if OS.has_feature("editor"):
 		folder = ProjectSettings.globalize_path("res://mods-unpacked/Yoko-NetPotatoProbe/dist")
 	var path := folder.plus_file(EXECUTABLE)
-	if OS.get_name() != "Windows" or not path.is_abs_path() or not File.new().file_exists(path):
+	if not BUNDLED_SHA256.empty():
+		digest = BUNDLED_SHA256
+		path = stage_worker(BUNDLED_PATH, digest, CACHE)
+	if not path.is_abs_path() or not File.new().file_exists(path):
 		_fallback()
 		return
-	if not OS.has_feature("editor") and (digest.length() != 64 or File.new().get_sha256(path) != digest):
+	if digest.length() != 64 or File.new().get_sha256(path) != digest:
 		_fallback()
 		return
 	_token = Crypto.new().generate_random_bytes(16).hex_encode()

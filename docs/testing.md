@@ -1,6 +1,6 @@
 # Testing and cross-device readiness
 
-## v0.4.35 contract
+## v0.4.36 contract
 
 Only replaceable native enemy/bullet motion uses binary v1. It contains a metadata header, up to 512 enemy rows and 512 bullet rows, bounded signed coordinates and an explicit version marker. Each motion frame still depends on its last reliable event and reliable enemy identity baseline. Binary decoding does not bypass those checks. JSON remains the path for reliable events and control messages. Tests exercise mixed row types, coordinate boundaries, every truncation point, unknown versions, trailing bytes, malformed values and wrong room prefixes.
 
@@ -15,6 +15,10 @@ Native mid-combat host handoff remains unsupported. Enemy AI timers, custom effe
 Run from the Brotato development project root using its configured Godot **3.x Mono** runner. Do not use Godot 4 or a different downloaded executable. Substitute your configured runner path for `<runner>`; this path belongs to local development tooling, not the Mod:
 
 ```powershell
+node <runner> --project . -- --no-window -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/lobby_ui_tests.gd
+node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/private_lobby_session_tests.gd
+node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/lan_transport_tests.gd
+node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/live_wave_tests.gd
 node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/native_motion_codec_tests.gd
 node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/motion_stage_tests.gd
 node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/native_wave_tests.gd
@@ -28,6 +32,15 @@ Use the retained two-process harness with PowerShell 7. It captures output in me
 ./mods-unpacked/Yoko-NetPotatoProbe/verification/run_duo_tests.ps1 -RuntimeRunner <runner> -Mode lan
 ```
 
+For the Windows source-only worker test, build and test the worker in the Mod repository first. Unlike a packaged adapter, the source checkout has no pin. Run from the game project root with your own tested binary:
+
+```powershell
+$mod = 'mods-unpacked/Yoko-NetPotatoProbe'
+$digest = (Get-FileHash -LiteralPath "$mod/dist/NetPotato.Battle.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+node <runner> --project . -- --no-window --disable-mods -s "res://$mod/verification/battle_backend_tests.gd" --netpotato-managed-battle "--netpotato-worker-sha256=$digest"
+& "./$mod/verification/run_duo_tests.ps1" -RuntimeRunner <runner> -Mode lan-managed
+```
+
 The native impaired mode delays only replaceable motion by 40/120 ms, drops every seventh packet, duplicates every fifth with a 160 ms delay and allows reordered delivery. Reliable damage, materials and control messages retain their delivery contract. The native test checks real game entities, bullet contact, duplicate damage suppression and guest death. This is impairment above a localhost TCP fixture, not a real packet-loss measurement. The LAN mode uses two real ENet endpoints on `127.0.0.1`, verifies independent practice progress and RTT samples, then closes and reuses the host port; it is not physical LAN evidence.
 
 For the optional Windows worker, run `verification/build_battle_worker.ps1` then `verification/test_battle_worker.ps1` from the Mod root (remove only a confirmed disposable previous build if present). Add `-Mode native-managed` or `-Mode lan-managed` to the duo harness. Checksum, handshake, raw fallback, gzip round trip and shutdown must pass. `-Mode shop -CheckpointPrefix .tmp_<new-name>` exercises the existing two-wave native shop loop with Mod Loader enabled and saving disabled. Register `.tmp_<new-name>-host-checkpoints` and `.tmp_<new-name>-guest-checkpoints` and their checkpoint files before running, and clean them after both processes stop. Save/restart scenarios remain in the [historical guide](testing.zh-CN.md).
@@ -35,6 +48,11 @@ For the optional Windows worker, run `verification/build_battle_worker.ps1` then
 Require every expected PASS marker and no `SCRIPT ERROR`/failed assertion. Static checks do not replace runtime tests. Existing CI verifies packaged file contents and checksums, PowerShell syntax and optional Windows worker behavior. It cannot run proprietary Brotato scenes without the local game project.
 
 ## Recorded local evidence
+
+- With Mod Loader enabled, `lobby_ui_tests.gd` checks initialization without Steam or custom launch flags, no sockets on entry, then the main menu and simulated lobby. Seven rows survive twenty refreshes without recreation. Clipboard tests use a substitute, not the desktop clipboard.
+- `lan_transport_tests.gd` uses UDP loopback for discovery (including a wrong key and bounded timeout), then ENet for membership and payloads. `-Mode lan` and `lan-managed` exercise two local processes with the broadcast destination replaced by loopback. Neither proves Wi-Fi broadcast or firewall behavior.
+- `live_wave_tests.gd` feeds 40 input opportunities over two simulated seconds. The acknowledged idle guest sent 11 packets (1,982 application bytes); movement and unconfirmed stop inputs remain at full cadence. This is not a whole-game bandwidth or CPU measurement.
+- On Windows, after building the worker and running `verification/build_test_package.ps1` without `-ReleaseTag`, run `node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/bundled_worker_tests.gd`. Require the mounted ZIP handshake without worker flags and rejection of a missing binary and wrong digest. `-Mode lan-managed` separately checks continued play after disconnect. CI checks the embedded digest against the tested Windows binary.
 
 - Binary fixture: 499 vs 692 JSON bytes (27.9% reduction). At 100 iterations, approximately 277/303 us median/p95 for binary encode/decode vs 61/67 us for JSON. Timings are machine-dependent and include validation, not network traffic.
 - Prediction trace: all nine cadence/delay combinations preserve authoritative rows, bound pending input and fade stale prediction. At 30 FPS/100 ms snapshot delay, mean display error was 15.39 pixels vs 56.09 without prediction; correction-distance p95 was 23 pixels.
@@ -47,13 +65,13 @@ These are local simulations. Do not advertise low internet latency, arbitrary-Mo
 
 Use the same bundled release ZIP and verified SHA-256 on each installation. Do not publish room invitations or credentials in logs.
 
-For packaging checks, follow the [Windows build sequence](../README.md#development-and-releases). Verify that `worker/NetPotato.Battle.exe` and its checksum under the Mod root match the tested files. Test the [Steam setup](../README.md#1-verify-and-extract-the-release) once with the default options and once in a fresh folder with `$enableWorker = $true`. Only the second run should stage the verified worker beside the ZIP. A conflicting EXE must stop setup without overwriting it. With the worker options removed, practice should still run without the helper.
+For packaging checks, follow the [Windows build sequence](../README.md#development-and-releases). Verify that `worker/NetPotato.Battle.exe`, its checksum and the bundled adapter pin match the tested binary. Start a private practice session through Mod Loader with no custom arguments; only the combat host should start the worker. Restart with `--netpotato-no-worker` and verify the same scenario without the helper. Never put a separate EXE beside the ZIP for this test.
 
 | Scenario | Required evidence | Status |
 | --- | --- | --- |
 | Two Steam clients, separate PCs/accounts, not friends | Private invitation, version/Mod rejection, stable motion/events and RTT display | Pending physical test |
 | Two PCs on trusted Ethernet/Wi-Fi | Private LAN join, firewall guidance, measured jitter/loss, guest departure and host port reuse | Pending physical test |
-| Steam plus optional same-LAN candidate | Actual per-peer route measurements and stable fallback; no assumed relay preference | Pending physical test |
+| Steam invitation on the same LAN | Steam P2P only, no UDP discovery; record reported route, never assume direct or relay | Pending physical test |
 | Different internet NATs | Record Steam-provided route and failure behavior; no custom NAT traversal claim | Pending physical test |
 | Two through eight independent clients | Native combat/shop performance, entity load, bytes/s and frame-time p95 | Pending physical test |
 | Abrupt native host loss | Safe stop/checkpoint recovery without duplicated rewards, not cosmetic live authority switching | Pending physical test |

@@ -62,10 +62,13 @@ func netp_run_test() -> void:
 		quit(1)
 		return
 	assert(not entry.is_processing_unhandled_key_input())
-	if is_instance_valid(entry._lobby_session):
-		entry._lobby_session.shutdown()
-		entry._lobby_session.queue_free()
-		entry._lobby_session = null
+	assert(is_instance_valid(entry._lobby_session))
+	assert(entry._lobby_session == entry._lan_session and entry._lan_session.initialized)
+	assert(entry._lan_session.lan.socket == null and entry._lan_session._discovery.socket == null)
+	entry._lobby_session.shutdown()
+	entry._lobby_session.queue_free()
+	entry._lobby_session = null
+	entry._lan_session = null
 	scene.theme = load("res://resources/themes/base_theme.tres")
 	scene.set_anchors_and_margins_preset(Control.PRESET_WIDE)
 	var menu_scene := load("res://ui/menus/pages/main_menu.tscn") as PackedScene
@@ -179,8 +182,9 @@ func netp_run_test() -> void:
 	print("NetPotatoProbe: scanned active Mods: ", session.local_manifest.mods.size(), " in ms: ", OS.get_ticks_msec() - scan_started)
 	assert(steam.created_limit == 0)
 	var key_field := panel.get_node("Padding/Layout/Key")
-	assert(key_field.secret and key_field.is_visible_in_tree())
-	key_field.text = PrivateLobbySession.RoomKey.generate()
+	assert(key_field.secret and not key_field.is_visible_in_tree())
+	assert(not panel.get_node("Padding/Layout/Peer").is_visible_in_tree())
+	assert(panel.get_node("Padding/Layout/Actions/JoinInvitation").is_visible_in_tree())
 	panel.on_create_pressed()
 	assert(steam.created_limit == 8 and steam.created_type == 0)
 	session.on_lobby_created(1, 700)
@@ -225,6 +229,10 @@ func netp_run_test() -> void:
 	print("NetPotatoProbe: masked key input, hold, release and focus loss passed")
 	var members := panel.get_node("Padding/Layout/Members")
 	assert(members.get_child_count() == 7)
+	var original_rows := members.get_children()
+	for _iteration in range(20):
+		panel.refresh()
+	assert(members.get_children() == original_rows)
 	for row in members.get_children():
 		var reading: int = readings[row.get_index()]
 		assert(row.get_child(1).get_node("Milliseconds").text == "%d ms" % reading)

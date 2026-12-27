@@ -13,7 +13,13 @@ const VALIDITY_SECONDS := 86400
 static func steam(room: int, owner: int, secret: String) -> String:
 	if room <= 0 or not _valid_id(str(owner)) or not _valid_secret(secret):
 		return ""
-	return _encode({"t": STEAM, "r": room, "o": str(owner), "k": secret, "e": OS.get_unix_time() + VALIDITY_SECONDS})
+	return _encode({"t": STEAM, "r": str(room), "o": str(owner), "k": secret, "e": OS.get_unix_time() + VALIDITY_SECONDS})
+
+
+static func local(secret: String) -> String:
+	if not _valid_secret(secret):
+		return ""
+	return _encode({"t": LAN, "d": "local-v1", "k": secret, "e": OS.get_unix_time() + VALIDITY_SECONDS})
 
 
 static func lan(address: String, secret: String, port: int = LAN_PORT) -> String:
@@ -44,15 +50,27 @@ static func decode(value: String, now: int = -1) -> Dictionary:
 		return {}
 	if int(expiry_value) != expiry_value or int(expiry_value) <= current_time or int(expiry_value) > current_time + VALIDITY_SECONDS:
 		return {}
-	if result.get("t") == STEAM and _valid_id(result.get("o")) and int(result.get("r", 0)) > 0 and _valid_secret(result.get("k", "")):
+	if not _valid_secret(result.get("k")):
+		return {}
+	if result.get("t") == STEAM and _valid_id(result.get("o")) and _valid_room(result.get("r")):
 		return {"transport": STEAM, "room": int(result.r), "owner": int(result.o), "secret": result.k, "expires_at": int(result.e)}
-	if result.get("t") == LAN and _valid_address(result.get("a", "")) and int(result.get("p", 0)) == LAN_PORT and _valid_secret(result.get("k", "")):
+	if result.get("t") == LAN and result.has("d"):
+		if result.d != "local-v1" or result.has("a") or result.has("p"):
+			return {}
+		return {"transport": LAN, "address": "", "port": LAN_PORT, "secret": result.k, "expires_at": int(result.e)}
+	if result.get("t") == LAN and _valid_address(result.get("a", "")) and result.get("p") == LAN_PORT:
 		return {"transport": LAN, "address": result.a, "port": LAN_PORT, "secret": result.k, "expires_at": int(result.e)}
 	return {}
 
 
 static func _encode(fields: Dictionary) -> String:
 	return PREFIX + Marshalls.raw_to_base64(JSON.print(fields).to_utf8())
+
+
+static func _valid_room(value) -> bool:
+	if value is String:
+		return value.length() <= 19 and value.is_valid_integer() and int(value) > 0 and str(int(value)) == value
+	return typeof(value) in [TYPE_INT, TYPE_REAL] and value > 0 and value <= 9007199254740991 and int(value) == value
 
 
 static func _valid_secret(value) -> bool:

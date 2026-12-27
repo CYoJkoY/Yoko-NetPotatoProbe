@@ -3,7 +3,6 @@ extends Reference
 const Transport = preload("lan_transport.gd")
 const Probe = preload("link_probe.gd")
 const Wave = preload("../run/live_wave.gd")
-const OPTION := "--netpotato-practice-lan="
 const MARGIN_MS := 12
 const MAX_BYTES := 1100
 
@@ -15,13 +14,6 @@ var transport := Transport.new()
 var _steam_route := ""
 var _warmup := 0
 var _deadline := 0
-
-
-static func requested() -> String:
-	for argument in OS.get_cmdline_args():
-		if argument.begins_with(OPTION):
-			return argument.substr(OPTION.length())
-	return ""
 
 
 func open(session: Node, target: String, other: int) -> bool:

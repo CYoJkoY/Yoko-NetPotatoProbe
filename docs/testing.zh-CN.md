@@ -1,8 +1,8 @@
-# NetPotatoProbe 0.4.34 本地测试记录
+# NetPotatoProbe 0.4.36 本地测试记录
 
 本文记录开发版测试包与原版场景的验证流程。GitHub 发布包的文件名和启动方式请以 [英文安装说明](../README.md) 为准。下文中的旧版摘要不适用于 GitHub 发布包。
 
-0.4.34 是**私人联机测试版，不是完整联机模式**。Steam 私人房间和私人 LAN 均提供兼容清单检查和合作练习入口。Steam 跨机 P2P、真实 NAT 打洞、跨机线路优选和物理局域网仍未验证。请所有参与者使用同一份包，不与旧版混用或跨版续局。
+0.4.36 是**私人联机测试版，不是完整联机模式**。所有人用 Mod Loader 加载同一份完整 ZIP，保留正常启动选项。从主菜单进入「在线联机」，房主选择 Steam 或 LAN，建房、复制并私发口令；来宾点「从剪贴板加入」，无需选择线路。Steam 的非好友邀请、跨机 P2P、物理局域网和 2–8 人实机测试待验。不与旧版混用或跨版续局。以下独立脚本及旧版本记录不是玩家安装步骤。
 
 ### 增量、插值和分玩家调速（协议 8）
 
@@ -14,19 +14,19 @@
 ### 可选的 C# 快照压缩
 
 - Windows 下在仓库根目录执行 `./verification/build_battle_worker.ps1` 和 `./verification/test_battle_worker.ps1`。前者只向 `dist` 输出单独的 EXE 和摘要，拒绝覆盖现有文件；后者覆盖握手、短帧原样回退、最大帧压缩回读和关闭套接字后退出。
-- 开发环境使用 `--no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/battle_backend_tests.gd`。验证字节一致、超时、断开后只回发一次，并记录 100 次压缩耗时。该脚本立即轮询，不包含实际画面帧间隔。
+- 源码版没有内置摘要。按 [英文测试命令](testing.md#local-commands) 给 `battle_backend_tests.gd` 传入本机编译并测试过的程序摘要及启用参数。验证字节一致、超时、断开后只回发一次，并记录 100 次压缩耗时。该脚本立即轮询，不包含实际画面帧间隔。
 - `native_duo_tests.gd` 双端均加 `--netpotato-expect-compressed`，只给主机加 `--netpotato-managed-battle`。检查双方 `PASS managed motion packets` 和战斗结束标记。`lan_duo_tests.gd` 只给主机加 `--netpotato-managed-battle`，检查主机主动断开组件后仍到达 tick 80、来宾正常退出和端口复用。两组均检查无 `SCRIPT ERROR` 和残余 `NetPotato.Battle` 进程。
-- 正式版按英文 README 核对独立 EXE 摘要并设置两个启动参数。单机验包不带 `--netpotato-lobby` 时，额外检查 `PASS Steam export managed practice snapshot`。这是本机练习帧往返，不能替代双机验收。
+- Windows 战斗主机自动校验、缓存并启动包内的压缩程序。缺失、校验失败或超时则使用普通包。不需要单独下载或启动 EXE。运行 `bundled_worker_tests.gd` 验证挂载本地测试 ZIP 后的自动握手和错误摘要拒绝。可用 `--netpotato-no-worker` 禁用。
 
 房主独处且未开局时可点击「作废旧口令」，再复制新口令。测试时确认旧口令不再有效、剪贴板中无关文本未被覆盖。此操作不能移除聊天记录或剪贴板历史中的副本。口令并非加密消息。
 
 ## 私人局域网实验
 
-主菜单点「在线联机」后，如 ENet 可用，可在大厅顶部选择「LAN · 私人局域网」。房主点「创建 LAN 房间」，再点「复制私人邀请口令」并私下发送。来宾选择 LAN，把口令粘贴到邀请框或直接点「从剪贴板加入」。不会公开列房或广播发现。口令包含 RFC1918 私网 IPv4 地址，默认 UDP 端口为 `27462`。两边必须使用相同游戏、Mod Loader、DLC、启用内容和 Mod 文件清单。旧地址/密钥字段仍可用作备用。
+新 LAN 口令不带地址。房主复制时开启发现监听；来宾使用口令后在同一局域网广播带随机数和校验值的请求，不广播密钥或房间名。UDP `27463` 最多尝试四次，三秒超时。仅在核对回复后连接私网 IPv4 的 ENet 端口 `27462`。双方还要核对游戏、Mod Loader、DLC、启用内容和 Mod 文件清单。超时请检查防火墙、无线隔离，或让房主另建 Steam 房间，不会自动切到互联网。
 
 LAN 使用房主转发的星型连接；房主退出会结束会话，不支持 LAN 主机无缝迁移。游戏数据没有加密，密钥握手只核对双方持有同一密钥，不等于加密或身份认证。需要自行允许 Brotato 的 UDP 流量通过系统防火墙；无线客户端隔离、VLAN、多个网卡等条件可能阻止连接。当前双进程自动测试在同一台电脑的 loopback 上运行，不等同于两台电脑的 LAN 验收。
 
-双人 Steam 练习可选测同一可信局域网内的额外线路：房主启动参数 `--netpotato-practice-lan=host`，来宾 `--netpotato-practice-lan=192.168.1.10`（换为房主私网地址）。双方仍用 Steam 私房加入。稳定测量后，检查主机旁的线路、延迟和悬浮提示。断开额外 LAN 连接，确认练习继续且指示恢复为 Steam 的实际线路或未知。测试完移除参数。只对可替换的小包择优，不是强制 Steam 中继和公网 NAT 打洞的对比。
+Steam 邀请只使用 Steam P2P，不会启动 LAN 发现。是否直连或使用中继由 Steam 决定。以下跨线路实验仅供开发测试，不在正常玩法启用。
 
 `verification/practice_route_tests.gd` 对比真实本机 UDP 和模拟延迟的 Steam，检查切换与失联回退。`verification/live_wave_tests.gd` 对 2 至 8 人逐一模拟主机交接和快速回归。`verification/practice_recovery_tests.gd` 需要传 `--netpotato-practice-dir=目录名` 才实际写盘；第二次使用同一目录并追加 `--netpotato-read-practice`，确认 2 人、8 人换主机重启恢复。无目录参数只输出标识。
 
