@@ -1,4 +1,7 @@
-param([string]$ReleaseTag)
+param(
+    [string]$ReleaseTag,
+    [string]$DistPath = (Join-Path $PSScriptRoot '../dist')
+)
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -14,7 +17,7 @@ if ($PSBoundParameters.ContainsKey('ReleaseTag')) {
     if ($ReleaseTag -cne "v$($manifest.version_number)") {
         throw "Tag must match manifest.json: expected v$($manifest.version_number)"
     }
-    $fileName = "$($manifest.name)-$($manifest.version_number).zip"
+    $fileName = "$($manifest.name)-$($manifest.version_number)-bundled.zip"
 }
 $rawImageSidecars = @('ui/icons/signal_states.png.import', 'verification/artwork/signal_glyphs.png.import')
 if (Get-ChildItem -LiteralPath $root -File -Filter '*.import' -Recurse | Where-Object {
@@ -22,7 +25,13 @@ if (Get-ChildItem -LiteralPath $root -File -Filter '*.import' -Recurse | Where-O
 } | Select-Object -First 1) {
     throw 'This script-only package now requires a Godot resource import step.'
 }
-$dist = [IO.Directory]::CreateDirectory((Join-Path $root 'dist'))
+$dist = Get-Item -LiteralPath $DistPath
+$workerName = 'NetPotato.Battle.exe'
+$worker = Join-Path $dist.FullName $workerName
+$workerDigest = (Get-FileHash -LiteralPath $worker -Algorithm SHA256).Hash.ToLowerInvariant()
+if ((Get-Content -LiteralPath "$worker.sha256" -Raw).Trim() -cne "$workerDigest  $workerName") {
+    throw 'Worker checksum mismatch. Build and test the worker before packaging.'
+}
 $output = Join-Path $dist.FullName $fileName
 if ((Test-Path -LiteralPath $output) -or (Test-Path -LiteralPath "$output.sha256")) {
     throw "Use a clean build directory. Refusing to replace $fileName or its checksum."
@@ -41,12 +50,19 @@ foreach ($required in 'ui/private_lobby.tscn', 'ui/latency_indicator.gd', 'ui/ic
     'extensions/progress_data.gd', 'extensions/run_data.gd', 'extensions/challenge_service.gd') {
     if ($required -cnotin $paths) { throw "Missing runtime file: $required" }
 }
+$sources = @{
+    "worker/$workerName" = $worker
+    "worker/$workerName.sha256" = "$worker.sha256"
+}
+foreach ($relative in $paths) {
+    $sources[$relative] = Join-Path $root $relative
+}
 $archive = [IO.Compression.ZipFile]::Open($output, [IO.Compression.ZipArchiveMode]::Create)
 try {
-    foreach ($relative in ($paths | Sort-Object)) {
+    foreach ($relative in ($sources.Keys | Sort-Object)) {
         $entry = $archive.CreateEntry("mods-unpacked/$modId/$relative")
         $entry.LastWriteTime = [DateTimeOffset]::Parse('2000-01-01T00:00:00Z')
-        $inputStream = [IO.File]::OpenRead((Join-Path $root $relative))
+        $inputStream = [IO.File]::OpenRead($sources[$relative])
         $outputStream = $entry.Open()
         try {
             $inputStream.CopyTo($outputStream)
@@ -60,11 +76,11 @@ try {
 }
 $archive = [IO.Compression.ZipFile]::OpenRead($output)
 try {
-    if ($archive.Entries.Count -ne $paths.Count) { throw 'Unexpected file count' }
-    foreach ($relative in $paths) {
+    if ($archive.Entries.Count -ne $sources.Count) { throw 'Unexpected file count' }
+    foreach ($relative in $sources.Keys) {
         $stream = $archive.GetEntry("mods-unpacked/$modId/$relative").Open()
         try {
-            $expected = Get-FileHash -LiteralPath (Join-Path $root $relative) -Algorithm SHA256
+            $expected = Get-FileHash -LiteralPath $sources[$relative] -Algorithm SHA256
             if ((Get-FileHash -InputStream $stream -Algorithm SHA256).Hash -ne $expected.Hash) {
                 throw "Content mismatch: $relative"
             }
@@ -75,7 +91,7 @@ try {
 } finally {
     $archive.Dispose()
 }
-Write-Host "Verified $($paths.Count) files"
+Write-Host "Verified $($sources.Count) files"
 $digest = Get-FileHash -LiteralPath $output -Algorithm SHA256
 if ($ReleaseTag) {
     [IO.File]::WriteAllText("$output.sha256", "$($digest.Hash.ToLowerInvariant())  $fileName`n", [Text.Encoding]::ASCII)

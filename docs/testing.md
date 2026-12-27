@@ -45,7 +45,9 @@ These are local simulations. Do not advertise low internet latency, arbitrary-Mo
 
 ## Cross-device release checklist
 
-Use the same prerelease ZIP and verified SHA-256 on each installation. Do not publish room invitations or credentials in logs.
+Use the same bundled release ZIP and verified SHA-256 on each installation. Do not publish room invitations or credentials in logs.
+
+For packaging checks, follow the [Windows build sequence](../README.md#development-and-releases). Verify that `worker/NetPotato.Battle.exe` and its checksum under the Mod root match the tested files. Test the [Steam setup](../README.md#1-verify-and-extract-the-release) once with the default options and once in a fresh folder with `$enableWorker = $true`. Only the second run should stage the verified worker beside the ZIP. A conflicting EXE must stop setup without overwriting it. With the worker options removed, practice should still run without the helper.
 
 | Scenario | Required evidence | Status |
 | --- | --- | --- |

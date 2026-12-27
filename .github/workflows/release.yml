@@ -22,6 +22,7 @@ concurrency:
 jobs:
   build:
     name: Verify Mod Loader package
+    needs: worker
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.version.outputs.tag }}
@@ -50,11 +51,26 @@ jobs:
           tag="${RELEASE_TAG:-v$version}"
           [[ "$tag" == "v$version" ]] || { echo "::error::Expected v$version, got $tag"; exit 1; }
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "zip=NetPotatoProbe-$version.zip" >> "$GITHUB_OUTPUT"
+          echo "zip=NetPotatoProbe-$version-bundled.zip" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: tested-worker
+          path: dist
 
       - name: Build Mod Loader ZIP
         shell: pwsh
-        run: ./verification/build_test_package.ps1 -ReleaseTag '${{ steps.version.outputs.tag }}'
+        run: |
+          $invalid = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'bad-worker')
+          Copy-Item dist/NetPotato.Battle.exe $invalid.FullName
+          Set-Content (Join-Path $invalid.FullName 'NetPotato.Battle.exe.sha256') 'invalid'
+          try {
+            ./verification/build_test_package.ps1 -DistPath $invalid.FullName
+            throw 'Package accepted an invalid worker digest'
+          } catch {
+            if ($_.Exception.Message -notlike 'Worker checksum mismatch*') { throw }
+          }
+          ./verification/build_test_package.ps1 -ReleaseTag '${{ steps.version.outputs.tag }}'
 
       - name: Check ZIP integrity, layout and checksum
         working-directory: dist
@@ -66,10 +82,16 @@ jobs:
           unzip -tq "$ZIP"
           prefix=mods-unpacked/Yoko-NetPotatoProbe
           unzip -p "$ZIP" "$prefix/manifest.json" | cmp - ../manifest.json
+          sha256sum --check NetPotato.Battle.exe.sha256
+          for file in NetPotato.Battle.exe NetPotato.Battle.exe.sha256; do
+            unzip -p "$ZIP" "$prefix/worker/$file" | cmp - "$file"
+          done
           unzip -Z1 "$ZIP" | sort > "$RUNNER_TEMP/packaged"
-          git -C .. ls-files manifest.json mod_main.gd steam_api_inventory.gd README.md docs/testing.md docs/testing.zh-CN.md \
-            extensions run session ui verification/{private_lobby_spike,room_evidence,steam_client_probe,steam_tree_smoke}.gd \
-            | sed "s|^|$prefix/|" | sort | diff -u - "$RUNNER_TEMP/packaged"
+          {
+            git -C .. ls-files manifest.json mod_main.gd steam_api_inventory.gd README.md docs/testing.md docs/testing.zh-CN.md \
+              extensions run session ui verification/{private_lobby_spike,room_evidence,steam_client_probe,steam_tree_smoke}.gd
+            printf '%s\n' worker/NetPotato.Battle.exe worker/NetPotato.Battle.exe.sha256
+          } | sed "s|^|$prefix/|" | sort | diff -u - "$RUNNER_TEMP/packaged"
 
           if grep -Eq '(^|/)(\.git|\.github|dist|\.godot|\.import)(/|$)' "$RUNNER_TEMP/packaged"; then
             echo '::error::Development or generated files leaked into the release package.'
@@ -89,7 +111,6 @@ jobs:
   worker:
     name: Verify optional Windows battle worker
     runs-on: windows-2025
-    needs: build
     steps:
       - uses: actions/checkout@v6
         with:
@@ -112,16 +133,16 @@ jobs:
           ./verification/test_battle_worker.ps1
       - uses: actions/upload-artifact@v6
         with:
-          name: BattleWorker-${{ needs.build.outputs.tag }}
+          name: tested-worker
           path: |
             dist/NetPotato.Battle.exe
             dist/NetPotato.Battle.exe.sha256
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 1
 
   release:
-    name: Publish GitHub prerelease
-    needs: [build, worker]
+    name: Publish GitHub release
+    needs: build
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     permissions:
@@ -130,9 +151,6 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           name: NetPotatoProbe-${{ needs.build.outputs.tag }}
-      - uses: actions/download-artifact@v7
-        with:
-          name: BattleWorker-${{ needs.build.outputs.tag }}
       - name: Publish verified assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -141,7 +159,6 @@ jobs:
         run: |
           set -euo pipefail
           sha256sum --check "$ZIP.sha256"
-          sha256sum --check NetPotato.Battle.exe.sha256
-          gh release create "$TAG" "$ZIP" "$ZIP.sha256" NetPotato.Battle.exe NetPotato.Battle.exe.sha256 --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --prerelease --generate-notes --title "NetPotatoProbe $TAG" \
-            --notes "Use the ZIP for private Steam/LAN practice (protocol 8). The Windows worker is optional, off by default and tested locally only. It compresses host motion deltas, not inputs or saves. All players need the same mod ZIP. See the [setup guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md) before launching."
+          gh release create "$TAG" "$ZIP" "$ZIP.sha256" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes --title "NetPotatoProbe $TAG" \
+            --notes "Download $ZIP for private Steam/LAN practice. The ZIP includes the optional Windows compression worker, off by default. Use the same ZIP on every PC. See the [setup guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md) before launching."
