@@ -112,7 +112,7 @@ func run_tests() -> void:
 		panel.native_folder = folder
 		panel.bind_session(session)
 		panel.popup_centered()
-		var controls := panel.get_node("Padding/Layout/Native")
+		var controls := panel.get_node("Frame/Body/Layout/Native")
 		var button := controls.get_node("Reduced" if reduced else ("Resume" if resuming else "Start"))
 		assert(button.is_visible_in_tree())
 		netp_shop_event(controls.get_node("Start" if resuming else "Resume"), "pressed")

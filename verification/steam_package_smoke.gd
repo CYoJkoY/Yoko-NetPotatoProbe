@@ -98,7 +98,7 @@ func check_package() -> bool:
 	var panel = scene.instance()
 	if panel == null:
 		return false
-	var ready: bool = panel.has_method("bind_session") and panel.has_node("Padding/Layout/Arena") and panel.get_node("Padding/Layout/Arena").has_method("attach")
+	var ready: bool = panel.has_method("bind_session") and panel.has_node("Frame/Body/Layout/Arena") and panel.get_node("Frame/Body/Layout/Arena").has_method("attach")
 	panel.free()
 	if not ready:
 		return false

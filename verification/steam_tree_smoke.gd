@@ -68,7 +68,7 @@ func netp_start() -> void:
 		yield(self, "idle_frame")
 	if finished:
 		return
-	if not is_instance_valid(panel) or not panel.scan_error.empty() or not panel.get_node("Padding/Layout/Actions/Create").is_visible_in_tree():
+	if not is_instance_valid(panel) or not panel.scan_error.empty() or not panel.get_node("Frame/Body/Layout/Actions/Create").is_visible_in_tree():
 		netp_fail("Lobby closed or packaged Mod scan failed")
 		return
 	var manifest: Dictionary = session.local_manifest
@@ -131,7 +131,7 @@ func netp_start() -> void:
 		return
 	session.connect("session_error", self, "netp_fail")
 	session.connect("room_created", self, "netp_room_created")
-	if not panel.get_node("Padding/Layout/Actions/Create").is_connected("pressed", panel, "on_create_pressed"):
+	if not panel.get_node("Frame/Body/Layout/Actions/Create").is_connected("pressed", panel, "on_create_pressed"):
 		netp_fail("Create button is not connected")
 		return
 	panel.on_create_pressed()
@@ -152,7 +152,7 @@ func netp_check_practice_resources() -> bool:
 	var wave = session.LiveWave.new()
 	if not wave.rules.load_rules():
 		return false
-	var arena := panel.get_node("Padding/Layout/Arena")
+	var arena := panel.get_node("Frame/Body/Layout/Arena")
 	arena.attach(wave)
 	arena.attach(null)
 	return arena.potato != null and arena.alien != null and arena.pistol != null
@@ -193,7 +193,7 @@ func netp_room_created(room: int) -> void:
 		return
 	print("NetPotatoProbe: own lobby compatibility stamp read back; friend API=", steam.has_method("getFriendRelationship"))
 	panel.refresh()
-	if not panel.get_node("Padding/Layout/Actions/Invite").is_visible_in_tree():
+	if not panel.get_node("Frame/Body/Layout/Actions/Invite").is_visible_in_tree():
 		netp_fail("Owner cannot access private invitations")
 		return
 	panel.hide()

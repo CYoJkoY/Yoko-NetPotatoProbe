@@ -528,7 +528,7 @@ func netp_test_lobby_panel() -> void:
 	var local := PrivateLobbySession.new()
 	assert(local.initialize_lan(sample_manifest(), peer_id))
 	panel.bind_session(session, null, local)
-	var layout := panel.get_node("Padding/Layout")
+	var layout := panel.get_node("Frame/Body/Layout")
 	assert(not layout.get_node("Key").visible and not layout.get_node("Peer").visible)
 	layout.get_node("InvitationCode").text = PrivateLobbySession.InvitationCode.local(RoomKey.generate())
 	panel.on_join_invitation_pressed()

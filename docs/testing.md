@@ -51,9 +51,9 @@ Require every expected PASS marker and no `SCRIPT ERROR`/failed assertion. Stati
 
 - With Mod Loader enabled, `lobby_ui_tests.gd` checks initialization without Steam or custom launch flags, no sockets on entry, then the main menu and simulated lobby. Seven rows survive twenty refreshes without recreation. Clipboard tests use a substitute, not the desktop clipboard.
 
-## v0.4.38 lobby layout
+## Lobby layout
 
-- `lobby_ui_tests.gd` checks the left-aligned lobby title, room/team/invite/action section order, the equal-width invite actions, and the scrollable popup at a simulated 1280×720 viewport. The popup remains within the screen while the member list and practice arena remain reachable through its scroll area.
+- `lobby_ui_tests.gd` checks the Brotato-themed, inset popup; distinct gold section markers; equal-width invitation buttons; wrapped member rows; and keyboard focus. It exercises actual layout at 1280×900 and 1920×1080, with a fixed header and close button and a contained, scrollable room body. Set `NETPOTATO_LOBBY_CAPTURE` and `NETPOTATO_PRACTICE_CAPTURE` to save rendered lobby and practice screenshots when reviewing a change.
 - `lan_transport_tests.gd` uses UDP loopback for discovery (including a wrong key and bounded timeout), then ENet for membership and payloads. `-Mode lan` and `lan-managed` exercise two local processes with the broadcast destination replaced by loopback. Neither proves Wi-Fi broadcast or firewall behavior.
 - `live_wave_tests.gd` feeds 40 input opportunities over two simulated seconds. The acknowledged idle guest sent 11 packets (1,982 application bytes); movement and unconfirmed stop inputs remain at full cadence. This is not a whole-game bandwidth or CPU measurement.
 - On Windows, after building the worker and running `verification/build_test_package.ps1` without `-ReleaseTag`, run `node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/bundled_worker_tests.gd`. Require the mounted ZIP handshake without worker flags and rejection of a missing binary and wrong digest. `-Mode lan-managed` separately checks continued play after disconnect. CI checks the embedded digest against the tested Windows binary.
