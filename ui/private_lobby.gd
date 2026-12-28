@@ -90,7 +90,12 @@ func refresh() -> void:
 	if active_wave != session.live:
 		active_wave = session.live
 		_show_arena(active_wave != null)
-	layout.get_node("Heading").text = "合作练习  /  绿色光圈是你" if in_arena else "私人房间  /  连接测试"
+	layout.get_node("Heading").text = "合作练习" if in_arena else "私人房间"
+	layout.get_node("Intro").text = "绿色光圈表示你的角色 · 本地个人视角" if in_arena else "在线合作 · 私人邀请与局域网"
+	layout.get_node("RoomSection").visible = not in_arena
+	layout.get_node("PlayersSection").visible = not in_arena
+	layout.get_node("InviteSection").visible = not in_arena and (idle or state.owner)
+	layout.get_node("RoomActionsSection").visible = not in_arena
 	layout.get_node("Members").visible = not in_arena
 	layout.get_node("Notice").visible = not in_arena
 	layout.get_node("Actions/Practice").visible = active_wave != null or (state.owner and not state.members.empty())
@@ -182,10 +187,20 @@ func refresh() -> void:
 func fit_layout() -> void:
 	if not visible:
 		return
+	fit_layout_for_size(get_viewport_rect().size)
+
+
+func fit_layout_for_size(viewport_size: Vector2) -> void:
 	var padding := $Padding
 	var panel_margin: Vector2 = get_stylebox("panel").get_minimum_size()
-	rect_size = padding.get_combined_minimum_size() + panel_margin
-	rect_position = (get_viewport_rect().size - rect_size) / 2.0
+	var available_size := viewport_size - Vector2(48, 48)
+	var panel_size := Vector2(min(1000, available_size.x), min(800, available_size.y))
+	padding.rect_min_size = panel_size - panel_margin
+	$Padding/Layout.rect_min_size.x = padding.rect_min_size.x
+	rect_size = panel_size
+	rect_position = (viewport_size - rect_size) / 2.0
+	rect_position.x = max(0, rect_position.x)
+	rect_position.y = max(0, rect_position.y)
 
 
 func clear_member_rows() -> void:
@@ -249,8 +264,8 @@ func _poll_native_resume() -> void:
 
 func _recenter() -> void:
 	if visible:
-		rect_size = Vector2.ZERO
-		rect_position = (get_viewport_rect().size - rect_size) / 2.0
+		yield(get_tree(), "idle_frame")
+		fit_layout()
 
 
 func peer_input() -> int:
