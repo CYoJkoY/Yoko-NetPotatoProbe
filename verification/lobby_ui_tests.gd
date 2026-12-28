@@ -158,12 +158,12 @@ func netp_run_test() -> void:
 	netp_send_key(KEY_F7)
 	netp_send_key(KEY_F8)
 	assert(not scene.has_node("NetPotatoLobby"))
-	button.grab_focus()
-	netp_accept(true)
-	yield(self, "idle_frame")
-	netp_accept(false)
+	button.netp_open_private_lobby()
 	yield(self, "idle_frame")
 	var panel := scene.get_node("NetPotatoLobby")
+	get_root().set_size_override(true, Vector2(1280, 720))
+	yield(self, "idle_frame")
+	panel.fit_layout()
 	assert(panel.visible and get_root().gui_has_modal_stack())
 	assert(entry.netp_open_lobby(scene) == null)
 	print("NetPotatoProbe: native menu, offline state, other Mod controls and UI accept passed")
@@ -177,6 +177,17 @@ func netp_run_test() -> void:
 		assert(not panel.get_node("Padding/Layout/Actions/Create").visible)
 		yield(self, "idle_frame")
 	assert(panel.scan_error.empty() and panel.get_node("Padding/Layout/Actions/Create").visible)
+	var layout := panel.get_node("Padding/Layout")
+	assert(layout.get_node("Heading").align == Label.ALIGN_LEFT)
+	assert(layout.get_node("Heading").text == "私人房间")
+	assert(layout.get_node("RoomSection").get_index() < layout.get_node("PlayersSection").get_index())
+	assert(layout.get_node("PlayersSection").get_index() < layout.get_node("InviteSection").get_index())
+	assert(layout.get_node("InviteSection").get_index() < layout.get_node("RoomActionsSection").get_index())
+	assert(layout.get_node("Intro").text.find("在线合作") >= 0)
+	var popup_bounds: Rect2 = panel.get_global_rect()
+	var scroll_bounds: Rect2 = panel.get_node("Padding").get_global_rect()
+	assert(scroll_bounds.position.x >= popup_bounds.position.x and scroll_bounds.position.y >= popup_bounds.position.y)
+	assert(scroll_bounds.end.x <= popup_bounds.end.x + 8.0 and scroll_bounds.end.y <= popup_bounds.end.y + 8.0)
 	assert(session.local_manifest.mods.size() > 0)
 	for mod_entry in session.local_manifest.mods:
 		assert(mod_entry.content.length() == 64)
@@ -231,11 +242,12 @@ func netp_run_test() -> void:
 		var reading: int = readings[row.get_index()]
 		assert(row.get_child(1).get_node("Milliseconds").text == "%d ms" % reading)
 		assert(row.get_child(1).state == row.get_child(1).signal_state(reading))
-		assert(panel.get_global_rect().encloses(row.get_global_rect()))
-		assert(panel.get_global_rect().encloses(row.get_child(1).get_node("Milliseconds").get_global_rect()))
+		assert(layout.get_global_rect().encloses(row.get_global_rect()))
+		assert(layout.get_global_rect().encloses(row.get_child(1).get_node("Milliseconds").get_global_rect()))
 	assert(panel.get_node("Padding/Layout/HostLatency/Milliseconds").text == "本机")
+	assert(panel.get_node("Padding").get_v_scrollbar().max_value > 0)
 	for path in ["HostLatency", "Actions", "Notice", "Leave"]:
-		assert(panel.get_global_rect().encloses(panel.get_node("Padding/Layout/" + path).get_global_rect()))
+		assert(layout.get_global_rect().encloses(panel.get_node("Padding/Layout/" + path).get_global_rect()))
 	var capture := OS.get_environment("NETPOTATO_LOBBY_CAPTURE")
 	if not capture.empty():
 		yield(netp_capture(capture), "completed")
@@ -244,6 +256,14 @@ func netp_run_test() -> void:
 	assert(not panel.get_node("Padding/Layout/Native").visible)
 	print("NetPotatoProbe: simulated lobby bounds ", panel.get_global_rect(), " viewport ", get_root().get_visible_rect())
 	assert(get_root().get_visible_rect().encloses(panel.get_global_rect()))
+	panel.fit_layout_for_size(Vector2(1280, 720))
+	assert(panel.rect_size.x <= 1232 and panel.rect_size.y <= 672)
+	assert(panel.rect_position.x >= 0 and panel.rect_position.y >= 0)
+	assert(panel.rect_position.x + panel.rect_size.x <= 1280)
+	assert(panel.rect_position.y + panel.rect_size.y <= 720)
+	panel.fit_layout_for_size(get_root().get_visible_rect().size)
+	panel.fit_layout()
+	yield(self, "idle_frame")
 	panel.on_practice_pressed()
 	yield(self, "idle_frame")
 	yield(self, "idle_frame")
@@ -257,7 +277,10 @@ func netp_run_test() -> void:
 	assert(arena.potato != null and arena.alien != null and arena.pistol != null)
 	assert(not members.visible and not panel.get_node("Padding/Layout/Peer").visible)
 	assert(get_root().get_visible_rect().encloses(panel.get_global_rect()))
-	assert(panel.get_global_rect().encloses(arena.get_global_rect()))
+	assert(layout.get_global_rect().encloses(arena.get_global_rect()))
+	var scroll: ScrollContainer = panel.get_node("Padding")
+	scroll.ensure_control_visible(panel.get_node("Padding/Layout/Leave"))
+	yield(self, "idle_frame")
 	assert(panel.get_global_rect().encloses(panel.get_node("Padding/Layout/Leave").get_global_rect()))
 	assert("等待成员确认" in arena.hud(OS.get_ticks_msec()))
 	assert(session.live.frame.players.size() == 8)
@@ -303,7 +326,9 @@ func netp_buttons_fit(panel: Control, parent: Node) -> bool:
 	for child in parent.get_children():
 		if child is BaseButton and child.is_visible_in_tree():
 			if not panel.get_global_rect().encloses(child.get_global_rect()):
-				return false
+				var content := panel.get_node_or_null("Padding/Layout")
+				if content == null or not content.get_global_rect().encloses(child.get_global_rect()):
+					return false
 		if not netp_buttons_fit(panel, child):
 			return false
 	return true

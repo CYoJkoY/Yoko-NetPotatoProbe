@@ -82,6 +82,8 @@ The open-source [BrotatoOnline](https://github.com/xx666zz/BrotatoOnline) is a s
 
 With NetPotatoProbe enabled in Mod Loader, launch Brotato with your normal launch options. Select **Online Co-op** just below **Start** with the mouse or the menu's usual confirm action. The Mod collects and hashes its compatibility manifest once during startup; opening the private lobby reuses that cached result instead of starting another scan. The button does not create a room. Steam networking selects the private Steam path; without Steam, the panel can use private LAN when ENet is available. No function key is reserved.
 
+The lobby keeps Brotato's native typography, warm accent colors and button treatment, with a left-aligned title and clearly labeled room, team, invite and action sections. Its content scrolls inside the window on shorter displays so the seven-player list, practice area and controls remain reachable without expanding beyond the screen.
+
 After the startup manifest is ready, follow [Start a private game](#start-a-private-game). Joining still checks the cached game, protocol and Mod compatibility data against the room. The isolated test below is for developers only.
 
 ### Compatibility with custom menus
@@ -120,7 +122,7 @@ On each PC, open [Releases](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/relea
 Run this in PowerShell. It checks the archive before extracting any launch script and prints a single line for Steam:
 
 ```powershell
-$version = Read-Host 'Downloaded version without the v prefix (for example, 0.4.37)'
+$version = Read-Host 'Downloaded version without the v prefix (for example, 0.4.38)'
 $zip = "C:\Tests\NetPotatoProbe-$version-bundled.zip"
 $expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw -ErrorAction Stop) -split '\s+')[0]
 $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256 -ErrorAction Stop).Hash
@@ -179,7 +181,7 @@ Practice data lives in `user://Yoko-NetPotatoProbe/practice`, separately from va
 
 ## Compatibility and network behavior
 
-Version 0.4.37 retains protocol 8 and native motion envelope v1. All players need the same build, even when the protocol number matches. Finish any interrupted run on the original build before upgrading. After the host acknowledges a stop, practice guests send idle input every 200 ms instead of every 50 ms. Movement resumes at normal cadence without waiting for the next heartbeat.
+Version 0.4.38 retains protocol 8 and native motion envelope v1. It refines the lobby with native-style grouped sections, a contained scroll layout, and equal-width invitation controls. All players need the same build, even when the protocol number matches. Finish any interrupted run on the original build before upgrading. After the host acknowledges a stop, practice guests send idle input every 200 ms instead of every 50 ms. Movement resumes at normal cadence without waiting for the next heartbeat.
 
 - **Before joining:** The guest requests lobby metadata and checks the protocol, game, Mod Loader and compatibility digest. Missing, timed-out or incompatible data stops the join.
 - **After joining:** Peers compare DLC, enabled content, mod IDs, versions and file digests in both directions. The compatibility check hashes relative paths and file bytes for scripts, assemblies, scenes, resources, JSON and CFG files. Hidden entries and this mod's `verification/` directory are excluded. Even different line endings can matter. External settings and dynamically generated content are not exhaustively covered.
@@ -243,10 +245,10 @@ Run the following from the repository root with PowerShell 7 on Windows in a cle
 ```powershell
 ./verification/build_battle_worker.ps1
 ./verification/test_battle_worker.ps1
-./verification/build_test_package.ps1 -ReleaseTag v0.4.37
+./verification/build_test_package.ps1 -ReleaseTag v0.4.38
 ```
 
-The first two scripts compile and test the worker in `dist/`. The `.cs.txt` suffix keeps it out of the game's own C# project. The last script verifies the worker checksum and writes the bundled ZIP and its SHA-256 file to `dist/`. Omit `-ReleaseTag` for a local `Yoko-NetPotatoProbe-0.4.37-test.zip`. The package root is `mods-unpacked/Yoko-NetPotatoProbe/`. The build checks each file against its source or pinned adapter and refuses to overwrite an existing output.
+The first two scripts compile and test the worker in `dist/`. The `.cs.txt` suffix keeps it out of the game's own C# project. The last script verifies the worker checksum and writes the bundled ZIP and its SHA-256 file to `dist/`. Omit `-ReleaseTag` for a local `Yoko-NetPotatoProbe-0.4.38-test.zip`. The package root is `mods-unpacked/Yoko-NetPotatoProbe/`. The build checks each file against its source or pinned adapter and refuses to overwrite an existing output.
 
 The [release workflow](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/blob/main/.github/workflows/release.yml) tests the Windows worker before packaging it. It checks the greeting, raw fallback, gzip round trips through 256 KiB and shutdown, then compares the archived worker and checksum with those tested. After a squash merge, push a new `vX.Y.Z` tag matching `manifest.json`. GitHub Actions publishes a normal release with only the bundled ZIP and its checksum. Manual dispatch takes an unpublished tag containing the bundled packaging scripts. CI does not run Brotato or connect to Steam.
 
