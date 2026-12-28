@@ -39,7 +39,7 @@ func _process(_delta: float) -> void:
 	if visible and session != null and OS.get_ticks_msec() >= refresh_after:
 		refresh()
 	if visible and in_arena:
-		$Padding/Layout/Phase.text = $Padding/Layout/Arena.hud(OS.get_ticks_msec())
+		$Frame/Body/Layout/Phase.text = $Frame/Body/Layout/Arena.hud(OS.get_ticks_msec())
 
 
 func _exit_tree() -> void:
@@ -56,7 +56,7 @@ func _exit_tree() -> void:
 func bind_session(lobby: Node, manifest_scan: Reference = null, lan_lobby: Node = null, owner: Node = null, manifest_error := "") -> void:
 	session = lobby
 	sessions = [lobby]
-	var mode := $Padding/Layout/Mode
+	var mode := $Frame/Body/Layout/Mode
 	mode.clear()
 	mode.add_item("LAN · 私人局域网" if lobby.lan != null else "Steam · 私人邀请")
 	if is_instance_valid(lan_lobby) and lan_lobby != lobby and lan_lobby.initialized:
@@ -69,7 +69,7 @@ func bind_session(lobby: Node, manifest_scan: Reference = null, lan_lobby: Node 
 		owner.connect("netp_manifest_ready", self, "on_startup_manifest_ready", [], CONNECT_ONESHOT)
 	session.connect("session_error", self, "on_session_error")
 	session.connect("peer_compatibility_changed", self, "on_peer_compatibility_changed")
-	$Padding/Layout/HostLatency.bind_session(session)
+	$Frame/Body/Layout/HostLatency.bind_session(session)
 	refresh()
 
 
@@ -77,27 +77,27 @@ func refresh() -> void:
 	refresh_after = OS.get_ticks_msec() + 500
 	var state: Dictionary = session.room_status()
 	call_deferred("fit_layout")
-	$Padding/Layout/HostLatency.refresh_host()
+	$Frame/Body/Layout/HostLatency.refresh_host()
 	if Engine.has_singleton("Steam"):
 		var report: String = session.diagnostic_status(state)
 		if report != last_report:
 			print("NetPotatoProbe: ", report)
 			last_report = report
-	var layout := $Padding/Layout
+	var layout := $Frame/Body/Layout
 	var idle: bool = state.phase == "idle" and scan == null and scan_error.empty()
-	$Padding/Layout/Mode.disabled = not idle or sessions.size() < 2
-	$Padding/Layout/Mode.visible = not in_arena
+	$Frame/Body/Layout/Mode.disabled = not idle or sessions.size() < 2
+	$Frame/Body/Layout/Mode.visible = idle and sessions.size() > 1 and not in_arena
 	if active_wave != session.live:
 		active_wave = session.live
 		_show_arena(active_wave != null)
-	layout.get_node("Heading").text = "合作练习" if in_arena else "私人房间"
-	layout.get_node("Intro").text = "绿色光圈表示你的角色 · 本地个人视角" if in_arena else "在线合作 · 私人邀请与局域网"
+	$Frame/Header/Heading.text = "合作练习" if in_arena else "私人房间"
+	$Frame/Header/Intro.text = "绿色光圈是你的角色 · 个人视角" if in_arena else "在线合作 · 私人邀请与局域网"
 	layout.get_node("RoomSection").visible = not in_arena
 	layout.get_node("PlayersSection").visible = not in_arena
 	layout.get_node("InviteSection").visible = not in_arena and (idle or state.owner)
-	layout.get_node("RoomActionsSection").visible = not in_arena
+	layout.get_node("RoomActionsSection").visible = not in_arena and (idle or state.owner or active_wave != null)
 	layout.get_node("Members").visible = not in_arena
-	layout.get_node("Notice").visible = not in_arena
+	layout.get_node("Notice").visible = not in_arena and not layout.get_node("Notice").text.empty()
 	layout.get_node("Actions/Practice").visible = active_wave != null or (state.owner and not state.members.empty())
 	layout.get_node("Actions/Practice").disabled = session.is_resuming()
 	layout.get_node("Actions/Resume").visible = active_wave == null and state.owner and not state.members.empty()
@@ -105,7 +105,8 @@ func refresh() -> void:
 	layout.get_node("Native").visible = _can_open_native()
 	layout.get_node("Native/Reduced").visible = session.RosterRecovery.eligible(session.native_source, session.compatible_peers())
 	layout.get_node("Actions/Practice").text = "房间管理" if in_arena else ("返回练习" if active_wave != null else "开始练习")
-	layout.get_node("Identity").text = ("本机 LAN 身份：%s" % state.local_id) if session.lan != null else ("我的 SteamID64：%s" % state.local_id)
+	var identity_text: String = ("LAN · 本机身份 %s" % state.local_id) if session.lan != null else ("Steam · 我的 SteamID64 %s" % state.local_id)
+	layout.get_node("Identity").text = identity_text
 	layout.get_node("Actions/Create").visible = idle
 	layout.get_node("Actions/Wait").visible = false
 	layout.get_node("Actions/JoinInvitation").visible = idle
@@ -130,9 +131,9 @@ func refresh() -> void:
 			save_status = "缺员，暂停保存"
 		layout.get_node("Identity").text = "主机 %s  ·  第 %d 任  ·  %s" % [active_wave.host, active_wave.epoch, save_status if not save_status.empty() else "自动射击"]
 		layout.get_node("Phase").text = layout.get_node("Arena").hud(OS.get_ticks_msec())
-		layout.get_node("Leave").text = "离开房间并关闭"
+		$Frame/Leave.text = "离开房间并关闭"
 		return
-	layout.get_node("Leave").text = "关闭" if idle else "取消并关闭"
+	$Frame/Leave.text = "关闭" if idle else "取消并关闭"
 	if scan != null or not scan_error.empty():
 		layout.get_node("Phase").text = "正在加载启动时的 Mod 清单：%d / %d" % [scan.index, scan.manifest.mods.size()] if scan != null else scan_error
 		set_member_notice("")
@@ -170,7 +171,9 @@ func refresh() -> void:
 			new_row.get_child(1).get_node("Milliseconds").add_font_override("font", MEMBER_FONT)
 		var row := rows.get_child(index)
 		index += 1
-		row.get_child(0).text = "%s  %s   %s" % [role, member.id, result]
+		row.get_child(0).text = "%s  %s\n%s" % [role, member.id, result]
+		row.get_child(0).autowrap = true
+		row.get_child(0).hint_tooltip = "%s  %s · %s" % [role, member.id, result]
 		var latency := row.get_child(1)
 		latency.set_reading(member.rtt_ms, member.timeout, member.ready)
 		latency.set_quality(member.quality)
@@ -181,7 +184,7 @@ func refresh() -> void:
 		layout.get_node("Phase").text = "正在核对所有成员的本地进度…"
 	if state.members.empty():
 		set_member_notice("等待来宾加入")
-	layout.get_node("Leave").text = "离开房间并关闭"
+	$Frame/Leave.text = "离开房间并关闭"
 
 
 func fit_layout() -> void:
@@ -191,37 +194,42 @@ func fit_layout() -> void:
 
 
 func fit_layout_for_size(viewport_size: Vector2) -> void:
-	var padding := $Padding
 	var panel_margin: Vector2 = get_stylebox("panel").get_minimum_size()
-	var available_size := viewport_size - Vector2(48, 48)
+	var available_size: Vector2 = viewport_size - Vector2(32, 32)
 	var panel_size := Vector2(min(1000, available_size.x), min(800, available_size.y))
-	padding.rect_min_size = panel_size - panel_margin
-	$Padding/Layout.rect_min_size.x = padding.rect_min_size.x
+	$Frame.rect_min_size = panel_size - panel_margin
 	rect_size = panel_size
 	rect_position = (viewport_size - rect_size) / 2.0
 	rect_position.x = max(0, rect_position.x)
 	rect_position.y = max(0, rect_position.y)
+	$Frame/Body/Layout/OwnerKey/CopyInvitation.rect_min_size.x = 0
+	$Frame/Body/Layout/OwnerKey/Rotate.rect_min_size.x = 0
+	var invitation_width: float = ($Frame.rect_min_size.x - 28.0) / 2.0
+	$Frame/Body/Layout/OwnerKey/CopyInvitation.rect_min_size.x = invitation_width
+	$Frame/Body/Layout/OwnerKey/Rotate.rect_min_size.x = invitation_width
 
 
 func clear_member_rows() -> void:
-	for row in $Padding/Layout/Members.get_children():
+	for row in $Frame/Body/Layout/Members.get_children():
 		row.free()
 
 
 func set_member_notice(text: String) -> void:
-	var rows := $Padding/Layout/Members
+	var rows := $Frame/Body/Layout/Members
 	if rows.get_child_count() == 1 and rows.get_child(0) is Label and rows.get_child(0).text == text:
 		return
 	clear_member_rows()
 	var label := Label.new()
 	label.text = text
-	$Padding/Layout/Members.add_child(label)
+	label.add_font_override("font", MEMBER_FONT)
+	label.autowrap = true
+	$Frame/Body/Layout/Members.add_child(label)
 
 
 func _show_arena(enabled: bool) -> void:
 	in_arena = enabled
-	$Padding/Layout/Arena.visible = enabled
-	$Padding/Layout/Arena.attach(active_wave if enabled else null)
+	$Frame/Body/Layout/Arena.visible = enabled
+	$Frame/Body/Layout/Arena.attach(active_wave if enabled else null)
 	if enabled and is_inside_tree():
 		var focus := get_focus_owner()
 		if focus != null:
@@ -256,7 +264,7 @@ func _poll_native_resume() -> void:
 	native_return_pending = false
 	var reopen := native_hidden
 	native_hidden = false
-	$Padding/Layout/Actions.show()
+	$Frame/Body/Layout/Actions.show()
 	refresh()
 	if reopen:
 		popup_centered()
@@ -269,9 +277,9 @@ func _recenter() -> void:
 
 
 func peer_input() -> int:
-	var raw: String = $Padding/Layout/Peer.text.strip_edges()
+	var raw: String = $Frame/Body/Layout/Peer.text.strip_edges()
 	if raw.length() != 17 or not raw.is_valid_integer() or str(int(raw)) != raw or int(raw) <= 0 or int(raw) == session.room_status().local_id:
-		$Padding/Layout/Notice.text = "请输入对方的 17 位 SteamID64，不是昵称或好友代码。"
+		$Frame/Body/Layout/Notice.text = "请输入对方的 17 位 SteamID64，不是昵称或好友代码。"
 		return 0
 	return int(raw)
 
@@ -280,41 +288,41 @@ func peer_input() -> int:
 
 func on_mode_selected(index: int) -> void:
 	if index < 0 or index >= sessions.size() or scan != null or not scan_error.empty() or not session._idle_session():
-		$Padding/Layout/Mode.select(sessions.find(session))
+		$Frame/Body/Layout/Mode.select(sessions.find(session))
 		return
 	var next_session: Node = sessions[index]
 	if next_session == session or not next_session.update_manifest(session.local_manifest):
-		$Padding/Layout/Mode.select(sessions.find(session))
+		$Frame/Body/Layout/Mode.select(sessions.find(session))
 		return
 	session.disconnect("session_error", self, "on_session_error")
 	session.disconnect("peer_compatibility_changed", self, "on_peer_compatibility_changed")
 	session = next_session
 	session.connect("session_error", self, "on_session_error")
 	session.connect("peer_compatibility_changed", self, "on_peer_compatibility_changed")
-	$Padding/Layout/HostLatency.bind_session(session)
-	$Padding/Layout/Peer.clear()
-	$Padding/Layout/Key.clear()
-	$Padding/Layout/Notice.text = ""
+	$Frame/Body/Layout/HostLatency.bind_session(session)
+	$Frame/Body/Layout/Peer.clear()
+	$Frame/Body/Layout/Key.clear()
+	$Frame/Body/Layout/Notice.text = ""
 	refresh()
 
 func on_create_pressed() -> void:
-	$Padding/Layout/Notice.text = "" if session.create_private_room() else "暂时无法创建房间。"
+	$Frame/Body/Layout/Notice.text = "" if session.create_private_room() else "暂时无法创建房间。"
 	if session.lan != null and session.is_room_owner():
-		$Padding/Layout/Notice.text = "请复制口令，私发给同一局域网内的玩家。"
+		$Frame/Body/Layout/Notice.text = "请复制口令，私发给同一局域网内的玩家。"
 	refresh()
 
 
 func on_copy_invitation_pressed() -> void:
 	var code: String = session.invitation_code()
 	if code.empty():
-		$Padding/Layout/Notice.text = "房间尚未就绪，或局域网发现端口 UDP 27463 不可用。"
+		$Frame/Body/Layout/Notice.text = "房间尚未就绪，或局域网发现端口 UDP 27463 不可用。"
 		return
 	clipboard_api.clipboard = code
 	if clipboard_api.clipboard != code:
-		$Padding/Layout/Notice.text = "剪贴板不可用，请稍后再试。"
+		$Frame/Body/Layout/Notice.text = "剪贴板不可用，请稍后再试。"
 		return
 	copied_digest = code.sha256_text()
-	$Padding/Layout/Notice.text = "私人邀请口令已复制。口令是可转发的入房凭证，请只发送给受邀玩家。"
+	$Frame/Body/Layout/Notice.text = "私人邀请口令已复制。口令是可转发的入房凭证，请只发送给受邀玩家。"
 
 
 func on_startup_manifest_ready(error: String) -> void:
@@ -332,20 +340,20 @@ func _clear_copied_invitation() -> void:
 func on_rotate_invitation_pressed() -> void:
 	if session.rotate_invitation():
 		_clear_copied_invitation()
-		$Padding/Layout/Notice.text = "旧口令已作废。请重新复制私人邀请口令。"
+		$Frame/Body/Layout/Notice.text = "旧口令已作废。请重新复制私人邀请口令。"
 	else:
-		$Padding/Layout/Notice.text = "未能更换口令。请确认只有你在房间内且未开局。"
+		$Frame/Body/Layout/Notice.text = "未能更换口令。请确认只有你在房间内且未开局。"
 	refresh()
 
 
 func on_join_invitation_pressed() -> void:
-	var code: String = $Padding/Layout/InvitationCode.text.strip_edges()
+	var code: String = $Frame/Body/Layout/InvitationCode.text.strip_edges()
 	var from_clipboard := code.empty()
 	if from_clipboard:
 		code = clipboard_api.clipboard.strip_edges()
 	var reason := _join_code(code)
-	$Padding/Layout/InvitationCode.clear()
-	$Padding/Layout/Notice.text = "" if reason.empty() else reason
+	$Frame/Body/Layout/InvitationCode.clear()
+	$Frame/Body/Layout/Notice.text = "" if reason.empty() else reason
 	if reason.empty() and from_clipboard and clipboard_api.clipboard.strip_edges() == code:
 		clipboard_api.clipboard = ""
 	refresh()
@@ -362,7 +370,7 @@ func _join_code(code: String) -> String:
 		if (sessions[index].lan != null) == local:
 			if sessions[index] != session:
 				on_mode_selected(index)
-				$Padding/Layout/Mode.select(index)
+				$Frame/Body/Layout/Mode.select(index)
 			return session.join_invitation_code(code)
 	return "局域网功能不可用。" if local else "请登录 Steam 并重新启动游戏后加入。"
 
@@ -371,12 +379,12 @@ func on_practice_pressed() -> void:
 	if session.live != null:
 		_show_arena(not in_arena)
 	elif not session.start_practice():
-		$Padding/Layout/Notice.text = "无法开始练习，请确认全员均已通过双向校验。"
+		$Frame/Body/Layout/Notice.text = "无法开始练习，请确认全员均已通过双向校验。"
 	refresh()
 
 
 func on_resume_pressed() -> void:
-	$Padding/Layout/Notice.text = "" if session.resume_practice(OS.get_ticks_msec()) else "请原班成员全部通过校验后重试。"
+	$Frame/Body/Layout/Notice.text = "" if session.resume_practice(OS.get_ticks_msec()) else "请原班成员全部通过校验后重试。"
 	refresh()
 
 
@@ -384,60 +392,60 @@ func on_native_pressed(create: bool, reduced: bool = false) -> void:
 	if not _can_open_native() or get_parent() != get_tree().current_scene:
 		return
 	var resume: Node = load("res://mods-unpacked/Yoko-NetPotatoProbe/run/native_resume.gd").new()
-	var slot := int($Padding/Layout/Native/Slot.value)
+	var slot := int($Frame/Body/Layout/Native/Slot.value)
 	var reason: String = resume.open_slot(session, slot, create, native_folder, reduced)
 	if not reason.empty():
 		resume.free()
-		$Padding/Layout/Notice.text = reason
+		$Frame/Body/Layout/Notice.text = reason
 		return
 	native_pending = true
-	$Padding/Layout/Actions.hide()
-	$Padding/Layout/Native.hide()
-	$Padding/Layout/Notice.text = "正在核对共同进度，请所有队友选择存档槽 %d 并确认。" % slot
+	$Frame/Body/Layout/Actions.hide()
+	$Frame/Body/Layout/Native.hide()
+	$Frame/Body/Layout/Notice.text = "正在核对共同进度，请所有队友选择存档槽 %d 并确认。" % slot
 
 
 func on_wait_pressed() -> void:
 	if session.lan != null:
-		var address: String = $Padding/Layout/Peer.text.strip_edges()
-		var secret: String = $Padding/Layout/Key.text.strip_edges().to_lower()
-		$Padding/Layout/Notice.text = "" if session.join_lan(address, secret) else "请输入房主私网 IPv4 和有效的 32 位密钥。"
+		var address: String = $Frame/Body/Layout/Peer.text.strip_edges()
+		var secret: String = $Frame/Body/Layout/Key.text.strip_edges().to_lower()
+		$Frame/Body/Layout/Notice.text = "" if session.join_lan(address, secret) else "请输入房主私网 IPv4 和有效的 32 位密钥。"
 		refresh()
 		return
 	var peer_id := peer_input()
 	if peer_id > 0:
-		var key: String = $Padding/Layout/Key.text.strip_edges().to_lower()
-		$Padding/Layout/Notice.text = "" if session.wait_for_invite(peer_id, key) else "请输入 32 位房间密钥（0–9、a–f）。"
+		var key: String = $Frame/Body/Layout/Key.text.strip_edges().to_lower()
+		$Frame/Body/Layout/Notice.text = "" if session.wait_for_invite(peer_id, key) else "请输入 32 位房间密钥（0–9、a–f）。"
 		refresh()
 
 
 func on_invite_pressed() -> void:
 	var peer_id := peer_input()
 	if peer_id > 0:
-		$Padding/Layout/Notice.text = "邀请已提交，等待对方加入。" if session.invite_player(peer_id) else "无法发送邀请。"
+		$Frame/Body/Layout/Notice.text = "邀请已提交，等待对方加入。" if session.invite_player(peer_id) else "无法发送邀请。"
 
 
 func on_remove_pressed() -> void:
 	var peer_id := peer_input()
 	if peer_id > 0:
-		$Padding/Layout/Notice.text = "已清退该成员。" if session.remove_player(peer_id) else "无法清退，请确认成员 ID 和房主权限。"
+		$Frame/Body/Layout/Notice.text = "已清退该成员。" if session.remove_player(peer_id) else "无法清退，请确认成员 ID 和房主权限。"
 		refresh()
 
 
 func on_peer_compatibility_changed(_peer_id: int, accepted: bool, reasons: PoolStringArray) -> void:
 	if not reasons.empty():
-		$Padding/Layout/Notice.text = "兼容检查失败：%s" % reasons.join("；").substr(0, 150)
+		$Frame/Body/Layout/Notice.text = "兼容检查失败：%s" % reasons.join("；").substr(0, 150)
 	elif accepted:
-		$Padding/Layout/Notice.text = "双向校验通过。全员就绪后，房主可开始一波练习。"
+		$Frame/Body/Layout/Notice.text = "双向校验通过。全员就绪后，房主可开始一波练习。"
 	refresh()
 
 
 func on_session_error(message: String) -> void:
-	$Padding/Layout/Notice.text = message
+	$Frame/Body/Layout/Notice.text = message
 	refresh()
 
 
 func on_panel_hidden() -> void:
-	$Padding/Layout/Key.clear()
+	$Frame/Body/Layout/Key.clear()
 	if native_hidden:
 		return
 	session.leave_room()
