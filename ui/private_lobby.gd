@@ -1,6 +1,7 @@
 extends PopupPanel
 
 const LatencyIndicator = preload("latency_indicator.gd")
+const MemberRow = preload("member_row.gd")
 const InvitationCode = preload("../session/invitation_code.gd")
 const MEMBER_FONT = preload("res://resources/fonts/actual/base/font_26.tres")
 
@@ -161,11 +162,16 @@ func refresh() -> void:
 		elif member.ready and member.rtt_ms < 0:
 			result += " · 换线测速" if member.quality.switching else " · 测速中"
 		if index >= rows.get_child_count():
-			var new_row := HBoxContainer.new()
+			var new_row := MemberRow.new()
+			new_row.rect_min_size = Vector2(0, 68)
+			new_row.add_constant_override("separation", 10)
 			rows.add_child(new_row)
 			var identity := Label.new()
 			identity.add_font_override("font", MEMBER_FONT)
+			identity.add_color_override("font_color", Color("eee9df"))
 			identity.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			identity.rect_min_size = Vector2(0, 58)
+			identity.valign = Label.VALIGN_CENTER
 			new_row.add_child(identity)
 			new_row.add_child(LatencyIndicator.new())
 			new_row.get_child(1).get_node("Milliseconds").add_font_override("font", MEMBER_FONT)
@@ -178,7 +184,10 @@ func refresh() -> void:
 		latency.set_reading(member.rtt_ms, member.timeout, member.ready)
 		latency.set_quality(member.quality)
 		latency.hint_tooltip = "本机与该成员的往返延迟。" + latency.hint_tooltip
+		row.set_presence(member.owner, member.ready)
 	var local_role := "房主" if state.owner else "成员"
+	layout.get_node("LocalSeat").text = "%s\n%s\n%s" % ["房主席位" if state.owner else "你的席位", state.local_id, "房间管理权限" if state.owner else "已连接到房间"]
+	layout.get_node("PlayersSection").text = "队伍席位    %d / %d" % [1 + state.members.size(), session.MAX_PLAYERS]
 	layout.get_node("Phase").text = "私人房间 · 你是%s · %d / %d" % [local_role, 1 + state.members.size(), session.MAX_PLAYERS]
 	if session.is_resuming():
 		layout.get_node("Phase").text = "正在核对所有成员的本地进度…"

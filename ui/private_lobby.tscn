@@ -1,4 +1,4 @@
-[gd_scene load_steps=10 format=2]
+[gd_scene load_steps=14 format=2]
 
 [ext_resource path="res://mods-unpacked/Yoko-NetPotatoProbe/ui/private_lobby.gd" type="Script" id=1]
 [ext_resource path="res://mods-unpacked/Yoko-NetPotatoProbe/ui/practice_arena.gd" type="Script" id=2]
@@ -35,6 +35,54 @@ border_color = Color( 0.94, 0.79, 0.48, 1 )
 corner_radius_top_right = 6
 corner_radius_bottom_right = 6
 
+[sub_resource type="StyleBoxFlat" id=3]
+content_margin_left = 16.0
+content_margin_right = 16.0
+content_margin_top = 10.0
+content_margin_bottom = 10.0
+bg_color = Color( 0.117, 0.11, 0.105, 0.96 )
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color( 0.33, 0.30, 0.26, 1 )
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[sub_resource type="StyleBoxFlat" id=4]
+content_margin_left = 16.0
+content_margin_right = 16.0
+content_margin_top = 8.0
+content_margin_bottom = 8.0
+bg_color = Color( 0.08, 0.075, 0.07, 0.88 )
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color( 0.27, 0.25, 0.22, 1 )
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[sub_resource type="StyleBoxFlat" id=5]
+content_margin_left = 16.0
+content_margin_right = 16.0
+content_margin_top = 10.0
+content_margin_bottom = 10.0
+bg_color = Color( 0.17, 0.15, 0.12, 1 )
+border_width_left = 3
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color( 0.74, 0.59, 0.3, 1 )
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
 [node name="NetPotatoLobby" type="PopupPanel"]
 popup_exclusive = true
 theme = ExtResource( 5 )
@@ -42,7 +90,7 @@ custom_styles/panel = SubResource( 1 )
 script = ExtResource( 1 )
 
 [node name="Frame" type="VBoxContainer" parent="."]
-custom_constants/separation = 16
+custom_constants/separation = 12
 
 [node name="Header" type="HBoxContainer" parent="Frame"]
 custom_constants/separation = 20
@@ -51,6 +99,12 @@ custom_constants/separation = 20
 text = "在线合作"
 align = 0
 custom_fonts/font = ExtResource( 6 )
+
+[node name="Privacy" type="Label" parent="Frame/Header"]
+text = "PRIVATE"
+custom_fonts/font = ExtResource( 4 )
+custom_colors/font_color = Color( 0.84, 0.66, 0.3, 1 )
+size_flags_vertical = 4
 
 [node name="Intro" type="Label" parent="Frame/Header"]
 text = "私人房间 · 仅邀请的玩家可以加入"
@@ -76,6 +130,7 @@ custom_fonts/font = ExtResource( 4 )
 custom_colors/font_color = Color( 0.94, 0.79, 0.48, 1 )
 
 [node name="Identity" type="Label" parent="Frame/Body/Layout"]
+custom_styles/normal = SubResource( 3 )
 custom_fonts/font = ExtResource( 4 )
 custom_colors/font_color = Color( 0.81, 0.79, 0.74, 1 )
 align = 0
@@ -91,12 +146,13 @@ custom_colors/font_color_pressed = Color( 0, 0, 0, 1 )
 custom_colors/font_color_focus = Color( 0, 0, 0, 1 )
 
 [node name="Phase" type="Label" parent="Frame/Body/Layout"]
+custom_styles/normal = SubResource( 4 )
 custom_fonts/font = ExtResource( 4 )
 custom_colors/font_color = Color( 0.62, 0.92, 0.76, 1 )
 autowrap = true
 
 [node name="PlayersSection" type="Label" parent="Frame/Body/Layout"]
-text = "队伍"
+text = "队伍席位"
 custom_styles/normal = SubResource( 2 )
 custom_fonts/font = ExtResource( 4 )
 custom_colors/font_color = Color( 0.94, 0.79, 0.48, 1 )
@@ -105,11 +161,20 @@ custom_colors/font_color = Color( 0.94, 0.79, 0.48, 1 )
 visible = false
 script = ExtResource( 3 )
 
-[node name="Members" type="VBoxContainer" parent="Frame/Body/Layout"]
-custom_constants/separation = 7
+[node name="LocalSeat" type="Label" parent="Frame/Body/Layout"]
+custom_styles/normal = SubResource( 5 )
+custom_fonts/font = ExtResource( 4 )
+custom_colors/font_color = Color( 0.96, 0.91, 0.81, 1 )
+rect_min_size = Vector2( 0, 68 )
+autowrap = true
+valign = 1
+
+[node name="Members" type="GridContainer" parent="Frame/Body/Layout"]
+columns = 2
+custom_constants/separation = 10
 
 [node name="InviteSection" type="Label" parent="Frame/Body/Layout"]
-text = "私人邀请"
+text = "邀请玩家"
 custom_styles/normal = SubResource( 2 )
 custom_fonts/font = ExtResource( 4 )
 custom_colors/font_color = Color( 0.94, 0.79, 0.48, 1 )
@@ -130,6 +195,7 @@ custom_fonts/font = ExtResource( 4 )
 placeholder_alpha = 0.75
 rect_min_size = Vector2( 0, 54 )
 placeholder_text = "粘贴私人邀请口令，然后点击一键加入"
+custom_styles/normal = SubResource( 4 )
 
 [node name="OwnerKey" type="HBoxContainer" parent="Frame/Body/Layout"]
 visible = false
@@ -150,7 +216,7 @@ text = "作废旧口令"
 hint_tooltip = "仅房主独处且未开局时可更换密钥。旧口令将无法通过验证。"
 
 [node name="RoomActionsSection" type="Label" parent="Frame/Body/Layout"]
-text = "房间操作"
+text = "房间管理"
 custom_styles/normal = SubResource( 2 )
 custom_fonts/font = ExtResource( 4 )
 custom_colors/font_color = Color( 0.94, 0.79, 0.48, 1 )

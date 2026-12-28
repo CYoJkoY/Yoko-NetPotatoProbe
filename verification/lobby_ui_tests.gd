@@ -234,6 +234,8 @@ func netp_run_test() -> void:
 	assert(netp_buttons_fit(panel, panel))
 	print("NetPotatoProbe: private invitation actions fit equally in one row")
 	var members := panel.get_node("Frame/Body/Layout/Members")
+	assert(members is GridContainer and members.columns == 2)
+	assert(panel.get_node("Frame/Body/Layout/LocalSeat").text.find("房主席位") >= 0)
 	assert(members.get_child_count() == 7)
 	var original_rows := members.get_children()
 	for _iteration in range(20):
@@ -262,6 +264,8 @@ func netp_run_test() -> void:
 		panel.fit_layout_for_size(viewport_size)
 		for iteration in range(4):
 			yield(self, "idle_frame")
+		panel.fit_layout_for_size(viewport_size)
+		yield(self, "idle_frame")
 		assert(panel.rect_size.x <= viewport_size.x - 32.0 and panel.rect_size.y <= viewport_size.y - 32.0)
 		assert(panel.rect_position.x >= 0 and panel.rect_position.y >= 0)
 		assert(panel.rect_position.x + panel.rect_size.x <= viewport_size.x)

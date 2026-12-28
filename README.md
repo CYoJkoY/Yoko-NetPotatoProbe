@@ -82,7 +82,7 @@ The open-source [BrotatoOnline](https://github.com/xx666zz/BrotatoOnline) is a s
 
 With NetPotatoProbe enabled in Mod Loader, launch Brotato with your normal launch options. Select **Online Co-op** just below **Start** with the mouse or the menu's usual confirm action. The Mod collects and hashes its compatibility manifest once during startup; opening the private lobby reuses that cached result instead of starting another scan. The button does not create a room. Steam networking selects the private Steam path; without Steam, the panel can use private LAN when ENet is available. No function key is reserved.
 
-The lobby keeps Brotato's native typography, warm accent colors and button treatment, with a left-aligned title and clearly labeled room, team, invite and action sections. Its content scrolls inside the window on shorter displays so the seven-player list, practice area and controls remain reachable without expanding beyond the screen.
+The lobby keeps Brotato's native typography, warm accent colors and button treatment, with a left-aligned title and clearly labeled room, team, invite and action sections. The local player is shown as the highlighted seat and remote players use a two-column seat grid with route and latency readings, so the room reads as a shared waiting room instead of a flat status list. Its content scrolls inside the window on shorter displays so the seven-player list, practice area and controls remain reachable without expanding beyond the screen.
 
 After the startup manifest is ready, follow [Start a private game](#start-a-private-game). Joining still checks the cached game, protocol and Mod compatibility data against the room. The isolated test below is for developers only.
 
