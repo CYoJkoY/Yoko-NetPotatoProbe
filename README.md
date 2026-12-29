@@ -36,7 +36,96 @@ The table below distinguishes observed results from planned or unverified behavi
 | Native combat, individual shops after waves 1 and 2, and entry into wave 3 | Two development processes on one machine, with game saving disabled |
 | Isolation of vanilla progress and run data during native tests | Development runtime with Mod Loader extensions enabled |
 
-Non-friend invitation delivery, cross-machine P2P traffic, route comparison, real Steam host migration and recovery on real Steam clients still need testing. Eight seats describe the current lobby limit, not a measured player count. The Mod does not implement independent NAT traversal or claim that a direct path will always be faster than Steam relay transport.
+Non-friend invitation delivery, cross-machine P2P traffic, route comparison, real Steam host migration and recovery on real Steam clients still need testing. Eight seats describe the current lobby limit, not a measured player count. Optional independent NAT traversal is experimental: a direct path is not guaranteed to work or be faster than Steam relay transport.
+
+## Mixed Steam, LAN and NAT routes (experimental)
+
+Create a **private Steam room** and share its invitation as usual. The same room
+can contain Steam-only, LAN-direct and NAT-direct peers simultaneously. Every
+participant still needs Steam and must pass room membership and compatibility
+checks. **Steam remains the reliable control and event path**, regardless of
+the preferred route for replaceable battle motion.
+
+- Choose **Auto**, **Steam**, **LAN** or **NAT** in the lobby. A member's route
+  control overrides your default preference for that pair only.
+- Each row exposes independent Steam, LAN and NAT RTT readings. Pending or
+  unavailable paths never display a fabricated zero. Switching paths clears
+  old motion pacing and clock samples.
+- Auto compares RTT, jitter and recent probe failures for each peer pair. It
+  requires a sustained advantage before switching, and uses Steam when a
+  direct link fails. Conflicting manual preferences also use Steam.
+- LAN candidates are private IPv4 interfaces. NAT uses bounded, asynchronous
+  public STUN discovery on the same UDP socket as direct gameplay, then
+  exchanges candidates and proves both endpoints through the private room.
+  STUN services see the public address and discovery traffic. Direct peers
+  learn each other's advertised addresses. This is not anonymous networking.
+- Direct motion and RTT probes use directional HMAC-SHA256 authentication.
+  The key and fresh offer nonces are bound to both room members. This rejects
+  invalid frames; **it does not encrypt gameplay traffic**.
+
+No port-forwarding or separate signaling server is required. Symmetric NAT,
+carrier-grade NAT, firewalls, IPv6-only networks and inaccessible STUN services
+can prevent direct links. Steam then carries the traffic. Offline ENet LAN
+rooms are a separate session type, not unauthenticated members of a Steam room.
+Physical mixed-network and eight-player tests remain pending; loopback tests
+are not evidence of successful Internet punching. See the
+[networking design](docs/multi-link-plan.md) for boundaries and invariants.
+
+## Third-party Mod integration
+
+Matching game, content, Mod versions and file hashes remain mandatory. Matching
+files **cannot automatically synchronize arbitrary AI, custom physics, local
+timers, random generators or UI interactions**. Content using the existing
+authoritative game hooks has the best chance of working, but still needs
+testing. Custom shared state needs an explicit integration, similar to a
+multiplayer-aware Mod rather than automatic object copying.
+
+`session/netpotato_api.gd` exposes a version-1 facade independent of the
+selected network route. Declare channels before creating or joining a room;
+channel names and schema versions participate in compatibility checks. Up to
+32 channels are supported, with an 8 KiB JSON-state limit per channel. Names
+must be valid identifiers; use your Mod's namespace to avoid collisions.
+Payloads accept bounded dictionaries, arrays, strings, booleans and finite
+numbers, not Godot objects or `instance_id` references.
+
+An installed dependent Mod can bind its state with two methods:
+
+```gdscript
+const NetPotato = preload("res://mods-unpacked/Yoko-NetPotatoProbe/session/netpotato_api.gd")
+
+var current_stage := 0
+
+func _ready() -> void:
+    call_deferred("_register_online_state")
+
+func _register_online_state() -> void:
+    NetPotato.bind_state("Example_CustomState", 1, self, "get_shared_state", self, "apply_shared_state")
+
+func get_shared_state() -> Dictionary:
+    return {"stage": current_stage}
+
+func apply_shared_state(data: Dictionary) -> void:
+    current_stage = int(data.get("stage", current_stage))
+
+func _exit_tree() -> void:
+    NetPotato.unbind_state("Example_CustomState")
+```
+
+The **room owner**, which can differ from the combat host, polls bound state
+every 250 ms. Only changed states are published. Reliable fanout retries failed
+queues and includes new compatible members; receivers reject stale revisions
+and states from non-owners. A new owner adopts the latest accepted state under
+a fresh revision token. This interface is for low-frequency shared state, not
+movement, arbitrary remote method calls or high-frequency projectiles.
+Rebinding a declared channel during a room immediately seeds its applier with
+the latest cached state, so scene replacement does not wait for a new change.
+
+Advanced integrations can use `register_channel`, `publish`, `read` and
+`connect_state`, and inspect `is_online`, `is_room_owner`, player identities
+and compatible peers. The facade returns safe defaults when the installed Mod
+is disabled or no room exists. Shared channels are in-memory; they are **not
+automatically part of native checkpoints**, and cannot make native mid-combat
+host migration seamless.
 
 ## Private LAN mode (experimental)
 
@@ -76,7 +165,7 @@ The host sends snapshots to one local process over a loopback socket. A missing 
 
 **Tradeoff:** a local 128-row test reduced a 3,277-byte packet to 1,112 bytes. The median worker round trip was 94 µs (p95 211 µs), versus about 50 µs on average for Godot's built-in gzip alone (1,009 bytes before framing). These are 100 local samples with immediate polling. Normal play can add a frame of scheduling delay. This option saves bandwidth on compressible packets; it is not a lower-ping mode.
 
-The open-source [BrotatoOnline](https://github.com/xx666zz/BrotatoOnline) is a structural reference for separating LAN and Steam transports and using ENet channels, polling and transfer modes. Its discovery and transport choices are not proof that this Mod has equivalent behavior; only the private LAN path described above is present here.
+The open-source [BrotatoOnline](https://github.com/xx666zz/BrotatoOnline) is a structural reference for separating LAN and Steam transports and using ENet channels, polling and transfer modes. Its discovery and transport choices are not proof that this Mod has equivalent behavior. Mixed direct routes in a Steam room are described above; an offline private LAN room remains a separate ENet session.
 
 ## Open Online Co-op from the main menu
 
@@ -181,14 +270,14 @@ Practice data lives in `user://Yoko-NetPotatoProbe/practice`, separately from va
 
 ## Compatibility and network behavior
 
-Version 0.4.39 retains protocol 8 and native motion envelope v1. It refines the lobby with native-style grouped sections, a contained scroll layout, equal-width invitation controls, and clearer host/player status rows. All players need the same build, even when the protocol number matches. Finish any interrupted run on the original build before upgrading. After the host acknowledges a stop, practice guests send idle input every 200 ms instead of every 50 ms. Movement resumes at normal cadence without waiting for the next heartbeat.
+Version 0.4.41 uses protocol 9 and retains native motion envelope v1. It adds independently selected Steam/LAN/NAT motion paths, per-path RTT and versioned shared Mod channels. Older protocol-8 clients cannot join. All players need the same build, even when the protocol number matches. Finish any interrupted run on the original build before upgrading. After the host acknowledges a stop, practice guests send idle input every 200 ms instead of every 50 ms. Movement resumes at normal cadence without waiting for the next heartbeat.
 
 - **Before joining:** The guest requests lobby metadata and checks the protocol, game, Mod Loader and compatibility digest. Missing, timed-out or incompatible data stops the join.
 - **After joining:** Peers compare DLC, enabled content, mod IDs, versions and file digests in both directions. The compatibility check hashes relative paths and file bytes for scripts, assemblies, scenes, resources, JSON and CFG files. Hidden entries and this mod's `verification/` directory are excluded. Even different line endings can matter. External settings and dynamically generated content are not exhaustively covered.
 - **Combat:** The host advances practice in 50 ms steps and sends snapshots every 100 ms. It assigns enemy IDs by simulation step and spawn order and decides damage, health and materials. Clients predict only their own movement for up to 250 ms and reconcile it against acknowledged inputs. Other actors use buffered interpolation. Prediction never becomes a save or handover frame.
 - **Rapid host rejoin:** If the combat host reconnects before the lobby notices the absence, it waits for the room owner to publish a new host term. The host then collects the remaining players' snapshots and confirms the latest consistent frame before continuing. If the update fails, the host retries instead of restarting the wave. At least one player must still have a frame. This path has been tested in simulation, not across Steam clients.
 - **Delivery:** Motion deltas and inputs up to 1,200 bytes, including the room prefix, use Steam's unreliable no-delay mode. A lost delta is skipped rather than retransmitted. Larger packets, full refreshes, handover messages and the final frame use reliable delivery. Each reliable checkpoint request carries its own host snapshot. Peers verify it before writing, even if their display is on a different frame.
-- **Connection:** Steam provides P2P transport. `direct`, `relay` and `unknown` describe the path Steam reports. The mod does not run independent NAT traversal or benchmark and force a faster path.
+- **Connection:** Steam provides reliable P2P transport and fallback. `direct`, `relay` and `unknown` describe Steam's reported route, not a verified custom direct path. Optional LAN/NAT links carry replaceable motion only and retain independent measurements.
 - **Timing:** Both peers timestamp each probe on send and receive. The mod subtracts the time the peer spent handling the ping, but the round trip still includes queueing before the game reads each packet. The lowest recent round trip helps estimate the clock offset for playback and packet age. If one direction takes 30 ms longer than the other, the estimate can still be off by 15 ms.
 
 ### Native combat (development only)

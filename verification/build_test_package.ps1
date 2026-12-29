@@ -37,7 +37,7 @@ if ((Test-Path -LiteralPath $output) -or (Test-Path -LiteralPath "$output.sha256
     throw "Use a clean build directory. Refusing to replace $fileName or its checksum."
 }
 $paths = @('manifest.json', 'mod_main.gd', 'README.md', 'steam_api_inventory.gd',
-	'docs/testing.md', 'docs/testing.zh-CN.md',
+	'docs/testing.md', 'docs/testing.zh-CN.md', 'docs/multi-link-plan.md',
     'verification/private_lobby_spike.gd', 'verification/room_evidence.gd',
     'verification/steam_client_probe.gd', 'verification/steam_tree_smoke.gd',
     'ui/icons/signal_states.png')

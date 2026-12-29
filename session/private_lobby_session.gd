@@ -4,6 +4,7 @@ signal room_created(lobby_id)
 signal room_joined(lobby_id)
 signal peer_compatibility_changed(peer_id, accepted, reasons)
 signal session_error(message)
+signal mod_state_received(channel, data)
 
 const APP_ID := 1942280
 const LOBBY_TYPE_PRIVATE := 0
@@ -45,6 +46,7 @@ const BLOCK_PREFIX := "netpotato_removed_"
 const ShopBarrier = preload("../run/shop_barrier.gd")
 const NativeEnemyStream = preload("../run/native_enemy_stream.gd")
 const NativePlayerStream = preload("../run/native_player_stream.gd")
+const LinkRouter = preload("link/link_router.gd")
 
 var steam: Object
 var lan: Reference
@@ -79,6 +81,13 @@ var _managed_requested := BattleBackend.requested()
 var _backend_epoch := -1
 var _discovery := LanDiscovery.new()
 var _motion_interest := NativeMotionInterest.new()
+var _links: Reference
+var _direct_enabled := false
+var _links_room := 0
+var _retry_links_at := 0
+var link_error := ""
+var mod_state := CompatibilityManifest.ModState.new()
+var _route_preference := "auto"
 
 
 # azskills-layout
@@ -130,6 +139,22 @@ func poll(now: int = -1) -> void:
 		next_refresh = now + 250
 		_refresh_members(now)
 	_read_packets(now, realtime)
+	mod_state.flush(self, now)
+	if _direct_enabled and lan == null and not compatible_peers().empty():
+		_ensure_links(now)
+	if _links != null and _links.active():
+		var allowed := compatible_peers()
+		var steam_probes := {}
+		for peer_id in allowed:
+			_links.attach(peer_id, now)
+			steam_probes[peer_id] = peer_states[peer_id].probe
+		for packet in _links.poll(now, allowed, steam_probes):
+			var sender: int = packet.get("peer_id", 0)
+			if not _is_lobby_member(sender) or _blocked(sender):
+				continue
+			var direct := _packet_message(sender, packet.get("data", PoolByteArray()))
+			if _is_motion(direct):
+				_handle_message(sender, direct, now, -1, packet.probe)
 	if checkpoints != null and checkpoints.enemy_stream != null:
 		_poll_enemies(now)
 	elif live == null and _battle_backend != null:
@@ -158,7 +183,7 @@ func _send_practice(accepted: Array, payload: String, now: int) -> bool:
 	var host: bool = live.player == live.host
 	var running: bool = live.phase == "running" and not live.stalled(now)
 	var saving: bool = host and running and recovery != null and not payload.empty() and recovery.needs_snapshot(live)
-	var motion: bool = running and (not host or not live.keyframe)
+	var motion: bool = running and not saving and (not host or not live.keyframe)
 	var managed: bool = _managed_requested and host and running and _practice_route == null and live.host in live.present
 	if _battle_backend != null and (not managed or _backend_epoch != live.epoch):
 		_close_backend()
@@ -181,7 +206,7 @@ func _send_practice(accepted: Array, payload: String, now: int) -> bool:
 	var broadcast := host and current
 	for peer_id in accepted:
 		if str(peer_id) in live.present and (host or str(peer_id) == live.host):
-			var probe: Reference = peer_states[peer_id].probe
+			var probe := _motion_probe(peer_id)
 			if motion and _practice_route != null and _practice_route.selected and _practice_route.peer == peer_id and bytes.size() <= PracticeRoute.MAX_BYTES:
 				probe = _practice_route.probe
 			if motion and host and not saving and not probe.allow_motion(now):
@@ -230,7 +255,10 @@ func initialize_for_game(steam_binding: Object, platform_user: String, compatibi
 	if not steam_binding.has_method("getSteamID") or str(steam_binding.getSteamID()) != platform_user:
 		emit_signal("session_error", "Steam identity does not match Brotato")
 		return false
-	return initialize(steam_binding, compatibility_manifest)
+	if not initialize(steam_binding, compatibility_manifest):
+		return false
+	_direct_enabled = true
+	return true
 
 
 func initialize(steam_binding: Object, compatibility_manifest: Dictionary) -> bool:
@@ -293,7 +321,7 @@ func join_lan(address: String, secret: String) -> bool:
 
 
 func _idle_session() -> bool:
-	return initialized and lobby_id == 0 and not creating and invited_by == 0 and pending_lobby_id == 0 and not _discovery.searching and (lan == null or lan.socket == null)
+	return initialized and lobby_id == 0 and not creating and not cancelling and checking_lobby_id == 0 and invited_by == 0 and pending_lobby_id == 0 and not _discovery.searching and (lan == null or lan.socket == null)
 
 
 func update_manifest(manifest: Dictionary) -> bool:
@@ -333,9 +361,19 @@ func room_status() -> Dictionary:
 			if _practice_route != null and _practice_route.selected and _practice_route.peer == peer_id:
 				probe = _practice_route.probe
 				route_state = {"route": "lan", "source": "practice LAN", "proven": true}
+			var link_state := {"selected": "lan" if lan != null else "steam", "links": [{"mode": "steam", "ready": peer_id in accepted, "rtt_ms": probe.rtt_ms, "timeout": probe.timeout}] if lan == null else []}
+			if _links != null and _links.active():
+				link_state = _links.status(peer_id, peer_states[peer_id].probe, OS.get_ticks_msec())
+				if link_state.get("selected", "steam") != "steam":
+					var direct_probe = _links.probe_for(peer_id)
+					if direct_probe != null:
+						probe = direct_probe
+						route_state = {"route": link_state.selected, "source": "UDP", "proven": true}
 			status.members.append({"id": peer_id, "owner": peer_id == owner_id, "ready": peer_id in accepted,
 				"route": route_state.route, "route_source": route_state.source, "route_proven": route_state.proven,
-				"rtt_ms": probe.rtt_ms, "timeout": probe.timeout, "quality": probe.quality()})
+				"rtt_ms": probe.rtt_ms, "timeout": probe.timeout, "quality": probe.quality(),
+				"path": link_state.get("selected", "steam"), "preference": link_state.get("preference", "auto"),
+				"fallback": link_state.get("fallback", false), "links": link_state.get("links", [])})
 	return status
 
 
@@ -403,6 +441,7 @@ func rotate_invitation() -> bool:
 	elif not steam.setLobbyData(lobby_id, RoomKey.METADATA, RoomKey.stamp(replacement, lobby_id)):
 		return false
 	_room_key = replacement
+	_close_links()
 	return true
 
 
@@ -481,7 +520,10 @@ func _blocked(peer_id: int) -> bool:
 
 
 func _forget_peer(peer_id: int) -> void:
+	mod_state.delivered.erase(peer_id)
 	_close_practice_route()
+	if _links != null:
+		_links.detach(peer_id)
 	close_enemy_stream()
 	roster_recovery = null
 	checkpoints = null
@@ -713,7 +755,7 @@ func _broadcast_frame(bytes: PoolByteArray, motion: bool, now: int) -> bool:
 	var replaceable := motion and bytes.size() <= P2P_UNRELIABLE_LIMIT
 	var delivery := P2P_SEND_UNRELIABLE_NO_DELAY if replaceable else P2P_SEND_RELIABLE
 	for peer_id in checkpoints.peers:
-		var probe: Reference = peer_states[peer_id].probe
+		var probe := _motion_probe(peer_id)
 		if motion and not probe.allow_motion(now):
 			continue
 		var sent := _send_bytes(peer_id, bytes, delivery)
@@ -745,11 +787,11 @@ func _poll_enemies(now: int) -> void:
 		_close_backend()
 	if not frame.empty():
 		var message: Dictionary = checkpoints.enemy_stream.wire_frame(frame)
-		var motion := NativeEnemyStream.replaceable(frame)
+		var motion := NativeEnemyStream.replaceable(frame) and message.has("anchor")
 		_motion_interest.observe(frame.bullets, now)
 		if motion and players != null and (_battle_backend == null or not _battle_backend.ready):
 			for peer_id in checkpoints.peers:
-				var probe: Reference = peer_states[peer_id].probe
+				var probe := _motion_probe(peer_id)
 				if not probe.allow_motion(now):
 					continue
 				var selected: Dictionary = _motion_interest.for_recipient(message, players.poses.get(peer_id, {}), now)
@@ -851,6 +893,7 @@ func shared_checkpoint(now: int) -> Dictionary:
 func leave_room() -> void:
 	_discovery.close()
 	_close_practice_route()
+	_close_links()
 	_close_backend()
 	_attempted_run = ""
 	_room_key = ""
@@ -883,10 +926,12 @@ func leave_room() -> void:
 	pending_lobby_id = 0
 	invited_by = 0
 	peer_states.clear()
+	mod_state.reset()
 
 
 func shutdown() -> void:
 	leave_room()
+	_direct_enabled = false
 	_disconnect_steam_signals()
 	cancelling = false
 	creating = false
@@ -958,8 +1003,10 @@ func _handle_payload(peer_id: int, payload: String, now: int = 0, received_at: i
 	_handle_message(peer_id, parsed.result, now, received_at)
 
 
-func _handle_message(peer_id: int, message: Dictionary, now: int = 0, received_at: int = -1) -> void:
+func _handle_message(peer_id: int, message: Dictionary, now: int = 0, received_at: int = -1, path_probe: Reference = null) -> void:
 	var state := _peer_state(peer_id)
+	if path_probe == null:
+		path_probe = state.probe
 	if message.get("type") == RosterRecovery.PACKET:
 		if roster_recovery != null and roster_recovery.target == checkpoints and _checkpoint_roster_valid():
 			var reply: String = roster_recovery.receive(peer_id, message, now)
@@ -977,7 +1024,7 @@ func _handle_message(peer_id: int, message: Dictionary, now: int = 0, received_a
 		return
 	if message.get("type") == NativePlayerStream.PACKET:
 		if _checkpoint_roster_valid() and checkpoints.player_stream != null and checkpoints.enemy_stream != null and checkpoints.prepared_wave == checkpoints.player_stream.checkpoint and not checkpoints.enemy_stream.epoch().empty() and message.get("epoch") == checkpoints.enemy_stream.epoch():
-			checkpoints.player_stream.receive(peer_id, message, now, state.probe)
+			checkpoints.player_stream.receive(peer_id, message, now, path_probe)
 		return
 	if message.get("type") == PracticeRecovery.PACKET:
 		if state.local_accepted_remote and state.remote_accepted_local and _prepare_recovery():
@@ -989,7 +1036,7 @@ func _handle_message(peer_id: int, message: Dictionary, now: int = 0, received_a
 				if str(peer_id) == live.host and message.get("run") == live.run_id and message.get("epoch") == live.epoch:
 					_advance_wave_term(live.host)
 			else:
-				live.receive(str(peer_id), message, now, state.probe)
+				live.receive(str(peer_id), message, now, path_probe)
 		return
 	if message.get("type") in [CheckpointExchange.REQUEST, CheckpointExchange.RESPONSE]:
 		if _checkpoint_roster_valid() and (checkpoints.enemy_stream == null or message.type == CheckpointExchange.REQUEST):
@@ -1006,6 +1053,13 @@ func _handle_message(peer_id: int, message: Dictionary, now: int = 0, received_a
 	if message.get("type") == ShopBarrier.RESPONSE:
 		if can_sync_shop():
 			shop_barrier.receive(self, peer_id, message, now)
+		return
+	if message.get("type") == CompatibilityManifest.ModState.PACKET:
+		mod_state.receive(self, peer_id, message)
+		return
+	if message.get("type", "") == "link_offer":
+		if _links != null and _links.active() and state.local_accepted_remote and state.remote_accepted_local:
+			_links.receive_signal(peer_id, message, now)
 		return
 	if message.get("type", "") in ["ping", "pong"]:
 		if state.local_accepted_remote and state.remote_accepted_local:
@@ -1028,6 +1082,11 @@ func _handle_message(peer_id: int, message: Dictionary, now: int = 0, received_a
 			return
 		var reconnect: bool = evaluation.accepted and state.has("remote_challenge") and state.remote_challenge != message.challenge
 		if reconnect:
+			mod_state.delivered.erase(peer_id)
+			if peer_id == room_owner_id():
+				mod_state.reset()
+			if _links != null:
+				_links.detach(peer_id)
 			state.probe = LinkProbe.new()
 			state.remote_accepted_local = false
 			if message.get("request_offer") == true:
@@ -1081,6 +1140,8 @@ func _send_bytes(peer_id: int, bytes: PoolByteArray, send_type: int) -> bool:
 		return false
 	if send_type == P2P_SEND_UNRELIABLE_NO_DELAY and bytes.size() > P2P_UNRELIABLE_LIMIT:
 		send_type = P2P_SEND_RELIABLE
+	if send_type == P2P_SEND_UNRELIABLE_NO_DELAY and _links != null and _links.active() and _links.send(peer_id, bytes):
+		return true
 	if lan != null:
 		return lan.send(peer_id, bytes, send_type == P2P_SEND_RELIABLE)
 	return steam.sendP2PPacket(peer_id, bytes, send_type, P2P_CHANNEL)
@@ -1099,6 +1160,75 @@ func _disconnect_steam_signals() -> void:
 		var handler = "on_%s" % signal_name
 		if steam.has_signal(signal_name) and steam.is_connected(signal_name, self, handler):
 			steam.disconnect(signal_name, self, handler)
+
+
+func _link_signal(peer_id: int, payload: String) -> bool:
+	return send_payload(peer_id, payload, P2P_SEND_RELIABLE)
+
+
+func _motion_probe(peer_id: int) -> Reference:
+	var direct = _links.probe_for(peer_id) if _links != null else null
+	return direct if direct != null else peer_states[peer_id].probe
+
+
+static func _is_motion(message: Dictionary) -> bool:
+	match message.get("type"):
+		NativePlayerStream.PACKET:
+			return true
+		LiveWave.PACKET:
+			return message.get("kind") == "input" or (message.get("kind") == "state" and message.has("anchor"))
+		NativeEnemyStream.PACKET:
+			for field in ["contacts", "drops", "consumables"]:
+				if not message.get(field) is Array or not message[field].empty():
+					return false
+			return message.has("anchor") and typeof(message.get("sequence")) in [TYPE_INT, TYPE_REAL] and NativeEnemyStream.replaceable(message)
+	return false
+
+
+func _ensure_links(now: int) -> void:
+	if lobby_id <= 0 or (_links_room == lobby_id and (_links != null or now < _retry_links_at)) or not RoomKey.valid(_room_key):
+		return
+	_links_room = lobby_id
+	_retry_links_at = now + LinkRouter.RETRY_MS
+	var router := LinkRouter.new()
+	if not router.configure(self, local_player_id(), lobby_id, _room_key):
+		link_error = "无法初始化直连线路层。"
+		return
+	if not router.open(now):
+		link_error = router.error
+		return
+	link_error = ""
+	router.set_preference(0, _route_preference)
+	_links = router
+
+
+func _close_links() -> void:
+	if _links != null:
+		_links.close()
+	_links = null
+	_links_room = 0
+	_retry_links_at = 0
+	link_error = ""
+
+
+func link_preference(peer_id: int = 0) -> String:
+	if _links == null or not _links.active():
+		return _route_preference
+	return _links.preference(peer_id)
+
+
+func set_link_preference(mode: String, peer_id: int = 0) -> bool:
+	if lan != null or not mode in LinkRouter.PREFERENCES:
+		return false
+	if peer_id == 0:
+		_route_preference = mode
+	if _links == null or not _links.active():
+		return peer_id == 0
+	return _links.set_preference(peer_id, mode)
+
+
+func link_modes() -> Array:
+	return ["lan", "steam", "nat"]
 
 
 # ══════════════════════════════════════════ Signals ══════════════════════════════════════════ #
@@ -1228,3 +1358,7 @@ func on_p2p_session_connect_fail(peer_id: int, error: int) -> void:
 	if peer_states.has(peer_id):
 		_forget_peer(peer_id)
 		emit_signal("session_error", "Steam P2P connection failed (%d)" % error)
+
+
+func _notify_mod_state(channel: String, data: Dictionary) -> void:
+	emit_signal("mod_state_received", channel, data)

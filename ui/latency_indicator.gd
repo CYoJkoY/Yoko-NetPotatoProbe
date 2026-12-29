@@ -1,7 +1,7 @@
 extends HBoxContainer
 
 const ATLAS_PATH := "res://mods-unpacked/Yoko-NetPotatoProbe/ui/icons/signal_states.png"
-const ROUTES := {"unknown": "线路未知", "relay": "Steam 中继", "direct": "直连", "lan": "局域网直连"}
+const ROUTES := {"unknown": "线路未知", "relay": "Steam 中继", "direct": "直连", "lan": "局域网直连", "nat": "NAT 直连"}
 const COLORS := [Color("5bda80"), Color("f6ca4f"), Color("f25c63"), Color("f25c63"), Color("a8abb2")]
 const PENDING := 4
 
