@@ -3,6 +3,7 @@ extends Reference
 const PORT_LOW := 30000
 const PORT_HIGH := 60000
 const MAX_DATAGRAM := 1200
+const DEFAULT_POLL_LIMIT := 32
 const ATTEMPTS := 16
 
 var socket: PacketPeerUDP
@@ -47,7 +48,7 @@ func send(address: String, target_port: int, bytes: PoolByteArray) -> bool:
 	return socket.put_packet(bytes) == OK
 
 
-func poll(limit := 64) -> Array:
+func poll(limit := DEFAULT_POLL_LIMIT) -> Array:
 	var frames := []
 	if socket == null:
 		return frames

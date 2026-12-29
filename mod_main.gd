@@ -5,6 +5,7 @@ signal netp_manifest_ready(error)
 signal netp_state_received(channel, data)
 
 const LOG_NAME := "Yoko-NetPotatoProbe"
+const NETP_API_VERSION := 1
 const BIND_INTERVAL_MS := 250
 const SteamApiInventory = preload("steam_api_inventory.gd")
 const LocalManifestProvider = preload("session/local_manifest_provider.gd")
@@ -20,6 +21,7 @@ var _manifest_error := ""
 var _channels := {}
 var _bindings := {}
 var _next_bind := 0
+var _last_bound_owner := 0
 
 
 # ══════════════════════════════════════════ Extensions ══════════════════════════════════════════ #
@@ -51,6 +53,37 @@ func netp_register_channel(channel: String, schema: int) -> bool:
 		if is_instance_valid(session):
 			session.local_manifest.channels = _channels.duplicate()
 	return true
+
+
+func netp_api_version() -> int:
+	return NETP_API_VERSION
+
+
+func netp_api_contract() -> Dictionary:
+	return {
+		"api_version": NETP_API_VERSION,
+		"protocol": "mod_state_v2",
+		"transports": ["lan", "steam", "nat"],
+		"max_players": PrivateLobbySession.MAX_PLAYERS,
+		"max_channels": PrivateLobbySession.CompatibilityManifest.ModState.MAX_CHANNELS,
+		"authoritative_host": true,
+		"optional_channels": true,
+		"callbacks": ["netp_session_changed", "netp_manifest_ready", "netp_state_received"]
+	}
+
+
+func netp_session_info() -> Dictionary:
+	var session := _active_session()
+	if session == null:
+		return {"api_version": NETP_API_VERSION, "state": "offline"}
+	return {
+		"api_version": NETP_API_VERSION,
+		"state": session.session_state(),
+		"room_id": session.lobby_id,
+		"local_player_id": session.local_player_id(),
+		"room_owner_id": session.room_owner_id(),
+		"transport": session.selected_link_mode()
+	}
 
 
 func netp_publish_state(channel: String, data: Dictionary) -> bool:
@@ -98,7 +131,8 @@ func netp_bind_state(channel: String, schema: int, source: Object, getter: Strin
 		return false
 	if not netp_register_channel(channel, schema):
 		return false
-	_bindings[channel] = {"source": source, "getter": getter, "applier": applier, "setter": setter}
+	_bindings[channel] = {"source": source, "getter": getter, "applier": applier, "setter": setter,
+		"has_sample": false, "last_data": {}}
 	var session := _active_session()
 	if applier != null and session != null and session.mod_state.latest.has(channel):
 		applier.call(setter, session.mod_state.read(channel))
@@ -137,12 +171,19 @@ func _poll_bound_state(now: int) -> void:
 	_next_bind = now + BIND_INTERVAL_MS
 	if not netp_is_room_owner():
 		return
+	var owner := netp_room_owner_id()
+	if owner != _last_bound_owner:
+		_last_bound_owner = owner
+		for binding in _bindings.values():
+			binding["has_sample"] = false
 	for channel in _bindings:
 		var binding: Dictionary = _bindings[channel]
 		if is_instance_valid(binding.source):
 			var data = binding.source.call(binding.getter)
-			if data is Dictionary:
-				netp_publish_state(channel, data)
+			if data is Dictionary and (not binding.get("has_sample", false) or data != binding.get("last_data", {})):
+				if netp_publish_state(channel, data):
+					binding["last_data"] = data.duplicate(true)
+					binding["has_sample"] = true
 
 
 func _finish_manifest_scan() -> void:

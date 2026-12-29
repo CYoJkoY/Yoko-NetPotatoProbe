@@ -20,6 +20,29 @@ static func version() -> int:
 	return VERSION
 
 
+static func api_version() -> int:
+	var node := entry()
+	return node.netp_api_version() if node != null else VERSION
+
+
+static func contract() -> Dictionary:
+	var node := entry()
+	return node.netp_api_contract() if node != null else {
+		"api_version": VERSION,
+		"protocol": "mod_state_v2",
+		"transports": ["lan", "steam", "nat"],
+		"max_players": 8,
+		"max_channels": 32,
+		"authoritative_host": true,
+		"optional_channels": true
+	}
+
+
+static func session_info() -> Dictionary:
+	var node := entry()
+	return node.netp_session_info() if node != null else {"api_version": VERSION, "state": "offline"}
+
+
 static func is_online() -> bool:
 	var node := entry()
 	return node != null and node.netp_is_online()
