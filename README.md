@@ -286,7 +286,9 @@ Practice data lives in `user://Yoko-NetPotatoProbe/practice`, separately from va
 
 ## Compatibility and network behavior
 
-Version 0.4.41 uses protocol 9 and retains native motion envelope v1. It adds independently selected Steam/LAN/NAT motion paths, per-path RTT and versioned shared Mod channels. Older protocol-8 clients cannot join. All players need the same build, even when the protocol number matches. Finish any interrupted run on the original build before upgrading. After the host acknowledges a stop, practice guests send idle input every 200 ms instead of every 50 ms. Movement resumes at normal cadence without waiting for the next heartbeat.
+Version 0.4.46 retains protocol 9 and native motion envelope v1. The recipient interest filter now uses squared-distance comparisons for bullet visibility, avoiding one square root per bullet/recipient check while preserving the inclusive range boundary. This is an operation-count optimization, not a measured end-to-end frame-time claim. Older protocol-8 clients cannot join. All players need the same build, even when the protocol number matches. Finish any interrupted run on the original build before upgrading.
+
+Version 0.4.41 introduced protocol 9 and native motion envelope v1, independently selected Steam/LAN/NAT motion paths, per-path RTT and versioned shared Mod channels. After the host acknowledges a stop, practice guests send idle input every 200 ms instead of every 50 ms. Movement resumes at normal cadence without waiting for the next heartbeat.
 
 - **Before joining:** The guest requests lobby metadata and checks the protocol, game, Mod Loader and compatibility digest. Missing, timed-out or incompatible data stops the join.
 - **After joining:** Peers compare DLC, enabled content, mod IDs, versions and file digests in both directions. The compatibility check hashes relative paths and file bytes for scripts, assemblies, scenes, resources, JSON and CFG files. Hidden entries and this mod's `verification/` directory are excluded. Even different line endings can matter. External settings and dynamically generated content are not exhaustively covered.

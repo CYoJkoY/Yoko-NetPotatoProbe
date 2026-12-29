@@ -43,6 +43,12 @@ func test_interest() -> bool:
 	assert(interest.for_recipient(next, near, 200).bullets.size() == 4)
 	assert(JSON.print(original, "", true) == canonical)
 	assert(interest.omitted == 3)
+	var boundary := Interest.new()
+	var boundary_message := {"anchor": 1, "bullets": [[1, 1600, 0], [2, 1601, 0]]}
+	boundary.observe(boundary_message.bullets, 0)
+	boundary.observe(boundary_message.bullets, 100)
+	var boundary_result := boundary.for_recipient(boundary_message, {"position": Vector2.ZERO, "seen": 100}, 100)
+	assert(boundary_result.bullets == [[1, 1600, 0]])
 	print("NetPotatoProbe: PASS recipient bullet culling, re-entry, fast/new/stale fallback, immutable enemy and event rows")
 	return true
 
