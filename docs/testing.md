@@ -82,6 +82,11 @@ These are local simulations. Do not advertise low internet latency, arbitrary-Mo
   establish cross-router NAT traversal, Internet Steam quality, or a physical
   eight-player frame-time budget.
 
+### Version 0.4.46 local coverage
+
+- `motion_stage_tests.gd` passed recipient filtering, immutable frame checks, prediction cases at 30/60/144 FPS and 40/100/220 ms snapshot delays, plus an exact-radius inclusion/outside-radius exclusion regression.
+- The bullet visibility loop now compares squared distances, removing per-recipient square roots while preserving the inclusive radius boundary. This is a focused CPU-work reduction, not a measured whole-game performance gain; no cross-device latency test was run.
+
 ### Version 0.4.44 local coverage
 
 - The project-locked Godot 3 Mono runtime passed `lobby_ui_tests.gd` with ten active Mods. The empty-room Chinese notice stayed full-width with at most three lines, and the stacked header stayed within two subtitle lines. Eight simulated seats kept at least 240 pixels for identity text beside latency values (including disconnected and four-digit readings). At 800×600 the grid used one column; at 1024×720 and 1280×900 it used two; at 1920×1080 it used four. The full-window panel, button, member and latency bounds passed without horizontal body overflow. A rendered lobby PNG was produced and confirmed as a valid image. This does not establish real Steam or physical-LAN multiplayer behavior.

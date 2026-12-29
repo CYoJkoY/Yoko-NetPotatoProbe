@@ -31,7 +31,11 @@ func for_recipient(message: Dictionary, pose: Dictionary, now: int) -> Dictionar
 		considered += 1
 		var identity := int(row[0])
 		var point := Vector2(row[1], row[2])
-		if not _margins.has(identity) or point.distance_to(pose.position) <= RADIUS + _margins[identity]:
+		var has_margin: bool = _margins.has(identity)
+		var limit: float = RADIUS
+		if has_margin:
+			limit += _margins[identity]
+		if not has_margin or point.distance_squared_to(pose.position) <= limit * limit:
 			rows.append(row)
 		else:
 			omitted += 1
