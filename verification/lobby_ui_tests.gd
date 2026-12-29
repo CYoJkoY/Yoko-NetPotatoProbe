@@ -3,6 +3,9 @@ extends SceneTree
 const SessionTests = preload("private_lobby_session_tests.gd")
 const PrivateLobbySession = preload("../session/private_lobby_session.gd")
 const CompatibilityManifest = preload("../session/compatibility_manifest.gd")
+const SyncApi = preload("../session/netpotato_api.gd")
+
+var received_state := {}
 
 signal netp_session_changed(available)
 
@@ -11,6 +14,18 @@ signal netp_session_changed(available)
 
 func _init() -> void:
 	call_deferred("netp_run_test")
+
+
+func sample_state() -> Dictionary:
+	return {"wave": 3}
+
+
+func receive_state(channel: String, data: Dictionary) -> void:
+	received_state[channel] = data
+
+
+func apply_bound_state(data: Dictionary) -> void:
+	received_state["bound"] = data
 
 
 # ══════════════════════════════════════════ Methods ══════════════════════════════════════════ #
@@ -100,8 +115,16 @@ func netp_run_test() -> void:
 	var session := PrivateLobbySession.new()
 	session.practice_folder = ""
 	assert(session.initialize_for_game(steam, str(steam.local_id), lan_session.local_manifest))
+	assert(session._direct_enabled)
+	session._direct_enabled = false
 	entry.add_child(session)
 	entry._lobby_session = session
+	assert(SyncApi.available() and not SyncApi.is_online())
+	assert(SyncApi.connect_state(self, "receive_state") and SyncApi.connect_state(self, "receive_state"))
+	assert(SyncApi.bind_state("Example_Wave", 1, self, "sample_state"))
+	assert(not SyncApi.register_channel("Example_Wave", 2))
+	entry._forward_state("Example_Wave", sample_state())
+	assert(received_state.Example_Wave.wave == 3)
 	entry.emit_signal("netp_session_changed", true)
 	var menus := Control.new()
 	menus.name = "CustomMenus"
@@ -205,6 +228,20 @@ func netp_run_test() -> void:
 	assert(steam.created_limit == 8 and steam.created_type == 0)
 	session.on_lobby_created(1, 700)
 	steam.members.append(steam.local_id)
+	assert(SyncApi.is_room_owner() and SyncApi.room_owner_id() == steam.local_id)
+	assert(not SyncApi.register_channel("Late_Channel", 1))
+	entry._next_bind = 0
+	entry._poll_bound_state(OS.get_ticks_msec())
+	assert(SyncApi.read("Example_Wave").wave == 3)
+	assert(SyncApi.bind_state("Example_Wave", 1, self, "sample_state", self, "apply_bound_state"))
+	assert(received_state.bound.wave == 3)
+	received_state.erase("bound")
+	steam.owner_id = 200
+	assert(SyncApi.bind_state("Example_Wave", 1, self, "sample_state", self, "apply_bound_state"))
+	assert(received_state.bound.wave == 3)
+	steam.owner_id = steam.local_id
+	SyncApi.unbind_state("Example_Wave")
+	print("NetPotatoProbe: external Mod API registration, binding and notification passed")
 	panel.refresh()
 	var rotate := panel.get_node("Frame/Body/Layout/OwnerKey/Rotate")
 	var copy_invitation := panel.get_node("Frame/Body/Layout/OwnerKey/CopyInvitation")
@@ -237,6 +274,16 @@ func netp_run_test() -> void:
 	assert(members is GridContainer and members.columns == 2)
 	assert(panel.get_node("Frame/Body/Layout/LocalSeat").text.find("房主席位") >= 0)
 	assert(members.get_child_count() == 7)
+	var choice := layout.get_node("RouteChoice")
+	assert(choice.is_visible_in_tree() and choice.get_item_count() == 4)
+	assert(session.link_modes() == ["lan", "steam", "nat"])
+	assert(choice.is_connected("item_selected", panel, "on_route_selected"))
+	for index in [3, 1, 2, 0]:
+		panel.on_route_selected(index)
+		assert(session.link_preference() == PrivateLobbySession.LinkRouter.PREFERENCES[index])
+	assert("LAN —  Steam " in members.get_child(0).get_child(0).text)
+	assert("NAT — ms" in members.get_child(0).get_child(0).text)
+	print("NetPotatoProbe: route choices and pending measurements passed")
 	var original_rows := members.get_children()
 	for _iteration in range(20):
 		panel.refresh()

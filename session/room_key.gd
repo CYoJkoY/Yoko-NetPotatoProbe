@@ -27,6 +27,21 @@ static func proof(secret: String, room: int, sender: int, recipient: int, challe
 	return _tag(secret, "netpotato:peer:v1:%d:%d:%d:%s:%s" % [room, sender, recipient, challenge, accepted])
 
 
+static func link_offer_proof(secret: String, room: int, sender: int, recipient: int, nonce: String, preference: String, candidates: Array) -> String:
+	if not valid(nonce):
+		return ""
+	var endpoints := []
+	for candidate in candidates:
+		endpoints.append([candidate.a, int(candidate.p)])
+	return _tag(secret, "netpotato:link:v1:offer:%d:%d:%d:%s:%s:%s" % [room, sender, recipient, nonce, preference, JSON.print(endpoints)])
+
+
+static func link_frame_proof(secret: String, room: int, sender: int, recipient: int, purpose: String, sender_offer: String, recipient_offer: String) -> String:
+	if not valid(sender_offer) or not valid(recipient_offer):
+		return ""
+	return _tag(secret, "netpotato:link:v1:%s:%d:%d:%d:%s:%s" % [purpose, room, sender, recipient, sender_offer, recipient_offer])
+
+
 static func matches(expected: String, supplied) -> bool:
 	return expected.length() == 64 and supplied is String and supplied.length() == 64 and Crypto.new().constant_time_compare(expected.to_utf8(), supplied.to_utf8())
 

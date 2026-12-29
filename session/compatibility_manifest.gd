@@ -1,6 +1,7 @@
 extends Reference
 
-const PROTOCOL_VERSION := 8
+const PROTOCOL_VERSION := 9
+const ModState = preload("mod_state.gd")
 const NETWORK_MOD_ID := "Yoko-NetPotatoProbe"
 
 
@@ -29,6 +30,14 @@ static func build(game_version: String, loader_version: String, mod_data: Dictio
 
 static func mismatches(local: Dictionary, remote_manifest: Dictionary) -> PoolStringArray:
 	var reasons := PoolStringArray()
+	var channels = local.get("channels", {})
+	var remote_channels = remote_manifest.get("channels", {})
+	if not channels is Dictionary or not remote_channels is Dictionary or channels.size() > ModState.MAX_CHANNELS or channels.size() != remote_channels.size():
+		reasons.append("Mod 同步接口清单不同")
+	else:
+		for channel in channels:
+			if not ModState.valid_channel(channel, channels[channel]) or not ModState.valid_channel(channel, remote_channels.get(channel)) or channels[channel] != remote_channels[channel]:
+				reasons.append("Mod 同步接口版本不同：%s" % str(channel))
 	for key in ["protocol_version", "game_version", "loader_version"]:
 		if not local.has(key) or not remote_manifest.has(key) or local[key] != remote_manifest[key]:
 			reasons.append("%s mismatch" % key)
@@ -70,7 +79,7 @@ static func fingerprint(manifest: Dictionary) -> String:
 	for mod_id in ids:
 		entries.append([mod_id, mods[mod_id].version, mods[mod_id].content])
 	return JSON.print([PROTOCOL_VERSION, manifest.game_version, manifest.loader_version,
-		Array(normalize_ids(manifest.updates)), Array(normalize_ids(manifest.dlcs)), entries]).sha256_text()
+		Array(normalize_ids(manifest.updates)), Array(normalize_ids(manifest.dlcs)), entries, manifest.get("channels", {})], "", true).sha256_text()
 
 
 static func lobby_stamp(manifest: Dictionary) -> String:

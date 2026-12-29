@@ -29,6 +29,7 @@ var native_hidden := false
 var native_return_pending := false
 var copied_digest := ""
 var clipboard_api = OS
+const ROUTE_NAMES := {"auto": "自动择优", "lan": "局域网直连", "steam": "Steam P2P", "nat": "NAT 打洞"}
 
 
 # ══════════════════════════════════════════ Extensions ══════════════════════════════════════════ #
@@ -64,6 +65,12 @@ func bind_session(lobby: Node, manifest_scan: Reference = null, lan_lobby: Node 
 		sessions.append(lan_lobby)
 		mode.add_item("LAN · 私人局域网")
 	mode.select(0)
+	var choice := $Frame/Body/Layout/RouteChoice
+	choice.clear()
+	for route in session.LinkRouter.PREFERENCES:
+		choice.add_item("战斗线路 · " + ROUTE_NAMES[route])
+	if not choice.is_connected("item_selected", self, "on_route_selected"):
+		choice.connect("item_selected", self, "on_route_selected")
 	scan = manifest_scan
 	scan_error = manifest_error
 	if scan != null and is_instance_valid(owner):
@@ -86,6 +93,9 @@ func refresh() -> void:
 			last_report = report
 	var layout := $Frame/Body/Layout
 	var idle: bool = state.phase == "idle" and scan == null and scan_error.empty()
+	var choice := $Frame/Body/Layout/RouteChoice
+	choice.visible = state.phase == "lobby" and session.lan == null and not in_arena
+	choice.select(session.LinkRouter.PREFERENCES.find(session.link_preference()))
 	$Frame/Body/Layout/Mode.disabled = not idle or sessions.size() < 2
 	$Frame/Body/Layout/Mode.visible = idle and sessions.size() > 1 and not in_arena
 	if active_wave != session.live:
@@ -145,7 +155,7 @@ func refresh() -> void:
 			layout.get_node("Phase").text = "正在连接并校验 LAN 房间" if state.phase == "joining" else PHASES[state.phase]
 			set_member_notice("局域网房主：建房并复制口令。\n来宾：粘贴口令即可自动查找同一局域网内的房主。")
 		else:
-			set_member_notice("房主：互联网选 Steam，同一网络可选 LAN。建房后复制口令。\n来宾：直接粘贴口令加入，无需切换模式。")
+			set_member_notice("混合房间选 Steam，纯局域网选 LAN。来宾直接粘贴口令加入。\n直连测速会与已验证成员交换网络地址，NAT 探测会访问外部 STUN 服务。")
 		return
 	var rows := layout.get_node("Members")
 	if rows.get_child_count() > 0 and rows.get_child(0) is Label:
@@ -157,6 +167,10 @@ func refresh() -> void:
 	for member in state.members:
 		var role := "房主" if member.owner else "成员"
 		var result: String = "双向校验通过 · %s" % LatencyIndicator.ROUTES[member.route] if member.ready else "未通过双向校验"
+		if member.ready and session.lan == null:
+			if member.fallback or not session.link_error.empty():
+				result += " · 回退 Steam"
+			result += "\n" + route_readings(member.links)
 		if member.ready and member.timeout:
 			result += " · 超时重试"
 		elif member.ready and member.rtt_ms < 0:
@@ -194,6 +208,20 @@ func refresh() -> void:
 	if state.members.empty():
 		set_member_notice("等待来宾加入")
 	$Frame/Leave.text = "离开房间并关闭"
+
+
+func on_route_selected(index: int) -> void:
+	if session.set_link_preference(session.LinkRouter.PREFERENCES[index]):
+		refresh()
+
+
+static func route_readings(paths: Array) -> String:
+	var values := {"lan": "—", "steam": "—", "nat": "—"}
+	for path in paths:
+		if not path is Dictionary or not values.has(path.get("mode", "")):
+			continue
+		values[path.mode] = str(path.rtt_ms) if path.get("ready", false) and not path.get("timeout", false) and int(path.get("rtt_ms", -1)) >= 0 else "—"
+	return "LAN %s  Steam %s  NAT %s ms" % [values.lan, values.steam, values.nat]
 
 
 func fit_layout() -> void:

@@ -90,7 +90,7 @@ jobs:
           done
           unzip -Z1 "$ZIP" | sort > "$RUNNER_TEMP/packaged"
           {
-            git -C .. ls-files manifest.json mod_main.gd steam_api_inventory.gd README.md docs/testing.md docs/testing.zh-CN.md \
+            git -C .. ls-files manifest.json mod_main.gd steam_api_inventory.gd README.md docs/testing.md docs/testing.zh-CN.md docs/multi-link-plan.md \
               extensions run session ui verification/{private_lobby_spike,room_evidence,steam_client_probe,steam_tree_smoke}.gd
             printf '%s\n' worker/NetPotato.Battle.exe worker/NetPotato.Battle.exe.sha256
           } | sed "s|^|$prefix/|" | sort | diff -u - "$RUNNER_TEMP/packaged"
@@ -163,4 +163,4 @@ jobs:
           sha256sum --check "$ZIP.sha256"
           gh release create "$TAG" "$ZIP" "$ZIP.sha256" --repo "$GITHUB_REPOSITORY" \
             --verify-tag --generate-notes --title "NetPotatoProbe $TAG" \
-            --notes "Install the same $ZIP through Mod Loader on each PC. Use Online Co-op to create a private Steam or LAN room and share a code. Windows hosts automatically try the bundled compression worker with a built-in fallback. See the [setup guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md) for verification limits."
+            --notes "Install the same $ZIP through Mod Loader on each PC. Use Online Co-op to share a private invitation. Steam rooms can mix optional LAN/NAT motion routes with independent RTT; Steam remains the reliable control path and fallback. Windows hosts automatically try the bundled compression worker. Real-network and arbitrary-Mod compatibility limits are documented in the [setup guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md)."

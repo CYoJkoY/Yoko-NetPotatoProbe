@@ -2,8 +2,10 @@ extends Node
 
 signal netp_session_changed(available)
 signal netp_manifest_ready(error)
+signal netp_state_received(channel, data)
 
 const LOG_NAME := "Yoko-NetPotatoProbe"
+const BIND_INTERVAL_MS := 250
 const SteamApiInventory = preload("steam_api_inventory.gd")
 const LocalManifestProvider = preload("session/local_manifest_provider.gd")
 const ManifestScan = preload("session/manifest_scan.gd")
@@ -15,6 +17,9 @@ var _lobby_session: Node
 var _lan_session: Node
 var _manifest_scan: Reference
 var _manifest_error := ""
+var _channels := {}
+var _bindings := {}
+var _next_bind := 0
 
 
 # ══════════════════════════════════════════ Extensions ══════════════════════════════════════════ #
@@ -27,20 +32,128 @@ func _init() -> void:
 
 
 func _ready() -> void:
+	add_to_group("NetPotatoSyncV1")
 	call_deferred("netp_probe_report_steam_api")
 
 
+func netp_register_channel(channel: String, schema: int) -> bool:
+	if not PrivateLobbySession.CompatibilityManifest.ModState.valid_channel(channel, schema):
+		return false
+	if _channels.has(channel):
+		return _channels[channel] == schema
+	if _channels.size() >= PrivateLobbySession.CompatibilityManifest.ModState.MAX_CHANNELS:
+		return false
+	for session in [_lobby_session, _lan_session]:
+		if is_instance_valid(session) and not session._idle_session():
+			return false
+	_channels[channel] = schema
+	for session in [_lobby_session, _lan_session]:
+		if is_instance_valid(session):
+			session.local_manifest.channels = _channels.duplicate()
+	return true
+
+
+func netp_publish_state(channel: String, data: Dictionary) -> bool:
+	var session := _active_session()
+	if session != null:
+		return session.mod_state.publish(session, channel, data)
+	return false
+
+
+func netp_read_state(channel: String) -> Dictionary:
+	var session := _active_session()
+	if session != null:
+		return session.mod_state.read(channel)
+	return {}
+
+
+func netp_is_online() -> bool:
+	return _active_session() != null
+
+
+func netp_is_room_owner() -> bool:
+	var session := _active_session()
+	return session != null and session.is_room_owner()
+
+
+func netp_local_player_id() -> int:
+	var session := _active_session()
+	return session.local_player_id() if session != null else 0
+
+
+func netp_room_owner_id() -> int:
+	var session := _active_session()
+	return session.room_owner_id() if session != null else 0
+
+
+func netp_peers() -> Array:
+	var session := _active_session()
+	return session.compatible_peers() if session != null else []
+
+
+func netp_bind_state(channel: String, schema: int, source: Object, getter: String, applier = null, setter := "") -> bool:
+	if not is_instance_valid(source) or getter.empty() or not source.has_method(getter):
+		return false
+	if applier != null and (not is_instance_valid(applier) or setter.empty() or not applier.has_method(setter)):
+		return false
+	if not netp_register_channel(channel, schema):
+		return false
+	_bindings[channel] = {"source": source, "getter": getter, "applier": applier, "setter": setter}
+	var session := _active_session()
+	if applier != null and session != null and session.mod_state.latest.has(channel):
+		applier.call(setter, session.mod_state.read(channel))
+	return true
+
+
+func netp_unbind_state(channel: String) -> void:
+	_bindings.erase(channel)
+
+
+func _active_session() -> Node:
+	for session in [_lobby_session, _lan_session]:
+		if is_instance_valid(session) and session.lobby_id > 0:
+			return session
+	return null
+
+
+func _forward_state(channel: String, data: Dictionary) -> void:
+	var binding: Dictionary = _bindings.get(channel, {})
+	if not binding.empty() and is_instance_valid(binding.get("applier")) and not netp_is_room_owner():
+		binding.applier.call(binding.setter, data)
+	emit_signal("netp_state_received", channel, data)
+
+
 func _process(_delta: float) -> void:
-	if _manifest_scan == null or not _manifest_scan.advance():
+	if _manifest_scan != null and _manifest_scan.advance():
+		_finish_manifest_scan()
+	if _manifest_scan != null or _bindings.empty():
 		return
+	_poll_bound_state(OS.get_ticks_msec())
+
+
+func _poll_bound_state(now: int) -> void:
+	if now < _next_bind:
+		return
+	_next_bind = now + BIND_INTERVAL_MS
+	if not netp_is_room_owner():
+		return
+	for channel in _bindings:
+		var binding: Dictionary = _bindings[channel]
+		if is_instance_valid(binding.source):
+			var data = binding.source.call(binding.getter)
+			if data is Dictionary:
+				netp_publish_state(channel, data)
+
+
+func _finish_manifest_scan() -> void:
 	_manifest_error = _manifest_scan.error
+	_manifest_scan.manifest.channels = _channels.duplicate()
 	if _manifest_error.empty():
 		if is_instance_valid(_lobby_session) and not _lobby_session.update_manifest(_manifest_scan.manifest):
 			_manifest_error = "无法应用启动时缓存的 Mod 清单。"
 		if is_instance_valid(_lan_session) and _lan_session != _lobby_session and not _lan_session.update_manifest(_manifest_scan.manifest):
 			_manifest_error = "无法应用启动时缓存的 Mod 清单。"
 	_manifest_scan = null
-	set_process(false)
 	emit_signal("netp_manifest_ready", _manifest_error)
 
 
@@ -84,12 +197,14 @@ func netp_probe_report_steam_api(mods = null) -> void:
 	if mods == null:
 		mods = ModLoaderMod.get_mod_data_all()
 	var manifest := LocalManifestProvider.build_local_manifest(get_node("/root/ProgressData"), mods)
+	manifest.channels = _channels.duplicate()
 	_manifest_scan = ManifestScan.new(manifest, mods)
 	ModLoaderLog.info("Compatibility: game=%s loader=%s active_mods=%d" % [manifest.game_version, manifest.loader_version, manifest.mods.size()], LOG_NAME)
 	_lan_session = PrivateLobbySession.new()
 	_lan_session.name = "PrivateLanSession"
 	add_child(_lan_session)
 	_lan_session.connect("session_error", self, "netp_on_session_error")
+	_lan_session.connect("mod_state_received", self, "_forward_state")
 	_lan_session.initialize_lan(manifest)
 	if not Engine.has_singleton("Steam"):
 		ModLoaderLog.info("Steam unavailable; enabling private LAN sessions.", LOG_NAME)
@@ -103,6 +218,7 @@ func netp_probe_report_steam_api(mods = null) -> void:
 	_lobby_session.name = "PrivateLobbySession"
 	add_child(_lobby_session)
 	_lobby_session.connect("session_error", self, "netp_on_session_error")
+	_lobby_session.connect("mod_state_received", self, "_forward_state")
 	if not _lobby_session.initialize_for_game(steam, get_node("/root/Platform").get_user_id(), manifest):
 		ModLoaderLog.warning("Steam lobby unavailable; enabling private LAN sessions.", LOG_NAME)
 		_lobby_session.queue_free()

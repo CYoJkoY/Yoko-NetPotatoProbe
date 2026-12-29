@@ -17,6 +17,7 @@ Run from the Brotato development project root using its configured Godot **3.x M
 ```powershell
 node <runner> --project . -- --no-window -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/lobby_ui_tests.gd
 node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/private_lobby_session_tests.gd
+node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/peer_route_tests.gd
 node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/lan_transport_tests.gd
 node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/live_wave_tests.gd
 node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/native_motion_codec_tests.gd
@@ -67,6 +68,22 @@ These are local simulations. Do not advertise low internet latency, arbitrary-Mo
 
 ## Cross-device release checklist
 
+### Version 0.4.41 local coverage
+
+The retained peer-route suite verifies STUN transaction/source checks and XOR
+address decoding, a real authenticated UDP loopback, signed RTT probes,
+tamper/replay rejection and preference negotiation. A deterministic room
+fixture simulates independent Steam/LAN/NAT choices, one-peer outage, unchanged
+routes for the other peers and fresh clock samples after recovery. It does not
+cross real routers or use live Steam sockets.
+
+The private-room suite simulates two through eight members for shared-state
+fanout, unchanged-state suppression, failed-send retry, late admission,
+ownership changes and stale publication rejection. The native UI suite checks
+channel registration, binding, safe defaults, route controls and missing
+measurements. These are integration contracts, not arbitrary-Mod compatibility
+or full eight-player native-run evidence.
+
 Use the same bundled release ZIP and verified SHA-256 on each installation. Do not publish room invitations or credentials in logs.
 
 For packaging checks, follow the [Windows build sequence](../README.md#development-and-releases). Verify that `worker/NetPotato.Battle.exe`, its checksum and the bundled adapter pin match the tested binary. Start a private practice session through Mod Loader with no custom arguments; only the combat host should start the worker. Restart with `--netpotato-no-worker` and verify the same scenario without the helper. Never put a separate EXE beside the ZIP for this test.
@@ -75,8 +92,10 @@ For packaging checks, follow the [Windows build sequence](../README.md#developme
 | --- | --- | --- |
 | Two Steam clients, separate PCs/accounts, not friends | Private invitation, version/Mod rejection, stable motion/events and RTT display | Pending physical test |
 | Two PCs on trusted Ethernet/Wi-Fi | Private LAN join, firewall guidance, measured jitter/loss, guest departure and host port reuse | Pending physical test |
-| Steam invitation on the same LAN | Steam P2P only, no UDP discovery; record reported route, never assume direct or relay | Pending physical test |
-| Different internet NATs | Record Steam-provided route and failure behavior; no custom NAT traversal claim | Pending physical test |
+| Steam invitation on the same LAN | Compare Steam and authenticated LAN motion; no broadcast invitation discovery for Steam codes | Pending physical test |
+| Different internet NATs | Verify STUN discovery and authenticated punching, independent RTT and fallback with blocked/symmetric NAT | Pending physical test |
+| One room with all three motion routes | Keep Steam, LAN and NAT clients active together; change one preference and disconnect one peer without resetting the others | Pending physical test |
+| Third-party shared-state channel | Check identical and mismatched schemas, late admission, retry, owner change and custom game behavior on real clients | Pending physical test |
 | Two through eight independent clients | Native combat/shop performance, entity load, bytes/s and frame-time p95 | Pending physical test |
 | Abrupt native host loss | Safe stop/checkpoint recovery without duplicated rewards, not cosmetic live authority switching | Pending physical test |
 

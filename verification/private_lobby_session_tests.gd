@@ -715,6 +715,11 @@ func netp_test_incompatible_peer_is_removed_by_owner() -> void:
 
 
 func netp_test_multiclient_exchange() -> void:
+	var manifest := sample_manifest()
+	manifest.channels = {"Example_Loot": 1}
+	var mismatch := manifest.duplicate(true)
+	mismatch.channels.Example_Loot = 2
+	assert(not CompatibilityHandshake.evaluate_offer(CompatibilityHandshake.create_offer(mismatch, RoomKey.generate()), manifest).accepted)
 	for count in range(2, 9):
 		var sessions := {}
 		var members := []
@@ -731,7 +736,7 @@ func netp_test_multiclient_exchange() -> void:
 			steam.metadata = metadata
 			var session := PrivateLobbySession.new()
 			sessions[peer_id] = session
-			assert(session.initialize(steam, sample_manifest()))
+			assert(session.initialize(steam, manifest))
 			if index == 0:
 				assert(session.create_private_room())
 				session.on_lobby_created(1, room)
@@ -779,13 +784,44 @@ func netp_test_multiclient_exchange() -> void:
 			probe.timeout = true
 			assert(RoomEvidence.netp_sample(session).empty())
 			probe.timeout = false
+		var host = sessions[creator]
+		var guest = sessions[creator + 1]
+		var channel := "Example_Loot"
+		assert(not guest.mod_state.publish(guest, channel, {"gold": 900}))
+		assert(not host.mod_state.publish(host, channel, {"bad": Vector2.ZERO}))
+		assert(not host.mod_state.publish(host, "Undeclared", {}))
+		assert(host.mod_state.publish(host, channel, {"gold": 40}))
+		host.steam.reject_packets = true
+		host.mod_state.flush(host, 100)
+		host.steam.reject_packets = false
+		host.mod_state.flush(host, 200)
+		assert(host.steam.sent_packets.size() == count - 1)
+		for packet in host.steam.sent_packets:
+			var client = sessions[packet.peer_id]
+			assert(packet.send_type == PrivateLobbySession.P2P_SEND_RELIABLE)
+			var message: Dictionary = client._packet_message(creator, packet.data)
+			client._handle_message(creator, message)
+			assert(client.mod_state.read(channel).gold == 40)
+			message.data.gold = 0
+			client._handle_message(creator, message)
+			assert(client.mod_state.read(channel).gold == 40)
+		host.steam.sent_packets.clear()
+		assert(host.mod_state.publish(host, channel, {"gold": 40}))
+		host.mod_state.flush(host, 300)
+		assert(host.steam.sent_packets.empty())
+		guest.steam.owner_id = creator + 1
+		guest.mod_state.flush(guest, 310)
+		assert(guest.steam.sent_packets.size() == count - 1)
+		guest.steam.owner_id = creator
 		assert(sessions[creator].remove_player(creator + 1))
 		assert(RoomEvidence.netp_sample(sessions[creator]).empty())
 		sessions[creator + 1]._refresh_members(500)
 		assert(sessions[creator + 1].lobby_id == 0)
+		assert(guest.mod_state.read(channel).empty())
 		for session in sessions.values():
 			session.shutdown()
 			session.free()
+	print("NetPotatoProbe: 2-8 simulated Mod state fanout, retry and ownership passed")
 
 
 func netp_test_owner_returns_after_revalidation() -> void:
