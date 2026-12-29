@@ -44,6 +44,13 @@ func _process(_delta: float) -> void:
 		$Frame/Body/Layout/Phase.text = $Frame/Body/Layout/Arena.hud(OS.get_ticks_msec())
 
 
+func _ready() -> void:
+	var viewport := get_viewport()
+	if not viewport.is_connected("size_changed", self, "on_viewport_size_changed"):
+		viewport.connect("size_changed", self, "on_viewport_size_changed")
+	call_deferred("fit_layout")
+
+
 func _exit_tree() -> void:
 	_clear_copied_invitation()
 	if is_instance_valid(session) and session.initialized:
@@ -243,34 +250,50 @@ func fit_layout() -> void:
 
 func fit_layout_for_size(viewport_size: Vector2) -> void:
 	var panel_margin: Vector2 = get_stylebox("panel").get_minimum_size()
-	var available_size: Vector2 = viewport_size - Vector2(32, 32)
-	var panel_size := Vector2(min(1000, available_size.x), min(800, available_size.y))
+	var panel_size := Vector2(max(320.0, viewport_size.x), max(240.0, viewport_size.y))
 	var fixed_height: float = $Frame/Header.get_combined_minimum_size().y + $Frame/Leave.get_combined_minimum_size().y + 2 * $Frame.get_constant("separation")
-	$Frame/Body.rect_min_size.y = max(120.0, min(380.0, panel_size.y - panel_margin.y - fixed_height))
-	$Frame.rect_min_size = panel_size - panel_margin
-	rect_size = panel_size
-	rect_position = (viewport_size - rect_size) / 2.0
-	rect_position.x = max(0, rect_position.x)
-	rect_position.y = max(0, rect_position.y)
+	$Frame/Body.rect_min_size = Vector2($Frame/Body.rect_min_size.x, max(120.0, panel_size.y - panel_margin.y - fixed_height))
 	var scrollbar_width: float = $Frame/Body.get_v_scrollbar().get_combined_minimum_size().x
 	var content_width: float = floor(panel_size.x - panel_margin.x - scrollbar_width - 8.0)
-	$Frame/Body/Layout.rect_min_size.x = content_width
+	$Frame/Body/Layout.rect_min_size = Vector2(content_width, $Frame/Body/Layout.rect_min_size.y)
 	_fit_member_rows(content_width)
-	$Frame/Body/Layout/OwnerKey/CopyInvitation.rect_min_size.x = 0
-	$Frame/Body/Layout/OwnerKey/Rotate.rect_min_size.x = 0
-	var invitation_width: float = floor((content_width - $Frame/Body/Layout/OwnerKey.get_constant("separation")) / 2.0)
-	$Frame/Body/Layout/OwnerKey/CopyInvitation.rect_min_size.x = invitation_width
-	$Frame/Body/Layout/OwnerKey/Rotate.rect_min_size.x = invitation_width
+	$Frame/Body/Layout/OwnerKey/CopyInvitation.rect_min_size = Vector2(0, $Frame/Body/Layout/OwnerKey/CopyInvitation.rect_min_size.y)
+	$Frame/Body/Layout/OwnerKey/Rotate.rect_min_size = Vector2(0, $Frame/Body/Layout/OwnerKey/Rotate.rect_min_size.y)
+	$Frame/Body.minimum_size_changed()
+	$Frame/Body/Layout.minimum_size_changed()
+	rect_min_size = panel_size
+	$Frame.rect_min_size = panel_size - panel_margin
+	rect_size = panel_size
+	rect_position = Vector2.ZERO
+
+
+func open_fullscreen() -> void:
+	var viewport_size: Vector2 = get_viewport_rect().size
+	fit_layout_for_size(viewport_size)
+	popup(Rect2(Vector2.ZERO, viewport_size))
+	fit_layout_for_size(get_viewport_rect().size)
 
 
 func _fit_member_rows(content_width: float) -> void:
 	var rows := $Frame/Body/Layout/Members
-	rows.columns = 2 if content_width >= 880.0 else 1
+	var minimum_row_width := 240.0
+	for row in rows.get_children():
+		var latency: Control = row.get_child(1)
+		minimum_row_width = max(minimum_row_width, 240.0 + latency.get_combined_minimum_size().x + row.get_constant("separation"))
+	var columns := 4
+	while columns > 1 and minimum_row_width * columns + rows.get_constant("hseparation") * (columns - 1) > content_width:
+		columns -= 1
+	rows.columns = columns
 	var row_width: float = floor((content_width - rows.get_constant("hseparation") * (rows.columns - 1)) / rows.columns)
 	for row in rows.get_children():
 		var latency: Control = row.get_child(1)
-		row.rect_min_size.x = row_width
-		row.get_child(0).rect_min_size.x = max(240.0, row_width - latency.get_combined_minimum_size().x - row.get_constant("separation"))
+		row.rect_min_size = Vector2(max(0.0, row_width), row.rect_min_size.y)
+		var identity: Control = row.get_child(0)
+		identity.rect_min_size = Vector2(max(240.0, row_width - latency.get_combined_minimum_size().x - row.get_constant("separation")), identity.rect_min_size.y)
+	rows.minimum_size_changed()
+	$Frame/Body/Layout.minimum_size_changed()
+	$Frame/Body.minimum_size_changed()
+	$Frame.minimum_size_changed()
 
 
 func clear_member_rows() -> void:
@@ -326,13 +349,18 @@ func _poll_native_resume() -> void:
 	$Frame/Body/Layout/Actions.show()
 	refresh()
 	if reopen:
-		popup_centered()
+		open_fullscreen()
 
 
 func _recenter() -> void:
 	if visible:
 		yield(get_tree(), "idle_frame")
 		fit_layout()
+
+
+func on_viewport_size_changed() -> void:
+	if visible:
+		call_deferred("fit_layout")
 
 
 func peer_input() -> int:
