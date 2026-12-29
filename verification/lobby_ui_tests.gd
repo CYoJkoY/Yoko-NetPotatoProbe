@@ -224,6 +224,17 @@ func netp_run_test() -> void:
 	yield(self, "idle_frame")
 	yield(self, "idle_frame")
 	assert(netp_buttons_fit(panel, panel))
+	var member_notice := layout.get_node("MemberNotice")
+	assert(member_notice.is_visible_in_tree() and member_notice.rect_size.x >= 700)
+	assert(member_notice.get_line_count() <= 3)
+	assert(layout.get_node("Members").get_child_count() == 0)
+	assert(panel.get_node("Frame/Header/Intro").get_line_count() <= 2)
+	assert(layout.get_node("PlayersSection").get_stylebox("normal") is StyleBoxEmpty)
+	assert(layout.get_node("PlayersDivider").is_visible_in_tree())
+	var idle_capture := OS.get_environment("NETPOTATO_IDLE_CAPTURE")
+	if not idle_capture.empty():
+		yield(netp_capture(idle_capture), "completed")
+	print("NetPotatoProbe: full-width Chinese hints and native section styling passed")
 	panel.on_create_pressed()
 	assert(steam.created_limit == 8 and steam.created_type == 0)
 	session.on_lobby_created(1, 700)
@@ -294,6 +305,11 @@ func netp_run_test() -> void:
 		assert(row.get_child(1).state == row.get_child(1).signal_state(reading))
 		assert(netp_rect_contains(layout.get_global_rect(), row.get_global_rect()))
 		assert(netp_rect_contains(layout.get_global_rect(), row.get_child(1).get_node("Milliseconds").get_global_rect()))
+		assert(row.get_child(0).rect_size.x >= 240)
+		assert(row.get_child(0).get_line_count() <= 8)
+		assert(netp_rect_contains(row.get_global_rect(), row.get_child(1).get_global_rect()))
+		assert(row.card_style.border_width_left == row.card_style.border_width_right)
+		assert(row.card_style.border_color == Color.black)
 	assert(panel.get_node("Frame/Body/Layout/HostLatency/Milliseconds").text == "本机")
 	assert(panel.get_node("Frame/Body").get_v_scrollbar().max_value > 0)
 	for path in ["HostLatency", "Actions"]:
@@ -307,7 +323,7 @@ func netp_run_test() -> void:
 	assert(not panel.get_node("Frame/Body/Layout/Native").visible)
 	print("NetPotatoProbe: simulated lobby bounds ", panel.get_global_rect(), " viewport ", get_root().get_visible_rect())
 	assert(netp_rect_contains(get_root().get_visible_rect(), panel.get_global_rect()))
-	for viewport_size in [Vector2(1280, 900), Vector2(1920, 1080)]:
+	for viewport_size in [Vector2(800, 600), Vector2(1024, 720), Vector2(1280, 900), Vector2(1920, 1080)]:
 		panel.fit_layout_for_size(viewport_size)
 		for iteration in range(4):
 			yield(self, "idle_frame")
@@ -320,6 +336,13 @@ func netp_run_test() -> void:
 		assert(netp_rect_contains(panel.get_global_rect(), panel.get_node("Frame/Leave").get_global_rect()))
 		assert(abs(copy_invitation.rect_size.x - rotate.rect_size.x) <= 1.0)
 		assert(panel.get_node("Frame/Body").get_h_scrollbar().max_value <= panel.get_node("Frame/Body").rect_size.x)
+		assert(netp_buttons_fit(panel, panel))
+		assert(members.columns == (1 if viewport_size.x == 800 else 2))
+		for row in members.get_children():
+			assert(row.get_child(0).rect_size.x >= 240 and row.get_child(0).get_line_count() <= 8)
+			assert(netp_rect_contains(row.get_global_rect(), row.get_child(1).get_global_rect()))
+			assert(netp_rect_contains(layout.get_global_rect(), row.get_global_rect()))
+		assert(panel.get_node("Frame/Header/Intro").get_line_count() <= 2)
 		print("NetPotatoProbe: tested viewport containment passed ", viewport_size)
 	panel.fit_layout()
 	for iteration in range(4):

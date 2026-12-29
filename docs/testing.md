@@ -55,7 +55,7 @@ Require every expected PASS marker and no `SCRIPT ERROR`/failed assertion. Stati
 
 ## Lobby layout
 
-- `lobby_ui_tests.gd` checks the Brotato-themed, inset popup; distinct gold section markers; the highlighted local seat; a two-column player-seat grid; equal-width invitation buttons; wrapped member rows; and keyboard focus. It exercises actual layout at 1280×900 and 1920×1080, with a fixed header and close button and a contained, scrollable room body. Set `NETPOTATO_LOBBY_CAPTURE` and `NETPOTATO_PRACTICE_CAPTURE` to save rendered lobby and practice screenshots when reviewing a change.
+- `lobby_ui_tests.gd` checks the inset popup with native-style dark, black-bordered cards and plain headings with separators (no quotation-like accent bars). Empty-room hints occupy a full-width label outside the seat grid. Member identities retain at least 240 pixels beside the latency display; the grid switches from two columns to one on narrow screens. It checks Chinese line counts, equal-width invitation buttons, row/latency bounds and keyboard focus at 800×600, 1024×720, 1280×900 and 1920×1080, with a fixed header/close button and a height-adjusted scrollable body. Set `NETPOTATO_IDLE_CAPTURE`, `NETPOTATO_LOBBY_CAPTURE` and `NETPOTATO_PRACTICE_CAPTURE` to save rendered screenshots when reviewing a change. These are local simulated UI tests, not Steam multi-device validation.
 - `lan_transport_tests.gd` uses UDP loopback for discovery (including a wrong key and bounded timeout), then ENet for membership and payloads. `-Mode lan` and `lan-managed` exercise two local processes with the broadcast destination replaced by loopback. Neither proves Wi-Fi broadcast or firewall behavior.
 - `live_wave_tests.gd` feeds 40 input opportunities over two simulated seconds. The acknowledged idle guest sent 11 packets (1,982 application bytes); movement and unconfirmed stop inputs remain at full cadence. This is not a whole-game bandwidth or CPU measurement.
 - On Windows, after building the worker and running `verification/build_test_package.ps1` without `-ReleaseTag`, run `node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/bundled_worker_tests.gd`. Require the mounted ZIP handshake without worker flags and rejection of a missing binary and wrong digest. `-Mode lan-managed` separately checks continued play after disconnect. CI checks the embedded digest against the tested Windows binary.
@@ -68,6 +68,11 @@ Require every expected PASS marker and no `SCRIPT ERROR`/failed assertion. Stati
 These are local simulations. Do not advertise low internet latency, arbitrary-Mod compatibility, eight-player native completion, NAT traversal or seamless native combat migration as verified.
 
 ## Cross-device release checklist
+
+### Version 0.4.43 local coverage
+
+- The project-locked Godot 3 Mono runtime passed `lobby_ui_tests.gd` with ten active Mods. The empty-room Chinese notice stayed full-width with at most three lines, and the stacked header stayed within two subtitle lines. Eight simulated seats kept at least 240 pixels for identity text beside latency values (including disconnected and four-digit readings). At 800×600 the grid used one column; at 1024×720, 1280×900 and 1920×1080 it used two. Popup, button, member and latency bounds passed, with no horizontal body overflow. Idle/lobby screenshots were inspected for native black-bordered cards and separators without left accent bars. This does not establish real Steam or physical-LAN multiplayer behavior.
+- `native_menu_tests.gd` passed first mouse-click opening, keyboard reopening and cooldown handling using the real extended main-menu scene. Static checks of the three UI sources and the updated lobby test passed without errors or warnings.
 
 ### Version 0.4.42 local coverage
 

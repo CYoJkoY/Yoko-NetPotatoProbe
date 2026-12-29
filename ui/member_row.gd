@@ -3,6 +3,7 @@ extends HBoxContainer
 var ready_state := false
 var owner_state := false
 var hovered := false
+var card_style := preload("res://resources/themes/button_styles/button_normal.tres").duplicate() as StyleBoxFlat
 
 func _ready() -> void:
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -25,16 +26,8 @@ func _on_mouse_exited() -> void:
 
 func _draw() -> void:
 	var rect := Rect2(0, 0, rect_size.x, rect_size.y)
-	var fill := Color("302e2d") if not hovered else Color("3a3734")
-	var outline := Color("766b5c") if not hovered else Color("b79a61")
-	draw_style_box(_card_style(fill, outline, 1), rect)
-	var accent := Color("d5a94e") if owner_state else (Color("7ccf8c") if ready_state else Color("8b8175"))
-	draw_rect(Rect2(0, 0, 5, rect_size.y), accent)
-
-func _card_style(fill: Color, outline: Color, width: int) -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = fill
-	style.border_color = outline
-	style.set_border_width_all(width)
-	style.set_corner_radius_all(8)
-	return style
+	card_style.bg_color = Color("383838") if hovered else Color("262626")
+	card_style.border_color = Color.black
+	card_style.set_border_width_all(3)
+	card_style.set_corner_radius_all(8)
+	draw_style_box(card_style, rect)

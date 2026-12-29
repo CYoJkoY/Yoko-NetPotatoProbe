@@ -107,7 +107,11 @@ func refresh() -> void:
 	layout.get_node("PlayersSection").visible = not in_arena
 	layout.get_node("InviteSection").visible = not in_arena and (idle or state.owner)
 	layout.get_node("RoomActionsSection").visible = not in_arena and (idle or state.owner or active_wave != null)
+	for section in ["Room", "Players", "Invite", "RoomActions"]:
+		layout.get_node(section + "Divider").visible = layout.get_node(section + "Section").visible
 	layout.get_node("Members").visible = not in_arena
+	layout.get_node("MemberNotice").visible = not in_arena and not layout.get_node("MemberNotice").text.empty()
+	layout.get_node("LocalSeat").visible = not in_arena and state.phase == "lobby"
 	layout.get_node("Notice").visible = not in_arena and not layout.get_node("Notice").text.empty()
 	layout.get_node("Actions/Practice").visible = active_wave != null or (state.owner and not state.members.empty())
 	layout.get_node("Actions/Practice").disabled = session.is_resuming()
@@ -158,8 +162,8 @@ func refresh() -> void:
 			set_member_notice("混合房间选 Steam，纯局域网选 LAN。来宾直接粘贴口令加入。\n直连测速会与已验证成员交换网络地址，NAT 探测会访问外部 STUN 服务。")
 		return
 	var rows := layout.get_node("Members")
-	if rows.get_child_count() > 0 and rows.get_child(0) is Label:
-		clear_member_rows()
+	layout.get_node("MemberNotice").text = ""
+	layout.get_node("MemberNotice").hide()
 	while rows.get_child_count() > state.members.size():
 		var extra := rows.get_child(rows.get_child_count() - 1)
 		extra.free()
@@ -178,6 +182,7 @@ func refresh() -> void:
 		if index >= rows.get_child_count():
 			var new_row := MemberRow.new()
 			new_row.rect_min_size = Vector2(0, 68)
+			new_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			new_row.add_constant_override("separation", 10)
 			rows.add_child(new_row)
 			var identity := Label.new()
@@ -186,6 +191,12 @@ func refresh() -> void:
 			identity.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			identity.rect_min_size = Vector2(0, 58)
 			identity.valign = Label.VALIGN_CENTER
+			var padding := StyleBoxEmpty.new()
+			padding.content_margin_left = 12
+			padding.content_margin_right = 8
+			padding.content_margin_top = 8
+			padding.content_margin_bottom = 8
+			identity.add_stylebox_override("normal", padding)
 			new_row.add_child(identity)
 			new_row.add_child(LatencyIndicator.new())
 			new_row.get_child(1).get_node("Milliseconds").add_font_override("font", MEMBER_FONT)
@@ -234,16 +245,32 @@ func fit_layout_for_size(viewport_size: Vector2) -> void:
 	var panel_margin: Vector2 = get_stylebox("panel").get_minimum_size()
 	var available_size: Vector2 = viewport_size - Vector2(32, 32)
 	var panel_size := Vector2(min(1000, available_size.x), min(800, available_size.y))
+	var fixed_height: float = $Frame/Header.get_combined_minimum_size().y + $Frame/Leave.get_combined_minimum_size().y + 2 * $Frame.get_constant("separation")
+	$Frame/Body.rect_min_size.y = max(120.0, min(380.0, panel_size.y - panel_margin.y - fixed_height))
 	$Frame.rect_min_size = panel_size - panel_margin
 	rect_size = panel_size
 	rect_position = (viewport_size - rect_size) / 2.0
 	rect_position.x = max(0, rect_position.x)
 	rect_position.y = max(0, rect_position.y)
+	var scrollbar_width: float = $Frame/Body.get_v_scrollbar().get_combined_minimum_size().x
+	var content_width: float = floor(panel_size.x - panel_margin.x - scrollbar_width - 8.0)
+	$Frame/Body/Layout.rect_min_size.x = content_width
+	_fit_member_rows(content_width)
 	$Frame/Body/Layout/OwnerKey/CopyInvitation.rect_min_size.x = 0
 	$Frame/Body/Layout/OwnerKey/Rotate.rect_min_size.x = 0
-	var invitation_width: float = ($Frame.rect_min_size.x - 28.0) / 2.0
+	var invitation_width: float = floor((content_width - $Frame/Body/Layout/OwnerKey.get_constant("separation")) / 2.0)
 	$Frame/Body/Layout/OwnerKey/CopyInvitation.rect_min_size.x = invitation_width
 	$Frame/Body/Layout/OwnerKey/Rotate.rect_min_size.x = invitation_width
+
+
+func _fit_member_rows(content_width: float) -> void:
+	var rows := $Frame/Body/Layout/Members
+	rows.columns = 2 if content_width >= 880.0 else 1
+	var row_width: float = floor((content_width - rows.get_constant("hseparation") * (rows.columns - 1)) / rows.columns)
+	for row in rows.get_children():
+		var latency: Control = row.get_child(1)
+		row.rect_min_size.x = row_width
+		row.get_child(0).rect_min_size.x = max(240.0, row_width - latency.get_combined_minimum_size().x - row.get_constant("separation"))
 
 
 func clear_member_rows() -> void:
@@ -252,15 +279,10 @@ func clear_member_rows() -> void:
 
 
 func set_member_notice(text: String) -> void:
-	var rows := $Frame/Body/Layout/Members
-	if rows.get_child_count() == 1 and rows.get_child(0) is Label and rows.get_child(0).text == text:
-		return
 	clear_member_rows()
-	var label := Label.new()
+	var label := $Frame/Body/Layout/MemberNotice
 	label.text = text
-	label.add_font_override("font", MEMBER_FONT)
-	label.autowrap = true
-	$Frame/Body/Layout/Members.add_child(label)
+	label.visible = not text.empty() and not in_arena
 
 
 func _show_arena(enabled: bool) -> void:

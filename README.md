@@ -2,6 +2,8 @@
 
 An experimental Brotato online-co-op research Mod. It provides a **private Steam lobby**, one independent game client per player, compatibility checks, a host-authoritative practice wave, host and room-owner handover experiments, and local checkpoint recovery. It does not require a public room browser or a self-hosted cloud game server.
 
+The lobby uses Brotato's native fonts and buttons, dark black-bordered cards and simple section separators. Empty-room hints span the full body width; player cards use two columns on wide windows and a single column on narrow ones so Chinese labels and latency readings remain readable. The header and close button stay outside the scrolling body. Copying and revoking a private invitation remain equal-width actions on the same row.
+
 [Download the release](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/releases/latest) · [Build history](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/actions/workflows/release.yml) · [Report a problem](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/issues)
 
 ## Start a private game
