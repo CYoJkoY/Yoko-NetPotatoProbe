@@ -13,39 +13,32 @@ content_margin_left = 28.0
 content_margin_right = 28.0
 content_margin_top = 20.0
 content_margin_bottom = 22.0
-bg_color = Color( 0.145, 0.133, 0.137, 0.99 )
+bg_color = Color( 0.1, 0.1, 0.1, 0.98 )
 border_width_left = 5
 border_width_top = 5
 border_width_right = 5
 border_width_bottom = 5
-border_color = Color( 0.045, 0.04, 0.04, 1 )
-corner_radius_top_left = 12
-corner_radius_top_right = 12
-corner_radius_bottom_right = 12
-corner_radius_bottom_left = 12
+border_color = Color( 0, 0, 0, 1 )
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
 
-[sub_resource type="StyleBoxFlat" id=2]
-content_margin_left = 12.0
-content_margin_right = 12.0
-content_margin_top = 3.0
-content_margin_bottom = 3.0
-bg_color = Color( 1, 0.88, 0.6, 0.075 )
-border_width_left = 4
-border_color = Color( 0.94, 0.79, 0.48, 1 )
-corner_radius_top_right = 6
-corner_radius_bottom_right = 6
+[sub_resource type="StyleBoxEmpty" id=2]
+content_margin_top = 8.0
+content_margin_bottom = 4.0
 
 [sub_resource type="StyleBoxFlat" id=3]
 content_margin_left = 16.0
 content_margin_right = 16.0
 content_margin_top = 10.0
 content_margin_bottom = 10.0
-bg_color = Color( 0.117, 0.11, 0.105, 0.96 )
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color( 0.33, 0.30, 0.26, 1 )
+bg_color = Color( 0, 0, 0, 0.78 )
+border_width_left = 3
+border_width_top = 3
+border_width_right = 3
+border_width_bottom = 3
+border_color = Color( 0, 0, 0, 1 )
 corner_radius_top_left = 8
 corner_radius_top_right = 8
 corner_radius_bottom_right = 8
@@ -56,12 +49,12 @@ content_margin_left = 16.0
 content_margin_right = 16.0
 content_margin_top = 8.0
 content_margin_bottom = 8.0
-bg_color = Color( 0.08, 0.075, 0.07, 0.88 )
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color( 0.27, 0.25, 0.22, 1 )
+bg_color = Color( 0, 0, 0, 0.78 )
+border_width_left = 3
+border_width_top = 3
+border_width_right = 3
+border_width_bottom = 3
+border_color = Color( 0, 0, 0, 1 )
 corner_radius_top_left = 6
 corner_radius_top_right = 6
 corner_radius_bottom_right = 6
@@ -72,12 +65,12 @@ content_margin_left = 16.0
 content_margin_right = 16.0
 content_margin_top = 10.0
 content_margin_bottom = 10.0
-bg_color = Color( 0.17, 0.15, 0.12, 1 )
+bg_color = Color( 0.2, 0.2, 0.2, 1 )
 border_width_left = 3
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color( 0.74, 0.59, 0.3, 1 )
+border_width_top = 3
+border_width_right = 3
+border_width_bottom = 3
+border_color = Color( 0, 0, 0, 1 )
 corner_radius_top_left = 8
 corner_radius_top_right = 8
 corner_radius_bottom_right = 8
@@ -92,24 +85,18 @@ script = ExtResource( 1 )
 [node name="Frame" type="VBoxContainer" parent="."]
 custom_constants/separation = 12
 
-[node name="Header" type="HBoxContainer" parent="Frame"]
-custom_constants/separation = 20
+[node name="Header" type="VBoxContainer" parent="Frame"]
+custom_constants/separation = 4
 
 [node name="Heading" type="Label" parent="Frame/Header"]
 text = "在线合作"
 align = 0
 custom_fonts/font = ExtResource( 6 )
 
-[node name="Privacy" type="Label" parent="Frame/Header"]
-text = "PRIVATE"
-custom_fonts/font = ExtResource( 4 )
-custom_colors/font_color = Color( 0.84, 0.66, 0.3, 1 )
-size_flags_vertical = 4
-
 [node name="Intro" type="Label" parent="Frame/Header"]
 text = "私人房间 · 仅邀请的玩家可以加入"
 size_flags_horizontal = 3
-align = 2
+align = 0
 custom_fonts/font = ExtResource( 4 )
 custom_colors/font_color = Color( 0.81, 0.79, 0.74, 1 )
 autowrap = true
@@ -127,7 +114,9 @@ custom_constants/separation = 10
 text = "房间与连接"
 custom_styles/normal = SubResource( 2 )
 custom_fonts/font = ExtResource( 4 )
-custom_colors/font_color = Color( 0.94, 0.79, 0.48, 1 )
+custom_colors/font_color = Color( 1, 1, 1, 1 )
+
+[node name="RoomDivider" type="HSeparator" parent="Frame/Body/Layout"]
 
 [node name="Identity" type="Label" parent="Frame/Body/Layout"]
 custom_styles/normal = SubResource( 3 )
@@ -155,7 +144,9 @@ autowrap = true
 text = "队伍席位"
 custom_styles/normal = SubResource( 2 )
 custom_fonts/font = ExtResource( 4 )
-custom_colors/font_color = Color( 0.94, 0.79, 0.48, 1 )
+custom_colors/font_color = Color( 1, 1, 1, 1 )
+
+[node name="PlayersDivider" type="HSeparator" parent="Frame/Body/Layout"]
 
 [node name="HostLatency" type="HBoxContainer" parent="Frame/Body/Layout"]
 visible = false
@@ -181,13 +172,24 @@ valign = 1
 
 [node name="Members" type="GridContainer" parent="Frame/Body/Layout"]
 columns = 2
-custom_constants/separation = 10
+size_flags_horizontal = 3
+custom_constants/hseparation = 12
+custom_constants/vseparation = 10
+
+[node name="MemberNotice" type="Label" parent="Frame/Body/Layout"]
+visible = false
+size_flags_horizontal = 3
+custom_fonts/font = ExtResource( 4 )
+custom_colors/font_color = Color( 0.81, 0.79, 0.74, 1 )
+autowrap = true
 
 [node name="InviteSection" type="Label" parent="Frame/Body/Layout"]
 text = "邀请玩家"
 custom_styles/normal = SubResource( 2 )
 custom_fonts/font = ExtResource( 4 )
-custom_colors/font_color = Color( 0.94, 0.79, 0.48, 1 )
+custom_colors/font_color = Color( 1, 1, 1, 1 )
+
+[node name="InviteDivider" type="HSeparator" parent="Frame/Body/Layout"]
 
 [node name="Arena" type="Control" parent="Frame/Body/Layout"]
 visible = false
@@ -229,7 +231,9 @@ hint_tooltip = "仅房主独处且未开局时可更换密钥。旧口令将无�
 text = "房间管理"
 custom_styles/normal = SubResource( 2 )
 custom_fonts/font = ExtResource( 4 )
-custom_colors/font_color = Color( 0.94, 0.79, 0.48, 1 )
+custom_colors/font_color = Color( 1, 1, 1, 1 )
+
+[node name="RoomActionsDivider" type="HSeparator" parent="Frame/Body/Layout"]
 
 [node name="Peer" type="LineEdit" parent="Frame/Body/Layout"]
 custom_fonts/font = ExtResource( 4 )
