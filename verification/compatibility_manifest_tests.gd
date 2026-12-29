@@ -4,6 +4,7 @@ const CompatibilityManifest = preload("../session/compatibility_manifest.gd")
 const CompatibilityHandshake = preload("../session/compatibility_handshake.gd")
 const PrivateLobbySession = preload("../session/private_lobby_session.gd")
 const ManifestScan = preload("../session/manifest_scan.gd")
+const NetPotatoApi = preload("../session/netpotato_api.gd")
 
 
 class FakeModData:
@@ -30,12 +31,23 @@ func _initialize() -> void:
 	netp_test_handshake_rejects_unsupported_offers()
 	netp_test_handshake_round_trips_compatibility_decision()
 	netp_test_handshake_rejects_invalid_decisions()
+	netp_test_public_api_contract()
 	assert(PrivateLobbySession != null)
 	print("NetPotatoProbe: local compatibility tests complete")
 
 
 func _idle(_delta: float) -> bool:
 	return true
+
+
+func netp_test_public_api_contract() -> void:
+	assert(NetPotatoApi.api_version() == 1)
+	var contract := NetPotatoApi.contract()
+	assert(contract.get("protocol", "") == "mod_state_v2")
+	assert(contract.get("max_players", 0) == PrivateLobbySession.MAX_PLAYERS)
+	assert("lan" in contract.get("transports", []))
+	assert(NetPotatoApi.session_info().get("state", "") == "offline")
+	assert(PrivateLobbySession.NETWORK_TICK_MS == 20)
 
 
 # ══════════════════════════════════════════ Methods ══════════════════════════════════════════ #

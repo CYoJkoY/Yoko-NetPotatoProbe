@@ -90,6 +90,14 @@ must be valid identifiers; use your Mod's namespace to avoid collisions.
 Payloads accept bounded dictionaries, arrays, strings, booleans and finite
 numbers, not Godot objects or `instance_id` references.
 
+Use `NetPotato.api_version()`, `NetPotato.contract()` and
+`NetPotato.session_info()` to feature-detect the interface without reaching into
+the session node. The contract is intentionally small and additive: transport
+selection is owned by the room session, shared channels are optional, and a
+dependent Mod must continue to work when the API is unavailable. Do not call
+`publish` from `_process`; bind low-frequency state or publish only on a real
+game-state transition.
+
 An installed dependent Mod can bind its state with two methods:
 
 ```gdscript
@@ -121,6 +129,12 @@ a fresh revision token. This interface is for low-frequency shared state, not
 movement, arbitrary remote method calls or high-frequency projectiles.
 Rebinding a declared channel during a room immediately seeds its applier with
 the latest cached state, so scene replacement does not wait for a new change.
+
+The session network pump runs at a bounded 20 ms cadence and processes at most
+64 Steam packets or 128 LAN packets per tick. Excess LAN packets remain queued
+for the next tick instead of freezing the game. Direct-route probing uses a
+bounded socket read budget as well. These limits protect frame time under a
+burst; they do not drop reliable packets.
 
 Advanced integrations can use `register_channel`, `publish`, `read` and
 `connect_state`, and inspect `is_online`, `is_room_owner`, player identities

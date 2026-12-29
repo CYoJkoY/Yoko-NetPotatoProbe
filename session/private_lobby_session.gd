@@ -14,6 +14,9 @@ const P2P_SEND_RELIABLE := 2
 const P2P_CHANNEL := 19
 const P2P_UNRELIABLE_LIMIT := 1200
 const P2P_PACKET_LIMIT := 262144
+const NETWORK_TICK_MS := 20
+const MAX_STEAM_PACKETS_PER_TICK := 64
+const MAX_LAN_PACKETS_PER_TICK := 128
 const CompatibilityHandshake = preload("compatibility_handshake.gd")
 const CompatibilityManifest = preload("compatibility_manifest.gd")
 const RoomKey = preload("room_key.gd")
@@ -73,6 +76,7 @@ var practice_folder := "user://Yoko-NetPotatoProbe/practice"
 var _description := ""
 var _next_reattach := 0
 var _room_key := ""
+var _next_network_tick := 0
 var _route_target := ""
 var _practice_route: Reference
 var _attempted_run := ""
@@ -94,7 +98,11 @@ var _route_preference := "auto"
 # ══════════════════════════════════════════ Extensions ══════════════════════════════════════════ #
 
 func _process(_delta: float) -> void:
-	poll()
+	var now := OS.get_ticks_msec()
+	if now < _next_network_tick:
+		return
+	_next_network_tick = now + NETWORK_TICK_MS
+	poll(now)
 
 
 func _exit_tree() -> void:
@@ -969,15 +977,23 @@ func _packet_message(peer_id: int, bytes: PoolByteArray) -> Dictionary:
 
 func _read_packets(now: int, realtime: bool = false) -> void:
 	if lan != null:
-		for packet in lan.incoming:
+		var packet_count := min(lan.incoming.size(), MAX_LAN_PACKETS_PER_TICK)
+		for packet_index in range(packet_count):
+			var packet = lan.incoming[packet_index]
 			if lobby_id <= 0 or not _is_lobby_member(packet.sender) or _blocked(packet.sender):
 				continue
 			var message := _packet_message(packet.sender, packet.data)
 			if not message.empty():
 				_handle_message(packet.sender, message, now, OS.get_ticks_msec() if realtime else -1)
-		lan.incoming.clear()
+		if packet_count >= lan.incoming.size():
+			lan.incoming.clear()
+		else:
+			var remaining := []
+			for remaining_index in range(packet_count, lan.incoming.size()):
+				remaining.append(lan.incoming[remaining_index])
+			lan.incoming = remaining
 		return
-	for _packet_index in range(32):
+	for _packet_index in range(MAX_STEAM_PACKETS_PER_TICK):
 		if lobby_id <= 0:
 			return
 		var packet_size: int = steam.getAvailableP2PPacketSize(P2P_CHANNEL)
@@ -1229,6 +1245,19 @@ func set_link_preference(mode: String, peer_id: int = 0) -> bool:
 
 func link_modes() -> Array:
 	return ["lan", "steam", "nat"]
+
+
+func session_state() -> String:
+	return str(room_status().get("phase", "idle"))
+
+
+func selected_link_mode() -> String:
+	if lan != null:
+		return "lan"
+	if _links != null and _links.active():
+		var owner_id := room_owner_id()
+		return _links.selected(owner_id) if owner_id > 0 else _route_preference
+	return "steam"
 
 
 # ══════════════════════════════════════════ Signals ══════════════════════════════════════════ #

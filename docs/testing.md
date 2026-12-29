@@ -69,6 +69,19 @@ These are local simulations. Do not advertise low internet latency, arbitrary-Mo
 
 ## Cross-device release checklist
 
+### Version 0.4.45 local coverage
+
+- Godot 3 static checks passed for the changed session, socket, facade, entry
+  point and compatibility test scripts with zero errors or warnings.
+- The compatibility suite passed the versioned public API contract, offline
+  safe defaults and the 20 ms session tick contract. The private-room suite
+  passed simulated two-to-eight member fanout, retry, ownership changes and
+  cleanup. The sync timing suite passed native cadence, bounded prediction,
+  route reset and no-post-stall-burst checks.
+- These results are local simulations and parser/runtime checks. They do not
+  establish cross-router NAT traversal, Internet Steam quality, or a physical
+  eight-player frame-time budget.
+
 ### Version 0.4.44 local coverage
 
 - The project-locked Godot 3 Mono runtime passed `lobby_ui_tests.gd` with ten active Mods. The empty-room Chinese notice stayed full-width with at most three lines, and the stacked header stayed within two subtitle lines. Eight simulated seats kept at least 240 pixels for identity text beside latency values (including disconnected and four-digit readings). At 800×600 the grid used one column; at 1024×720 and 1280×900 it used two; at 1920×1080 it used four. The full-window panel, button, member and latency bounds passed without horizontal body overflow. A rendered lobby PNG was produced and confirmed as a valid image. This does not establish real Steam or physical-LAN multiplayer behavior.
@@ -97,6 +110,14 @@ ownership changes and stale publication rejection. The native UI suite checks
 channel registration, binding, safe defaults, route controls and missing
 measurements. These are integration contracts, not arbitrary-Mod compatibility
 or full eight-player native-run evidence.
+
+The session pump is intentionally bounded rather than frame-driven: it runs at
+20 ms, reads at most 64 Steam packets and 128 LAN packets per tick, and leaves
+additional LAN packets queued for the next tick. Bound Mod channels are sampled
+every 250 ms but are encoded and published only after a deep state change or a
+new room owner. The direct socket has its own 32-packet read budget. These
+contracts are covered by static checks and the private-room suite; they are not
+a substitute for frame-time measurements on physical eight-player clients.
 
 Use the same bundled release ZIP and verified SHA-256 on each installation. Do not publish room invitations or credentials in logs.
 
