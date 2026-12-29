@@ -1,6 +1,7 @@
 extends "res://ui/menus/global/my_menu_button.gd"
 
 var _netp_entry: Node
+var _netp_open_pending := false
 
 
 func netp_setup(entry: Node, available: bool) -> void:
@@ -36,7 +37,15 @@ func netp_update_label() -> void:
 
 
 func netp_open_private_lobby() -> void:
-	if disabled or not is_visible_in_tree() or not is_instance_valid(_netp_entry):
+	if disabled or not is_visible_in_tree() or not is_instance_valid(_netp_entry) or _netp_open_pending:
+		return
+	_netp_open_pending = true
+	call_deferred("netp_finish_open_private_lobby")
+
+
+func netp_finish_open_private_lobby() -> void:
+	_netp_open_pending = false
+	if not is_visible_in_tree() or not is_instance_valid(_netp_entry):
 		return
 	var scene := get_tree().current_scene
 	if scene == null or not scene.is_a_parent_of(self) or get_viewport().gui_has_modal_stack():
