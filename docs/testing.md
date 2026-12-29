@@ -16,6 +16,7 @@ Run from the Brotato development project root using its configured Godot **3.x M
 
 ```powershell
 node <runner> --project . -- --no-window -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/lobby_ui_tests.gd
+node <runner> --project . -- --no-window -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/native_menu_tests.gd
 node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/private_lobby_session_tests.gd
 node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/peer_route_tests.gd
 node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/lan_transport_tests.gd
@@ -67,6 +68,14 @@ Require every expected PASS marker and no `SCRIPT ERROR`/failed assertion. Stati
 These are local simulations. Do not advertise low internet latency, arbitrary-Mod compatibility, eight-player native completion, NAT traversal or seamless native combat migration as verified.
 
 ## Cross-device release checklist
+
+### Version 0.4.42 local coverage
+
+The native-menu regression test starts Brotato's title screen and obtains the
+Online Co-op button through the real main-menu extension. It exercises mouse
+activation, keyboard accept, reopen after the button press cooldown, and opens
+the lobby without manually bypassing the title screen's popup stack. Lobby
+creation is deferred until the menu's own pressed handler has completed.
 
 ### Version 0.4.41 local coverage
 
