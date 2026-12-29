@@ -187,7 +187,7 @@ func netp_open_lobby(scene: Node) -> PopupPanel:
 	var panel := LobbyPanel.instance() as PopupPanel
 	scene.add_child(panel)
 	panel.bind_session(_lobby_session, _manifest_scan, _lan_session, self, _manifest_error)
-	panel.popup_centered()
+	panel.open_fullscreen()
 	return panel
 
 

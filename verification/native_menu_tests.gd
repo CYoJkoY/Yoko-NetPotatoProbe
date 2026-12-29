@@ -21,6 +21,9 @@ func netp_run_test() -> void:
 	assert(scene.has_node("NetPotatoLobby"))
 	var panel := scene.get_node("NetPotatoLobby") as PopupPanel
 	assert(panel.visible)
+	assert(abs(panel.rect_position.x) <= 1 and abs(panel.rect_position.y) <= 1)
+	assert(abs(panel.rect_size.x - get_root().get_visible_rect().size.x) <= 1)
+	assert(abs(panel.rect_size.y - get_root().get_visible_rect().size.y) <= 1)
 	print("NetPotatoProbe: native first mouse click opened startup lobby")
 	panel.hide()
 	yield(self, "idle_frame")
