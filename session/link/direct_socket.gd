@@ -5,11 +5,13 @@ const PORT_HIGH := 60000
 const MAX_DATAGRAM := 1200
 const DEFAULT_POLL_LIMIT := 32
 const ATTEMPTS := 16
+const ReceiveBudget = preload("../receive_budget.gd")
 
 var socket: PacketPeerUDP
 var port := 0
 var bound := false
 var error := ""
+var _receive_budget := ReceiveBudget.new(DEFAULT_POLL_LIMIT)
 
 
 func open() -> bool:
@@ -52,9 +54,14 @@ func poll(limit := DEFAULT_POLL_LIMIT) -> Array:
 	var frames := []
 	if socket == null:
 		return frames
+	_receive_budget.begin()
 	for _index in range(min(limit, socket.get_available_packet_count())):
+		if not _receive_budget.allows():
+			break
 		var data := socket.get_packet()
+		_receive_budget.record(data.size())
 		if data.empty() or data.size() > MAX_DATAGRAM:
 			continue
 		frames.append({"address": socket.get_packet_ip(), "port": socket.get_packet_port(), "data": data})
+	_receive_budget.finish(socket.get_available_packet_count() > 0)
 	return frames

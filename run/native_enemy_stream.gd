@@ -16,6 +16,8 @@ const MotionBaseline = preload("motion_baseline.gd")
 const PACKET := "netpotato_enemies_v8"
 const HIT_PACKET := "netpotato_hits_v1"
 const FINISH_PACKET := "netpotato_wave_finish_v4"
+const REFRESH_PACKET := "netpotato_enemy_refresh_v1"
+const REFRESH_MS := 500
 const REFRESH_FRAMES := 10
 const CONTACT_MAX_AGE_MS := 250
 const MAX_MATERIAL_VALUE := 256
@@ -66,6 +68,12 @@ var _drop_error := false
 var _pending_contacts := {}
 var _contact_serial := 0
 var _received_contact_serial := 0
+var _refresh_epoch := ""
+var _next_refresh := 0
+var _next_forced_refresh := 0
+var _force_refresh := false
+var refresh_requests := 0
+var refresh_responses := 0
 
 
 func configure(identity: String, authority: int, wave: Resource, spawner: Node, now: int) -> bool:
@@ -219,6 +227,10 @@ func close() -> void:
 	if is_instance_valid(spawner) and spawner.is_connected("enemy_respawned", self, "on_enemy_respawned"):
 		spawner.disconnect("enemy_respawned", self, "on_enemy_respawned")
 	_source = null
+	_refresh_epoch = ""
+	_next_refresh = 0
+	_next_forced_refresh = 0
+	_force_refresh = false
 	wave_timer = null
 	timeline.frames.clear()
 	timeline.probe = null
@@ -445,13 +457,34 @@ func _valid_row(row) -> bool:
 
 
 func wire_frame(frame: Dictionary) -> Dictionary:
-	if not replaceable(frame) or _motion.sequence < 0:
+	if _force_refresh or not replaceable(frame) or _motion.sequence < 0:
+		_force_refresh = false
 		_motion.remember(int(frame.sequence), frame.rows)
 		return frame
 	var packet := frame.duplicate()
 	packet.anchor = _motion.sequence
 	packet.rows = _motion.encode(frame.rows)
 	return packet
+
+
+func take_refresh(now: int) -> Dictionary:
+	if _refresh_epoch.empty() or now < _next_refresh or _finished:
+		return {}
+	_next_refresh = now + REFRESH_MS
+	refresh_requests += 1
+	return {"type": REFRESH_PACKET, "checkpoint": checkpoint, "epoch": _refresh_epoch,
+		"after_event": _last_event_frame}
+
+
+func request_refresh(message: Dictionary, now: int) -> bool:
+	if _source == null or _source.get_ref() == null or _finished or now < _next_forced_refresh:
+		return false
+	if message.get("checkpoint") != checkpoint or message.get("epoch") != _epoch or message.get("after_event") != _last_event_frame:
+		return false
+	_force_refresh = true
+	_next_forced_refresh = now + REFRESH_MS
+	refresh_responses += 1
+	return true
 
 
 func receive(peer_id: int, message: Dictionary, now: int) -> bool:
@@ -475,6 +508,7 @@ func receive(peer_id: int, message: Dictionary, now: int) -> bool:
 	if message.has("anchor"):
 		var expanded = _motion.expand(message.anchor, rows, MAX_COUNT)
 		if expanded == null:
+			_refresh_epoch = message.epoch
 			return false
 		rows = expanded
 	var next := {}
@@ -491,6 +525,7 @@ func receive(peer_id: int, message: Dictionary, now: int) -> bool:
 			return false
 	else:
 		_motion.remember(int(message.sequence), rows)
+		_refresh_epoch = ""
 	enemies = next
 	bullets = shots
 	var positions := next if shots.empty() else next.duplicate()

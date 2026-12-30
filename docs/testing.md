@@ -24,6 +24,8 @@ node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Y
 node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/native_motion_codec_tests.gd
 node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/motion_stage_tests.gd
 node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/native_wave_tests.gd
+node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/network_budget_tests.gd
+node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/worker_policy_tests.gd
 ```
 
 Use the retained two-process harness with PowerShell 7. It captures output in memory, stops both processes on failure, restores test environment values and rejects script errors even when Godot exits with code zero:
@@ -64,6 +66,7 @@ Require every expected PASS marker and no `SCRIPT ERROR`/failed assertion. Stati
 - Prediction trace: all nine cadence/delay combinations preserve authoritative rows, bound pending input and fade stale prediction. At 30 FPS/100 ms snapshot delay, mean display error was 15.39 pixels vs 56.09 without prediction; correction-distance p95 was 23 pixels.
 - Recipient fixtures: distinct near/far bullet lists, re-entry, retained fast/new bullets, stale-pose fallback and unmodified enemy/event rows. The host remains authoritative for hits when bullet visuals are omitted.
 - Local native impaired trace: both processes completed material pickup, bullet contact and death/retargeting. The host observed 37 binary motion packets and six intentional omissions. Counts depend on frame scheduling.
+- Network budget fixture (simulated transport): 30/60/144 FPS frames produce the same 50 ticks per second with skipped intervals after a stall; the receive budget stops on packet count, bytes or elapsed time, keeps the LAN backlog in order, and stamps deferred packets with their original arrival time. Worker policy fixture (in-memory, no process): the worker is used only when it saves bytes, is bypassed during a per-size cooldown and after a slow reply, and a superseded response is discarded. These fixtures measure policy, not the real worker or a network.
 
 These are local simulations. Do not advertise low internet latency, arbitrary-Mod compatibility, eight-player native completion, NAT traversal or seamless native combat migration as verified.
 
@@ -81,6 +84,10 @@ These are local simulations. Do not advertise low internet latency, arbitrary-Mo
 - These results are local simulations and parser/runtime checks. They do not
   establish cross-router NAT traversal, Internet Steam quality, or a physical
   eight-player frame-time budget.
+
+### Version 0.4.47 local coverage
+
+- `network_budget_tests.gd` passed the 30/60/144 FPS cadence, packet/byte/time budgets, ordered LAN backlog with preserved arrival timestamps and bounded diagnostics. `worker_policy_tests.gd` passed the measured-savings gate, size-bucket cooldown, latency threshold and superseded-response rule. `sync_timing_tests.gd` passed the lost-baseline request, throttled full refresh and event/epoch guards. `lobby_ui_tests.gd` passed with Mod Loader enabled. All are simulated transport or in-memory fixtures; no cross-device run was made.
 
 ### Version 0.4.46 local coverage
 

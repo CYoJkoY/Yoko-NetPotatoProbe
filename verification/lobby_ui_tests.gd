@@ -6,6 +6,7 @@ const CompatibilityManifest = preload("../session/compatibility_manifest.gd")
 const SyncApi = preload("../session/netpotato_api.gd")
 
 var received_state := {}
+var sampled_states := 0
 
 signal netp_session_changed(available)
 
@@ -17,7 +18,16 @@ func _init() -> void:
 
 
 func sample_state() -> Dictionary:
+	sampled_states += 1
 	return {"wave": 3}
+
+
+func invalid_state() -> Array:
+	return []
+
+
+func binding_error(channel: String, reason: String) -> void:
+	received_state["binding_error"] = {"channel": channel, "reason": reason}
 
 
 func receive_state(channel: String, data: Dictionary) -> void:
@@ -254,7 +264,31 @@ func netp_run_test() -> void:
 	assert(SyncApi.bind_state("Example_Wave", 1, self, "sample_state", self, "apply_bound_state"))
 	assert(received_state.bound.wave == 3)
 	steam.owner_id = steam.local_id
+	assert(SyncApi.contract().event_driven_bindings)
+	assert(SyncApi.bind_state("Example_Wave", 1, self, "sample_state", self, "apply_bound_state", true))
+	entry._poll_bound_state(2000)
+	var revision: int = session.mod_state.latest["Example_Wave"].revision
+	entry._poll_bound_state(2300)
+	assert(session.mod_state.latest["Example_Wave"].revision == revision)
+	assert(SyncApi.mark_state_dirty("Example_Wave"))
+	entry._poll_bound_state(2301)
+	assert(not entry._dirty_bindings.has("Example_Wave") and session.mod_state.latest["Example_Wave"].revision == revision)
+	entry._last_bound_room = -1
+	entry._next_bind = 0
+	var samples_before := sampled_states
+	entry._poll_bound_state(2600)
+	assert(sampled_states == samples_before + 1)
+	assert(session.mod_state.latest["Example_Wave"].revision == revision)
+	assert(SyncApi.network_diagnostics().has("receive"))
+	entry.connect("netp_binding_error", self, "binding_error")
+	assert(SyncApi.bind_state("Example_Wave", 1, self, "invalid_state", null, "", true))
+	entry._poll_bound_state(2601)
+	assert(received_state.binding_error.channel == "Example_Wave")
+	assert("Dictionary" in received_state.binding_error.reason)
+	entry.disconnect("netp_binding_error", self, "binding_error")
 	SyncApi.unbind_state("Example_Wave")
+	assert(not SyncApi.mark_state_dirty("Example_Wave"))
+	print("NetPotatoProbe: PASS event-driven bindings, equal-state suppression, room resample, diagnostics, invalid data and unbind")
 	print("NetPotatoProbe: external Mod API registration, binding and notification passed")
 	panel.refresh()
 	var rotate := panel.get_node("Frame/Body/Layout/OwnerKey/Rotate")

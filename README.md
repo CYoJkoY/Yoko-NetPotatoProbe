@@ -130,11 +130,15 @@ movement, arbitrary remote method calls or high-frequency projectiles.
 Rebinding a declared channel during a room immediately seeds its applier with
 the latest cached state, so scene replacement does not wait for a new change.
 
-The session network pump runs at a bounded 20 ms cadence and processes at most
-64 Steam packets or 128 LAN packets per tick. Excess LAN packets remain queued
-for the next tick instead of freezing the game. Direct-route probing uses a
-bounded socket read budget as well. These limits protect frame time under a
-burst; they do not drop reliable packets.
+The session network pump keeps a fixed 20 ms cadence independent of the frame
+rate: a late frame advances the schedule by whole intervals instead of
+resetting it, and a stall does not produce a catch-up burst. Each tick also has
+a receive budget of at most 64 Steam or 128 LAN packets, 256 KiB and 2 ms of
+processing. A tick that reaches a limit leaves the remaining packets queued
+for the next tick instead of freezing the game; nothing reliable is dropped.
+Direct-route probing uses the same budget. `NetPotato.network_diagnostics()` reports ticks,
+skipped intervals, the slowest pump, and the receive budget's packet, byte,
+deferred-tick and p95/p99 cost.
 
 Advanced integrations can use `register_channel`, `publish`, `read` and
 `connect_state`, and inspect `is_online`, `is_room_owner`, player identities
@@ -163,7 +167,7 @@ Local v0.4.35 measurements: the mixed native codec fixture is 499 bytes versus 6
 
 The host sends a reliable full practice state about once a second. Native combat sends one every tenth sample and on contact, drop or consumable events. Each intervening packet describes the current roster relative to that full state, **not** the preceding packet. An unchanged enemy costs one birth ID; a moving enemy needs only its ID and coordinates. New or otherwise changed enemies use complete rows. Omitted enemies disappear. Native bullets still use complete samples. In practice, omitted player rows come from the same anchor.
 
-Guests ignore updates with a missing or stale anchor. Losing one motion packet does not break the next one. Recovery writes use full confirmed state, never a delta. An authority change resets practice baselines. This does not add mid-wave migration to native combat.
+Guests ignore updates with a missing or stale anchor. Losing one motion packet does not break the next one. If a guest cannot expand a delta, it asks the host for a full baseline, at most once every 500 ms, so a lost anchor heals itself instead of waiting for the next scheduled full frame. Recovery writes use full confirmed state, never a delta. An authority change resets practice baselines. This does not add mid-wave migration to native combat.
 
 - Each guest gets its own motion rate. Probe jitter of 35/80 ms or one/two missed probes reduces delivery to every second/third replaceable sample. A timeout or two consecutive failed sends also triggers the slow rate. Clean replies below 20 ms jitter restore one step at a time. Changing routes resets the rate.
 - Input, reliable refreshes, events and save coordination do not wait for motion slots. The host simulation keeps its normal cadence. This is application-level pacing, not a measurement of available bandwidth.
@@ -287,6 +291,8 @@ Practice data lives in `user://Yoko-NetPotatoProbe/practice`, separately from va
 ## Compatibility and network behavior
 
 Version 0.4.46 retains protocol 9 and native motion envelope v1. The recipient interest filter now uses squared-distance comparisons for bullet visibility, avoiding one square root per bullet/recipient check while preserving the inclusive range boundary. This is an operation-count optimization, not a measured end-to-end frame-time claim. Older protocol-8 clients cannot join. All players need the same build, even when the protocol number matches. Finish any interrupted run on the original build before upgrading.
+
+Version 0.4.47 keeps protocol 9. It makes the network pump frame-rate independent, bounds each tick by bytes and processing time as well as packet count, adds a guest-requested full enemy baseline when a delta cannot be expanded, lets bound Mod state be marked dirty instead of waiting for the next sample, and measures before using the optional worker. These changes are covered by simulated-transport and in-memory fixtures only; they do not add a measured internet latency improvement.
 
 Version 0.4.41 introduced protocol 9 and native motion envelope v1, independently selected Steam/LAN/NAT motion paths, per-path RTT and versioned shared Mod channels. After the host acknowledges a stop, practice guests send idle input every 200 ms instead of every 50 ms. Movement resumes at normal cadence without waiting for the next heartbeat.
 
