@@ -871,6 +871,7 @@ func _poll_enemies(now: int) -> void:
 
 func _send_native_motion(message: Dictionary, poses: Dictionary, now: int) -> void:
 	var shared_prefix := PoolByteArray()
+	var room_prefix := PoolByteArray()
 	for peer_id in checkpoints.peers:
 		var probe := _motion_probe(peer_id)
 		if not probe.allow_motion(now):
@@ -878,8 +879,14 @@ func _send_native_motion(message: Dictionary, poses: Dictionary, now: int) -> vo
 		if shared_prefix.empty():
 			shared_prefix = NativeMotionCodec.encode_prefix(message)
 		var selected: Dictionary = _motion_interest.for_recipient(message, poses.get(peer_id, {}), now)
-		var packet: PoolByteArray = NativeMotionCodec.append_bullets(shared_prefix, selected.bullets)
-		if packet.empty():
+		var body: PoolByteArray = NativeMotionCodec.append_bullets(shared_prefix, selected.bullets)
+		var packet := PoolByteArray()
+		if not body.empty():
+			if room_prefix.empty():
+				room_prefix = _room_prefix_bytes()
+			packet = room_prefix
+			packet.append_array(body)
+		else:
 			packet = _native_frame_bytes(selected, true)
 		probe.motion_result(_send_bytes(peer_id, packet, P2P_SEND_UNRELIABLE_NO_DELAY), now)
 

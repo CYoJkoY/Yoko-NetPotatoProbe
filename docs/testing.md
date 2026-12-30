@@ -95,6 +95,10 @@ These are local simulations. Do not advertise low internet latency, arbitrary-Mo
 - `native_motion_interest_tests.gd` passed exact output comparisons against the old implementation over seven recipient positions, float radius boundaries, first/repeated/backward timestamps, empty frames, removed/reappearing IDs, stale/future/missing poses, full-refresh messages, counters and immutable event rows. On this machine, the 512-bullet/seven-peer median filter was 1.449 ms legacy versus 0.853 ms optimized; observation was 0.292/0.300 ms; combined work was 1.765/1.158 ms (about 34% lower). Synthetic benchmark sizes also include 128 and 1,024 bullets with one and seven peers. Measurements cover this path only, not whole-game frame time, real Mods or network quality.
 - `motion_stage_tests.gd` retains coverage for stale/missing poses, boundary distance, fast/new bullet fallback and immutable event rows. No protocol fields changed. This local synthetic result does not establish performance with real Mods or cross-device gameplay.
 
+### Version 0.4.52 local coverage
+
+- `native_motion_codec_tests.gd` now exercises the paced sender and receiver together. It confirms room-prefixed binary packets decode for individually filtered recipient views, packets skipped by pacing are absent, old-room packets are rejected after a room change, and invalid binary input uses the room-framed JSON fallback. This caught and fixed a sender path that omitted the room prefix on shared binary motion packets. The result is local protocol correctness coverage, not cross-device Steam, LAN or NAT validation; no latency claim is made.
+
 ### Version 0.4.49 local coverage
 
 - `private_lobby_session_tests.gd` passed cache invalidation checks for the compatible peer list and its probe map. Incompatible repeated offers do not rebuild the cache; completed compatibility and peer departure do. Cached room prefixes remain unchanged when a payload is packed and refresh when the lobby ID changes.
