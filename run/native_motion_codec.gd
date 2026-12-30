@@ -8,6 +8,13 @@ const PACKET := "netpotato_enemies_v8"
 
 
 static func encode(message: Dictionary) -> PoolByteArray:
+	var prefix: PoolByteArray = encode_prefix(message)
+	if prefix.empty():
+		return PoolByteArray()
+	return append_bullets(prefix, message.bullets)
+
+
+static func encode_prefix(message: Dictionary) -> PoolByteArray:
 	if not _valid_header(message) or not message.get("rows") is Array or message.rows.size() > MAX_ROWS or not message.get("bullets") is Array or message.bullets.size() > MAX_ROWS:
 		return PoolByteArray()
 	var header: Dictionary = message.duplicate()
@@ -40,14 +47,27 @@ static func encode(message: Dictionary) -> PoolByteArray:
 				_put_signed(stream, value)
 		else:
 			return PoolByteArray()
-	stream.put_u16(message.bullets.size())
-	for bullet in message.bullets:
+	stream.put_u16(0)
+	var result: PoolByteArray = stream.data_array
+	return result if result.size() <= MAX_BYTES else PoolByteArray()
+
+
+static func append_bullets(prefix: PoolByteArray, bullets: Array) -> PoolByteArray:
+	if prefix.size() < 8 or prefix.size() > MAX_BYTES - 2 or prefix[0] != MARKER or prefix[1] != VERSION or bullets.size() > MAX_ROWS:
+		return PoolByteArray()
+	var stream := StreamPeerBuffer.new()
+	stream.big_endian = false
+	for bullet in bullets:
 		if not _valid_bullet(bullet):
 			return PoolByteArray()
 		_put_unsigned(stream, bullet[0])
 		_put_signed(stream, bullet[1])
 		_put_signed(stream, bullet[2])
-	var result: PoolByteArray = stream.data_array
+	var result := PoolByteArray()
+	result.append_array(prefix)
+	result[result.size() - 2] = bullets.size() & 255
+	result[result.size() - 1] = (bullets.size() >> 8) & 255
+	result.append_array(stream.data_array)
 	return result if result.size() <= MAX_BYTES else PoolByteArray()
 
 

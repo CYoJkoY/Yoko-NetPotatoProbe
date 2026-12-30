@@ -854,13 +854,7 @@ func _poll_enemies(now: int) -> void:
 		var motion := NativeEnemyStream.replaceable(frame) and message.has("anchor")
 		_motion_interest.observe(frame.bullets, now)
 		if motion and players != null and (_battle_backend == null or not _battle_backend.ready):
-			for peer_id in checkpoints.peers:
-				var probe := _motion_probe(peer_id)
-				if not probe.allow_motion(now):
-					continue
-				var selected: Dictionary = _motion_interest.for_recipient(message, players.poses.get(peer_id, {}), now)
-				var packet: PoolByteArray = _native_frame_bytes(selected, true)
-				probe.motion_result(_send_bytes(peer_id, packet, P2P_SEND_UNRELIABLE_NO_DELAY), now)
+			_send_native_motion(message, players.poses, now)
 		else:
 			var bytes: PoolByteArray = _native_frame_bytes(message, motion)
 			var queued: bool = motion and _battle_backend != null and _battle_backend.submit(bytes)
@@ -873,6 +867,21 @@ func _poll_enemies(now: int) -> void:
 			var pose_payload := JSON.print(pose)
 			for peer_id in checkpoints.peers:
 				send_payload(peer_id, pose_payload, P2P_SEND_UNRELIABLE_NO_DELAY)
+
+
+func _send_native_motion(message: Dictionary, poses: Dictionary, now: int) -> void:
+	var shared_prefix := PoolByteArray()
+	for peer_id in checkpoints.peers:
+		var probe := _motion_probe(peer_id)
+		if not probe.allow_motion(now):
+			continue
+		if shared_prefix.empty():
+			shared_prefix = NativeMotionCodec.encode_prefix(message)
+		var selected: Dictionary = _motion_interest.for_recipient(message, poses.get(peer_id, {}), now)
+		var packet: PoolByteArray = NativeMotionCodec.append_bullets(shared_prefix, selected.bullets)
+		if packet.empty():
+			packet = _native_frame_bytes(selected, true)
+		probe.motion_result(_send_bytes(peer_id, packet, P2P_SEND_UNRELIABLE_NO_DELAY), now)
 
 
 func _native_frame_bytes(message: Dictionary, motion: bool) -> PoolByteArray:

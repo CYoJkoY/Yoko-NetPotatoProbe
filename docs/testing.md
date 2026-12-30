@@ -85,6 +85,11 @@ These are local simulations. Do not advertise low internet latency, arbitrary-Mo
   establish cross-router NAT traversal, Internet Steam quality, or a physical
   eight-player frame-time budget.
 
+### Version 0.4.50 local coverage
+
+- `native_motion_codec_tests.gd` passed byte-for-byte shared-prefix equivalence, independently filtered bullet decoding, truncation and room-framing checks. A local synthetic 512-enemy/512-bullet seven-recipient microbenchmark measured a median of about 1.97 ms for seven complete encodes versus 0.28 ms for one shared prefix plus seven bullet tails. This is codec/build CPU time on one machine, not full game frame time or cross-device latency.
+- `private_lobby_session.gd` now builds the common prefix lazily after a recipient passes its motion pacing gate. Invalid binary prefixes still use the existing JSON fallback. No protocol fields or version changed. This path runs in GDScript; the measured repeated enemy-row encoding was removed before considering a C# IPC migration.
+
 ### Version 0.4.49 local coverage
 
 - `private_lobby_session_tests.gd` passed cache invalidation checks for the compatible peer list and its probe map. Incompatible repeated offers do not rebuild the cache; completed compatibility and peer departure do. Cached room prefixes remain unchanged when a payload is packed and refresh when the lobby ID changes.
