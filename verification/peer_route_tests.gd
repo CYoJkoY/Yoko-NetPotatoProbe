@@ -125,6 +125,57 @@ func test_probe_cache() -> void:
 	print("NetPotatoProbe: PASS probe statistics and route cost stay cached between samples")
 
 
+func test_direct_frame_buffer() -> void:
+	var socket := Router.DirectSocket.new()
+	var data := PoolByteArray([7, 8, 9])
+	socket._store_frame("192.0.2.1", 31001, data)
+	var first_slot: Dictionary = socket.frame_at(0)
+	first_slot.reused = true
+	assert(first_slot.address == "192.0.2.1" and first_slot.port == 31001 and first_slot.data == data)
+	socket._frame_count = 0
+	socket._store_frame("192.0.2.2", 31002, PoolByteArray([10, 11]))
+	assert(socket.frame_at(0).address == "192.0.2.2")
+	assert(socket.frame_at(0).port == 31002 and socket.frame_at(0).data == PoolByteArray([10, 11]))
+	assert(socket.frame_at(0).reused)
+	assert(socket.frame_at(1).empty())
+	assert(socket._frame_buffer.size() == 1)
+	for index in range(socket.DEFAULT_POLL_LIMIT + 1):
+		socket._store_frame("192.0.2.2", 32000 + index, data)
+	assert(socket._frame_buffer.size() == socket.DEFAULT_POLL_LIMIT)
+	assert(socket._frame_count == socket.DEFAULT_POLL_LIMIT)
+	assert(socket.frame_at(socket.DEFAULT_POLL_LIMIT).empty())
+	var detached := socket.poll()
+	assert(detached.empty())
+	assert(socket.poll_into() == 0)
+	assert(socket.open())
+	assert(socket.poll_into() == 0 and socket._frame_buffer.empty())
+	assert(socket.send("127.0.0.1", socket.port, data))
+	wait_for_datagram(socket)
+	assert(socket.poll_into(0) == 0 and socket._frame_buffer.empty())
+	detached = socket.poll()
+	assert(detached.size() == 1 and detached[0].data == data)
+	assert(detached[0].address == "127.0.0.1" and detached[0].port == socket.port)
+	assert(socket.send("127.0.0.1", socket.port, PoolByteArray([12, 13])))
+	wait_for_datagram(socket)
+	assert(socket.poll_into() == 1)
+	assert(socket.frame_at(0).data == PoolByteArray([12, 13]))
+	assert(detached[0].data == data)
+	detached[0].port = 1
+	assert(socket.frame_at(0).port == socket.port)
+	socket.close()
+	assert(socket._frame_buffer.empty() and socket.frame_at(0).empty())
+	assert(socket.poll_into() == 0)
+	print("NetPotatoProbe: PASS UDP slots reused, detached results isolated and close clears storage; local loopback")
+
+
+func wait_for_datagram(socket: Reference) -> void:
+	for _attempt in range(100):
+		if socket.socket.get_available_packet_count() > 0:
+			return
+		OS.delay_msec(1)
+	assert(false)
+
+
 func test_stun() -> void:
 	var transaction := PoolByteArray([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
 	var response := Router.StunClient.binding_request(transaction)
@@ -183,6 +234,7 @@ func run_tests() -> void:
 		assert(router.open(0))
 	test_stun()
 	test_probe_cache()
+	test_direct_frame_buffer()
 	test_mixed_routes(host)
 	host.attach(GUEST, 0)
 	guest.attach(HOST, 0)
@@ -202,6 +254,16 @@ func run_tests() -> void:
 	OS.delay_msec(10)
 	var packets := guest.poll(7020, [HOST], {})
 	assert(packets.size() == 1 and packets[0].data.get_string_from_utf8() == "motion")
+	var incoming := [{"stale": true}]
+	guest.attach(HOST + 1000, 7020)
+	guest.poll_into(7021, [HOST], {}, incoming)
+	assert(incoming.empty() and guest.peers.size() == 1 and guest.peers.has(HOST))
+	assert(host.send(GUEST, "next".to_utf8()))
+	wait_for_datagram(guest.socket)
+	guest.poll_into(7022, [HOST], {}, incoming)
+	assert(incoming.size() == 1 and incoming[0].data.get_string_from_utf8() == "next")
+	guest.poll_into(7023, [HOST], {}, incoming)
+	assert(incoming.empty() and packets[0].data.get_string_from_utf8() == "motion")
 	print("NetPotatoProbe: authenticated UDP loopback passed")
 	test_authenticated_probe(host, guest)
 	tampered = true

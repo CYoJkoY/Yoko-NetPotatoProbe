@@ -85,6 +85,13 @@ These are local simulations. Do not advertise low internet latency, arbitrary-Mo
   establish cross-router NAT traversal, Internet Steam quality, or a physical
   eight-player frame-time budget.
 
+### Version 0.4.49 local coverage
+
+- `private_lobby_session_tests.gd` passed cache invalidation checks for the compatible peer list and its probe map. Incompatible repeated offers do not rebuild the cache; completed compatibility and peer departure do. Cached room prefixes remain unchanged when a payload is packed and refresh when the lobby ID changes.
+- `peer_route_tests.gd` passed direct UDP frame-slot reuse: slots allocate on demand up to the receive limit, retain dictionary identity, hold the latest endpoint and payload, and report zero frames after an empty poll. Real local UDP loopback verifies a zero poll limit, detached compatibility `poll()` results across later polls, router output clearing, and storage release on close. Authenticated UDP loopback, route, replay and tamper checks still passed.
+- `private_lobby_session_tests.gd` additionally verified a compatible peer's cached probe identity, handshake rejection and reconnect invalidation, unchanged compatibility after a repeated accepted decision, non-ASCII room-prefix packing, and native frame prefixing.
+- Static checks passed for the five changed scripts with zero errors and warnings. Results are local fixtures; no cross-device timing or memory benchmark was made. Each direct socket retains at most 32 frame dictionaries once populated; packet data itself still comes from Godot's UDP API.
+
 ### Version 0.4.48 local coverage
 
 - `peer_route_tests.gd` passed the new probe cache check: the route cost and quality statistics match an independent reference calculation, stay unchanged and unrebuilt across repeated calls, update after a new sample, and return `-1` for stale, timed-out and reset states. The existing loopback, tamper, replay, preference and mixed-route checks still passed.

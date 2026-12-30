@@ -62,8 +62,13 @@ var check_deadline := 0
 var invited_by := 0
 var peer_states := {}
 var _compatible_cache := []
+var _compatible_probes := {}
+var _direct_packets := []
 var _compatible_dirty := true
 var compatible_builds := 0
+var _room_prefix_lobby_id := -1
+var _prefix_text := ""
+var _prefix_bytes := PoolByteArray()
 var initialized := false
 var creating := false
 var cancelling := false
@@ -188,11 +193,10 @@ func poll(now: int = -1) -> void:
 		_ensure_links(now)
 	if _links != null and _links.active():
 		var allowed := compatible_peers()
-		var steam_probes := {}
 		for peer_id in allowed:
 			_links.attach(peer_id, now)
-			steam_probes[peer_id] = peer_states[peer_id].probe
-		for packet in _links.poll(now, allowed, steam_probes):
+		_links.poll_into(now, allowed, _compatible_probes, _direct_packets)
+		for packet in _direct_packets:
 			var sender: int = packet.get("peer_id", 0)
 			if not _is_lobby_member(sender) or _blocked(sender):
 				continue
@@ -200,6 +204,7 @@ func poll(now: int = -1) -> void:
 			if _is_motion(direct):
 				var received_at := OS.get_ticks_msec() if realtime else -1
 				_handle_message(sender, direct, received_at if realtime else now, received_at, packet.probe)
+		_direct_packets.clear()
 	if checkpoints != null and checkpoints.enemy_stream != null:
 		_poll_enemies(now)
 	elif live == null and _battle_backend != null:
@@ -238,13 +243,13 @@ func _send_practice(accepted: Array, payload: String, now: int) -> bool:
 		_open_backend(live.epoch)
 		bytes = _battle_backend.poll(not payload.empty())
 		if not payload.empty():
-			var raw := (str(lobby_id) + ":" + payload).to_utf8()
+			var raw := _pack_payload(payload)
 			if saving or not motion or not _battle_backend.submit(raw):
 				bytes = raw
 			else:
 				current = false
 	elif not payload.empty():
-		bytes = (str(lobby_id) + ":" + payload).to_utf8()
+		bytes = _pack_payload(payload)
 	if bytes.empty():
 		return false
 	var delivery := P2P_SEND_UNRELIABLE_NO_DELAY if motion else P2P_SEND_RELIABLE
@@ -576,7 +581,8 @@ func _forget_peer(peer_id: int) -> void:
 	var interrupted := is_resuming()
 	recovery = null
 	peer_states.erase(peer_id)
-	_compatible_dirty = true
+	if _compatible_probes.has(peer_id):
+		_compatible_dirty = true
 	if lan == null:
 		steam.closeP2PChannelWithUser(peer_id, P2P_CHANNEL)
 	if interrupted:
@@ -586,7 +592,6 @@ func _forget_peer(peer_id: int) -> void:
 func _peer_state(peer_id: int) -> Dictionary:
 	if not peer_states.has(peer_id):
 		peer_states[peer_id] = {"challenge": RoomKey.generate(), "next_offer": 0, "local_accepted_remote": false, "remote_accepted_local": false, "probe": LinkProbe.new()}
-		_compatible_dirty = true
 	return peer_states[peer_id]
 
 
@@ -621,11 +626,14 @@ func is_room_owner() -> bool:
 func compatible_peers() -> Array:
 	if _compatible_dirty:
 		var result := []
+		var probes := {}
 		for peer_id in peer_states:
 			var state: Dictionary = peer_states[peer_id]
 			if state.local_accepted_remote and state.remote_accepted_local:
 				result.append(peer_id)
+				probes[peer_id] = state.probe
 		_compatible_cache = result
+		_compatible_probes = probes
 		_compatible_dirty = false
 		compatible_builds += 1
 	return _compatible_cache
@@ -870,7 +878,9 @@ func _poll_enemies(now: int) -> void:
 func _native_frame_bytes(message: Dictionary, motion: bool) -> PoolByteArray:
 	var encoded: PoolByteArray = NativeMotionCodec.encode(message) if motion else PoolByteArray()
 	var bytes: PoolByteArray = encoded if not encoded.empty() else JSON.print(message).to_utf8()
-	return (str(lobby_id) + ":").to_utf8() + bytes
+	var packed := _room_prefix_bytes()
+	packed.append_array(bytes)
+	return packed
 
 
 func bind_online_shop(shop: Control, now: int) -> bool:
@@ -982,6 +992,8 @@ func leave_room() -> void:
 	pending_lobby_id = 0
 	invited_by = 0
 	peer_states.clear()
+	_compatible_cache.clear()
+	_compatible_probes.clear()
 	_compatible_dirty = true
 	mod_state.reset()
 
@@ -1000,7 +1012,7 @@ func shutdown() -> void:
 
 func _packet_text(peer_id: int, bytes: PoolByteArray) -> String:
 	var message := _packet_message(peer_id, bytes)
-	return "" if message.empty() else str(lobby_id) + ":" + JSON.print(message)
+	return "" if message.empty() else _room_prefix_text() + JSON.print(message)
 
 
 func _packet_message(peer_id: int, bytes: PoolByteArray) -> Dictionary:
@@ -1010,7 +1022,7 @@ func _packet_message(peer_id: int, bytes: PoolByteArray) -> Dictionary:
 		if not (native_host or practice_host) or not peer_id in compatible_peers():
 			return {}
 		bytes = BattleBackend.unpack(bytes)
-	var prefix := (str(lobby_id) + ":").to_utf8()
+	var prefix := _room_prefix_bytes()
 	if bytes.size() <= prefix.size():
 		return {}
 	for index in range(prefix.size()):
@@ -1158,6 +1170,7 @@ func _handle_message(peer_id: int, message: Dictionary, now: int = 0, received_a
 		var proof := RoomKey.proof(_room_key, lobby_id, local_player_id(), peer_id, message.challenge, evaluation.accepted)
 		if proof.empty():
 			return
+		var was_compatible: bool = state.local_accepted_remote and state.remote_accepted_local
 		var reconnect: bool = evaluation.accepted and state.has("remote_challenge") and state.remote_challenge != message.challenge
 		if reconnect:
 			mod_state.delivered.erase(peer_id)
@@ -1173,7 +1186,8 @@ func _handle_message(peer_id: int, message: Dictionary, now: int = 0, received_a
 			state.remote_challenge = message.challenge
 		state.local_accepted_remote = evaluation.accepted
 		peer_states[peer_id] = state
-		_compatible_dirty = true
+		if was_compatible != (state.local_accepted_remote and state.remote_accepted_local):
+			_compatible_dirty = true
 		send_payload(peer_id, CompatibilityHandshake.create_decision(evaluation.accepted, evaluation.reasons, proof))
 		if reconnect or (evaluation.accepted and message.get("request_offer") == true and state.remote_accepted_local):
 			send_payload(peer_id, CompatibilityHandshake.create_offer(local_manifest, state.challenge))
@@ -1187,9 +1201,11 @@ func _handle_message(peer_id: int, message: Dictionary, now: int = 0, received_a
 		var expected := RoomKey.proof(_room_key, lobby_id, peer_id, local_player_id(), state.challenge, decision.accepted)
 		if not RoomKey.matches(expected, decision.proof):
 			return
+		var was_compatible: bool = state.local_accepted_remote and state.remote_accepted_local
 		state.remote_accepted_local = decision.accepted
 		peer_states[peer_id] = state
-		_compatible_dirty = true
+		if was_compatible != (state.local_accepted_remote and state.remote_accepted_local):
+			_compatible_dirty = true
 		_emit_peer_state(peer_id, decision.reasons)
 		if not decision.accepted:
 			_reject_peer(peer_id)
@@ -1209,7 +1225,30 @@ func _reject_peer(peer_id: int) -> void:
 
 
 func send_payload(peer_id: int, payload: String, send_type: int = P2P_SEND_RELIABLE) -> bool:
-	return _send_bytes(peer_id, (str(lobby_id) + ":" + payload).to_utf8(), send_type)
+	return _send_bytes(peer_id, _pack_payload(payload), send_type)
+
+
+func _refresh_room_prefix() -> void:
+	if _room_prefix_lobby_id != lobby_id:
+		_room_prefix_lobby_id = lobby_id
+		_prefix_text = str(lobby_id) + ":"
+		_prefix_bytes = _prefix_text.to_utf8()
+
+
+func _room_prefix_text() -> String:
+	_refresh_room_prefix()
+	return _prefix_text
+
+
+func _room_prefix_bytes() -> PoolByteArray:
+	_refresh_room_prefix()
+	return _prefix_bytes
+
+
+func _pack_payload(payload: String) -> PoolByteArray:
+	var packed := _room_prefix_bytes()
+	packed.append_array(payload.to_utf8())
+	return packed
 
 
 func _send_bytes(peer_id: int, bytes: PoolByteArray, send_type: int) -> bool:

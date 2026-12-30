@@ -41,6 +41,7 @@ var _refresh_at := 0
 var _stun_at := 0
 var _local_id_bytes := PoolByteArray()
 var _crypto := Crypto.new()
+var _detached := []
 
 
 func configure(signaler: Object, local_id: int, room: int, secret: String, loopback := false) -> bool:
@@ -75,6 +76,7 @@ func open(now: int) -> bool:
 
 func close() -> void:
 	peers.clear()
+	_detached.clear()
 	candidates = []
 	if stun != null:
 		stun.close()
@@ -107,24 +109,32 @@ func detach(peer_id: int) -> void:
 
 func poll(now: int, allowed: Array, steam_probes: Dictionary) -> Array:
 	var incoming := []
+	poll_into(now, allowed, steam_probes, incoming)
+	return incoming
+
+
+func poll_into(now: int, allowed: Array, steam_probes: Dictionary, incoming: Array) -> void:
+	incoming.clear()
 	if not _opened:
-		return incoming
+		return
 	if stun_enabled and not allowed.empty() and now >= _stun_at:
 		if stun == null:
 			stun = StunClient.new()
 		stun.begin(socket.socket, now)
 		_stun_at = now + 60000
-	for frame in socket.poll():
-		_handle_frame(frame, now, allowed, incoming)
+	var frame_count: int = socket.poll_into()
+	var frame_index := 0
+	while frame_index < frame_count:
+		_handle_frame(socket.frame_at(frame_index), now, allowed, incoming)
+		frame_index += 1
 	if stun != null and not stun.done and stun.poll(now):
 		_refresh_at = now
 	if now >= _refresh_at:
 		_refresh_candidates()
 		_refresh_at = now + RETRY_MS
-	var detached := []
 	for peer_id in peers:
 		if not peer_id in allowed:
-			detached.append(peer_id)
+			_detached.append(peer_id)
 			continue
 		var entry: Dictionary = peers[peer_id]
 		_offer(peer_id, entry, now)
@@ -133,9 +143,10 @@ func poll(now: int, allowed: Array, steam_probes: Dictionary) -> Array:
 		_punch(entry, now)
 		_probe(entry, now)
 		_select(peer_id, entry, now, steam_probes)
-	for peer_id in detached:
-		peers.erase(peer_id)
-	return incoming
+	if not _detached.empty():
+		for peer_id in _detached:
+			peers.erase(peer_id)
+		_detached.clear()
 
 
 func send(peer_id: int, bytes: PoolByteArray) -> bool:
