@@ -90,6 +90,11 @@ These are local simulations. Do not advertise low internet latency, arbitrary-Mo
 - `native_motion_codec_tests.gd` passed byte-for-byte shared-prefix equivalence, independently filtered bullet decoding, truncation and room-framing checks. A local synthetic 512-enemy/512-bullet seven-recipient microbenchmark measured a median of about 1.97 ms for seven complete encodes versus 0.28 ms for one shared prefix plus seven bullet tails. This is codec/build CPU time on one machine, not full game frame time or cross-device latency.
 - `private_lobby_session.gd` now builds the common prefix lazily after a recipient passes its motion pacing gate. Invalid binary prefixes still use the existing JSON fallback. No protocol fields or version changed. This path runs in GDScript; the measured repeated enemy-row encoding was removed before considering a C# IPC migration.
 
+### Version 0.4.51 local coverage
+
+- `native_motion_interest_tests.gd` passed exact output comparisons against the old implementation over seven recipient positions, float radius boundaries, first/repeated/backward timestamps, empty frames, removed/reappearing IDs, stale/future/missing poses, full-refresh messages, counters and immutable event rows. On this machine, the 512-bullet/seven-peer median filter was 1.449 ms legacy versus 0.853 ms optimized; observation was 0.292/0.300 ms; combined work was 1.765/1.158 ms (about 34% lower). Synthetic benchmark sizes also include 128 and 1,024 bullets with one and seven peers. Measurements cover this path only, not whole-game frame time, real Mods or network quality.
+- `motion_stage_tests.gd` retains coverage for stale/missing poses, boundary distance, fast/new bullet fallback and immutable event rows. No protocol fields changed. This local synthetic result does not establish performance with real Mods or cross-device gameplay.
+
 ### Version 0.4.49 local coverage
 
 - `private_lobby_session_tests.gd` passed cache invalidation checks for the compatible peer list and its probe map. Incompatible repeated offers do not rebuild the cache; completed compatibility and peer departure do. Cached room prefixes remain unchanged when a payload is packed and refresh when the lobby ID changes.

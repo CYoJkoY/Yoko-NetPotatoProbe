@@ -38,6 +38,7 @@ if ((Test-Path -LiteralPath $output) -or (Test-Path -LiteralPath "$output.sha256
 }
 $paths = @('manifest.json', 'mod_main.gd', 'README.md', 'steam_api_inventory.gd',
 	'docs/testing.md', 'docs/testing.zh-CN.md', 'docs/multi-link-plan.md',
+	'verification/native_motion_interest_tests.gd',
     'verification/private_lobby_spike.gd', 'verification/room_evidence.gd',
     'verification/steam_client_probe.gd', 'verification/steam_tree_smoke.gd',
     'ui/icons/signal_states.png')

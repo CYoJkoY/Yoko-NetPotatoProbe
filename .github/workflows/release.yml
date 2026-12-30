@@ -91,7 +91,7 @@ jobs:
           unzip -Z1 "$ZIP" | sort > "$RUNNER_TEMP/packaged"
           {
             git -C .. ls-files manifest.json mod_main.gd steam_api_inventory.gd README.md docs/testing.md docs/testing.zh-CN.md docs/multi-link-plan.md \
-              extensions run session ui verification/{private_lobby_spike,room_evidence,steam_client_probe,steam_tree_smoke}.gd
+              extensions run session ui verification/{native_motion_interest_tests,private_lobby_spike,room_evidence,steam_client_probe,steam_tree_smoke}.gd
             printf '%s\n' worker/NetPotato.Battle.exe worker/NetPotato.Battle.exe.sha256
           } | sed "s|^|$prefix/|" | sort | diff -u - "$RUNNER_TEMP/packaged"
 
