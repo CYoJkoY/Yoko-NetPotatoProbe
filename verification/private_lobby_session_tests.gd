@@ -659,20 +659,45 @@ func netp_test_compatible_peer_cache() -> void:
 	netp_offer(session, 200)
 	assert(session.compatible_peers().empty())
 	var offered_builds: int = session.compatible_builds
-	assert(offered_builds > idle_builds)
+	assert(offered_builds == idle_builds)
 	session._handle_payload(200, netp_decision(session, 200))
 	assert(session.compatible_peers() == [200])
+	var original_probe: Reference = session.peer_states[200].probe
+	assert(session._compatible_probes.get(200) == original_probe)
 	var accepted_builds: int = session.compatible_builds
 	assert(accepted_builds > offered_builds)
 	for _step in range(20):
 		assert(session.compatible_peers() == [200])
+		assert(session._compatible_probes.get(200) == original_probe)
+	session._handle_payload(200, netp_decision(session, 200))
+	assert(session.compatible_peers() == [200])
 	assert(session.compatible_builds == accepted_builds)
+	netp_offer(session, 200)
+	assert(session.compatible_peers().empty() and session._compatible_probes.empty())
+	session._handle_payload(200, netp_decision(session, 200))
+	assert(session.compatible_peers() == [200])
+	assert(session._compatible_probes[200] != original_probe)
+	assert(session._compatible_probes[200] == session.peer_states[200].probe)
+	assert(session.compatible_builds == accepted_builds + 2)
 	session._forget_peer(200)
-	assert(session.compatible_peers().empty())
-	assert(session.compatible_builds == accepted_builds + 1)
+	assert(session.compatible_peers().empty() and session._compatible_probes.empty())
+	assert(session.compatible_builds == accepted_builds + 3)
+	session.lobby_id = 700
+	var prefix_before: PoolByteArray = session._room_prefix_bytes()
+	var packed := session._pack_payload("ping")
+	assert(packed.get_string_from_utf8() == "700:ping")
+	assert(prefix_before.get_string_from_utf8() == "700:")
+	var prefix_build := session._room_prefix_bytes()
+	assert(prefix_build == prefix_before)
+	session.lobby_id = 701
+	assert(session._pack_payload("ping").get_string_from_utf8() == "701:ping")
+	assert(session._pack_payload("测试").get_string_from_utf8() == "701:测试")
+	assert(session._native_frame_bytes({"type": "test"}, false).get_string_from_utf8() == '701:{"type":"test"}')
+	assert(session._room_prefix_text() == "701:")
+	assert(session._room_prefix_bytes() != prefix_before)
 	session.shutdown()
 	session.free()
-	print("NetPotatoProbe: PASS compatible peer list is cached until a handshake changes")
+	print("NetPotatoProbe: PASS compatible peer and room prefix caches invalidate only on changes")
 
 
 func netp_test_probe_timeout_and_recovery() -> void:

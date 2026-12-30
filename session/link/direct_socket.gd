@@ -12,6 +12,8 @@ var port := 0
 var bound := false
 var error := ""
 var _receive_budget := ReceiveBudget.new(DEFAULT_POLL_LIMIT)
+var _frame_buffer := []
+var _frame_count := 0
 
 
 func open() -> bool:
@@ -40,6 +42,8 @@ func close() -> void:
 	socket = null
 	port = 0
 	bound = false
+	_frame_count = 0
+	_frame_buffer.clear()
 
 
 func send(address: String, target_port: int, bytes: PoolByteArray) -> bool:
@@ -52,16 +56,43 @@ func send(address: String, target_port: int, bytes: PoolByteArray) -> bool:
 
 func poll(limit := DEFAULT_POLL_LIMIT) -> Array:
 	var frames := []
+	var count: int = poll_into(limit)
+	for index in range(count):
+		frames.append(_frame_buffer[index].duplicate())
+	return frames
+
+
+func poll_into(limit := DEFAULT_POLL_LIMIT) -> int:
+	_frame_count = 0
 	if socket == null:
-		return frames
+		return 0
 	_receive_budget.begin()
-	for _index in range(min(limit, socket.get_available_packet_count())):
-		if not _receive_budget.allows():
-			break
+	var remaining := min(min(limit, DEFAULT_POLL_LIMIT), socket.get_available_packet_count())
+	while remaining > 0 and _receive_budget.allows():
+		remaining -= 1
 		var data := socket.get_packet()
 		_receive_budget.record(data.size())
 		if data.empty() or data.size() > MAX_DATAGRAM:
 			continue
-		frames.append({"address": socket.get_packet_ip(), "port": socket.get_packet_port(), "data": data})
+		_store_frame(socket.get_packet_ip(), socket.get_packet_port(), data)
 	_receive_budget.finish(socket.get_available_packet_count() > 0)
-	return frames
+	return _frame_count
+
+
+func frame_at(index: int) -> Dictionary:
+	if index < 0 or index >= _frame_count:
+		return {}
+	return _frame_buffer[index]
+
+
+func _store_frame(address: String, source_port: int, data: PoolByteArray) -> void:
+	if _frame_count >= DEFAULT_POLL_LIMIT:
+		return
+	if _frame_count == _frame_buffer.size():
+		_frame_buffer.append({"address": address, "port": source_port, "data": data})
+	else:
+		var frame: Dictionary = _frame_buffer[_frame_count]
+		frame.address = address
+		frame.port = source_port
+		frame.data = data
+	_frame_count += 1
