@@ -16,6 +16,8 @@ func run_tests() -> void:
 	rows.append([2, 1, -1000000, 1000000, 20, 30, 0, 2])
 	var message := {"type": "netpotato_enemies_v8", "anchor": 42, "checkpoint": "a".repeat(64), "sequence": 43, "rows": rows, "bullets": [[1, -1000000, 1000000], [2, 10, -12]], "contacts": [], "drops": [], "consumables": [], "remaining_ms": 74000, "halfway": false, "epoch": "b".repeat(64), "after_event": 2, "host_ms": 1234567, "drop_count": 0, "consumable_count": 0}
 	var encoded: PoolByteArray = Codec.encode(message)
+	var shared_prefix: PoolByteArray = Codec.encode_prefix(message)
+	assert(not shared_prefix.empty() and Codec.append_bullets(shared_prefix, message.bullets) == encoded)
 	if encoded.empty():
 		printerr("FAIL native motion codec rejected its test frame")
 		quit(1)
@@ -55,6 +57,10 @@ func run_tests() -> void:
 		large.bullets.append([index + 1, -1000000, 1000000])
 	var large_packet := Codec.encode(large)
 	assert(not large_packet.empty() and Codec.decode(large_packet).rows == large.rows and Codec.decode(large_packet).bullets == large.bullets)
+	var shared_large_prefix: PoolByteArray = Codec.encode_prefix(large)
+	var filtered_bullets: Array = large.bullets.slice(0, 63)
+	var filtered_packet: PoolByteArray = Codec.append_bullets(shared_large_prefix, filtered_bullets)
+	assert(Codec.decode(filtered_packet).rows == large.rows and Codec.decode(filtered_packet).bullets == filtered_bullets)
 	large.bullets.append([513, 0, 0])
 	assert(Codec.encode(large).empty())
 	large = message.duplicate(true)
@@ -94,5 +100,19 @@ func run_tests() -> void:
 		json_times.append(OS.get_ticks_usec() - start)
 	binary_times.sort()
 	json_times.sort()
-	print("NetPotatoProbe: PASS native binary v1, bullets, truncation and room framing; bytes=%d JSON=%d codec median/p95 us=%d/%d JSON=%d/%d" % [encoded.size(), json_size, binary_times[49], binary_times[94], json_times[49], json_times[94]])
+	var full_fanout_times := []
+	var shared_fanout_times := []
+	for _index in range(35):
+		var start := OS.get_ticks_usec()
+		for _peer in range(7):
+			Codec.encode(large)
+		full_fanout_times.append(OS.get_ticks_usec() - start)
+		start = OS.get_ticks_usec()
+		var prefix: PoolByteArray = Codec.encode_prefix(large)
+		for _peer in range(7):
+			Codec.append_bullets(prefix, large.bullets)
+		shared_fanout_times.append(OS.get_ticks_usec() - start)
+	full_fanout_times.sort()
+	shared_fanout_times.sort()
+	print("NetPotatoProbe: PASS native binary v1, shared rows, filtered bullets, truncation and room framing; bytes=%d JSON=%d codec median/p95 us=%d/%d JSON=%d/%d fanout-7 full/shared median us=%d/%d" % [encoded.size(), json_size, binary_times[49], binary_times[94], json_times[49], json_times[94], full_fanout_times[17], shared_fanout_times[17]])
 	quit()
