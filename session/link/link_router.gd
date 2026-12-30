@@ -8,6 +8,7 @@ const RoomKey = preload("../room_key.gd")
 
 const VERSION := 1
 const MODES := ["lan", "steam", "nat"]
+const DIRECT_MODES := ["lan", "nat"]
 const PREFERENCES := ["auto", "lan", "steam", "nat"]
 const HEADER := 19
 const TAG_SIZE := 32
@@ -38,6 +39,7 @@ var _local_id := 0
 var _opened := false
 var _refresh_at := 0
 var _stun_at := 0
+var _local_id_bytes := PoolByteArray()
 var _crypto := Crypto.new()
 
 
@@ -48,6 +50,7 @@ func configure(signaler: Object, local_id: int, room: int, secret: String, loopb
 	_local_id = local_id
 	_room = room
 	_secret = secret
+	_local_id_bytes = id_bytes(local_id)
 	include_loopback = loopback
 	enabled = true
 	return true
@@ -81,6 +84,7 @@ func close() -> void:
 	stun = null
 	_opened = false
 	_secret = ""
+	_local_id_bytes = PoolByteArray()
 	_signaler = null
 
 
@@ -117,9 +121,10 @@ func poll(now: int, allowed: Array, steam_probes: Dictionary) -> Array:
 	if now >= _refresh_at:
 		_refresh_candidates()
 		_refresh_at = now + RETRY_MS
-	for peer_id in peers.keys():
+	var detached := []
+	for peer_id in peers:
 		if not peer_id in allowed:
-			peers.erase(peer_id)
+			detached.append(peer_id)
 			continue
 		var entry: Dictionary = peers[peer_id]
 		_offer(peer_id, entry, now)
@@ -128,6 +133,8 @@ func poll(now: int, allowed: Array, steam_probes: Dictionary) -> Array:
 		_punch(entry, now)
 		_probe(entry, now)
 		_select(peer_id, entry, now, steam_probes)
+	for peer_id in detached:
+		peers.erase(peer_id)
 	return incoming
 
 
@@ -143,7 +150,7 @@ func send(peer_id: int, bytes: PoolByteArray) -> bool:
 		return false
 	var frame := PoolByteArray()
 	frame.append(DATA_MARKER)
-	frame.append_array(id_bytes(_local_id))
+	frame.append_array(_local_id_bytes)
 	frame.append(UNRELIABLE_MARKER)
 	frame.append_array(bytes)
 	frame.append_array(_crypto.hmac_digest(HashingContext.HASH_SHA256, entry.send_key, frame))
@@ -444,6 +451,8 @@ func _start_punch(peer_id: int, entry: Dictionary, now: int) -> void:
 
 
 func _punch(entry: Dictionary, now: int) -> void:
+	if entry.pending.empty():
+		return
 	var keep := []
 	for link in entry.pending:
 		if link.expired(now):
@@ -452,10 +461,13 @@ func _punch(entry: Dictionary, now: int) -> void:
 		keep.append(link)
 		if link.due(now):
 			_send_control(link, link.syn_frame(_secret, _room, _local_id, entry.local_offer, entry.remote_offer, now))
-	entry.pending = keep
+	if keep.size() != entry.pending.size():
+		entry.pending = keep
 
 
 func _probe(entry: Dictionary, now: int) -> void:
+	if entry.links.empty():
+		return
 	for kind in entry.links.keys():
 		var link = entry.links[kind]
 		if not link.ready():
@@ -474,7 +486,7 @@ func _probe(entry: Dictionary, now: int) -> void:
 func _select(peer_id: int, entry: Dictionary, now: int, steam_probes: Dictionary) -> void:
 	var steam_probe = steam_probes.get(peer_id, null)
 	var steam_cost: int = steam_probe.route_cost(now) if steam_probe != null else -1
-	for kind in ["lan", "nat"]:
+	for kind in DIRECT_MODES:
 		var link = entry.links.get(kind, null)
 		entry.costs[kind] = link.probe.route_cost(now) if link != null and link.ready() else -1
 	var preference: String = entry.preference
@@ -498,7 +510,7 @@ func _select(peer_id: int, entry: Dictionary, now: int, steam_probes: Dictionary
 		return
 	var candidate := "steam"
 	var candidate_cost := steam_cost
-	for kind in ["lan", "nat"]:
+	for kind in DIRECT_MODES:
 		var cost := int(entry.costs.get(kind, -1))
 		if cost >= 0 and (candidate_cost < 0 or cost < candidate_cost):
 			candidate = kind
@@ -553,7 +565,7 @@ func _send_probe(link, text: String) -> bool:
 	if not entry.has("send_key"):
 		return false
 	var frame := PoolByteArray([PROBE_MARKER])
-	frame.append_array(id_bytes(_local_id))
+	frame.append_array(_local_id_bytes)
 	frame.append(UNRELIABLE_MARKER)
 	frame.append_array(text.to_utf8())
 	frame.append_array(_crypto.hmac_digest(HashingContext.HASH_SHA256, entry.send_key, frame))

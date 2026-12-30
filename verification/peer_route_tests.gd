@@ -72,6 +72,59 @@ func test_mixed_routes(router: Reference) -> void:
 	print("NetPotatoProbe: simulated mixed room, independent RTT, failover and recovery passed")
 
 
+func reference_cost(probe: Reference, now: int) -> int:
+	if probe.timeout or probe.last_reply < 0 or now < probe.last_reply or now - probe.last_reply > Probe.INTERVAL_MS + 1000:
+		return -1
+	var total := 0
+	var valid := 0
+	for result in probe._results:
+		if result >= 0:
+			total += result
+			valid += 1
+	if valid < 3:
+		return -1
+	var misses := 0
+	var variation := 0
+	var pairs := 0
+	var previous := -1
+	for result in probe._results:
+		if result < 0:
+			misses += 1
+		elif previous >= 0:
+			variation += abs(int(result) - previous)
+			pairs += 1
+		previous = result
+	var jitter: int = int(round(float(variation) / pairs)) if pairs > 0 else -1
+	return int(round(float(total) / valid)) + int(max(0, jitter)) + int(1000.0 * misses / probe._results.size())
+
+
+func test_probe_cache() -> void:
+	var probe := Probe.new()
+	probe.last_reply = 10000
+	for result in [40, -1, 52, 60, -1, 44, 58, 66, 50, 62]:
+		probe._record(result)
+	var expected := reference_cost(probe, 10500)
+	assert(expected > 0)
+	assert(probe.route_cost(10500) == expected)
+	var cost_builds: int = probe.cost_builds
+	var stats_builds: int = probe.stats_builds
+	for _step in range(10):
+		assert(probe.route_cost(10500) == expected)
+		assert(probe.quality().misses == 2 and probe.quality().samples == 10)
+	assert(probe.cost_builds == cost_builds and probe.stats_builds == stats_builds)
+	probe._record(-1)
+	assert(probe.route_cost(10500) == reference_cost(probe, 10500))
+	assert(probe.cost_builds == cost_builds + 1)
+	assert(probe.route_cost(10500 + Probe.INTERVAL_MS + 1500) == -1)
+	assert(probe.route_cost(9999) == -1)
+	probe.timeout = true
+	assert(probe.route_cost(10500) == -1)
+	probe.timeout = false
+	probe.observe_route("steam")
+	assert(probe.route_cost(10500) == -1 and probe.quality().samples == 0)
+	print("NetPotatoProbe: PASS probe statistics and route cost stay cached between samples")
+
+
 func test_stun() -> void:
 	var transaction := PoolByteArray([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
 	var response := Router.StunClient.binding_request(transaction)
@@ -129,6 +182,7 @@ func run_tests() -> void:
 		router.stun_enabled = false
 		assert(router.open(0))
 	test_stun()
+	test_probe_cache()
 	test_mixed_routes(host)
 	host.attach(GUEST, 0)
 	guest.attach(HOST, 0)

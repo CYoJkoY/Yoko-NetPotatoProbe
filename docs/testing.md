@@ -85,6 +85,12 @@ These are local simulations. Do not advertise low internet latency, arbitrary-Mo
   establish cross-router NAT traversal, Internet Steam quality, or a physical
   eight-player frame-time budget.
 
+### Version 0.4.48 local coverage
+
+- `peer_route_tests.gd` passed the new probe cache check: the route cost and quality statistics match an independent reference calculation, stay unchanged and unrebuilt across repeated calls, update after a new sample, and return `-1` for stale, timed-out and reset states. The existing loopback, tamper, replay, preference and mixed-route checks still passed.
+- `private_lobby_session_tests.gd` passed the new compatible-peer cache check: the list is not rebuilt while nothing changes, is rebuilt after an offer, after an accepted decision and after a peer is forgotten. All earlier session, preflight, fanout and handover checks still passed.
+- `sync_timing_tests.gd`, `network_budget_tests.gd` and `compatibility_manifest_tests.gd` passed unchanged. All results are in-memory or loopback fixtures; no cross-device run was made.
+
 ### Version 0.4.47 local coverage
 
 - `network_budget_tests.gd` passed the 30/60/144 FPS cadence, packet/byte/time budgets, ordered LAN backlog with preserved arrival timestamps and bounded diagnostics. `worker_policy_tests.gd` passed the measured-savings gate, size-bucket cooldown, latency threshold and superseded-response rule. `sync_timing_tests.gd` passed the lost-baseline request, throttled full refresh and event/epoch guards. `lobby_ui_tests.gd` passed with Mod Loader enabled. All are simulated transport or in-memory fixtures; no cross-device run was made.

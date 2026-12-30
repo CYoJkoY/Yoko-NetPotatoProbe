@@ -294,6 +294,8 @@ Version 0.4.46 retains protocol 9 and native motion envelope v1. The recipient i
 
 Version 0.4.47 keeps protocol 9. It makes the network pump frame-rate independent, bounds each tick by bytes and processing time as well as packet count, adds a guest-requested full enemy baseline when a delta cannot be expanded, lets bound Mod state be marked dirty instead of waiting for the next sample, and measures before using the optional worker. These changes are covered by simulated-transport and in-memory fixtures only; they do not add a measured internet latency improvement.
 
+Version 0.4.48 keeps protocol 9. Route quality statistics and the route cost are now recomputed only when a new measurement arrives instead of on every route decision, the per-peer punch and probe loops return early when there is nothing pending, and the router stops rebuilding its peer key list on each poll. The session keeps one cached list of handshake-complete peers and rebuilds it only when a handshake state changes. These reduce repeated per-tick work and short-lived allocations; they are verified with in-memory and loopback fixtures, not with a cross-device latency measurement.
+
 Version 0.4.41 introduced protocol 9 and native motion envelope v1, independently selected Steam/LAN/NAT motion paths, per-path RTT and versioned shared Mod channels. After the host acknowledges a stop, practice guests send idle input every 200 ms instead of every 50 ms. Movement resumes at normal cadence without waiting for the next heartbeat.
 
 - **Before joining:** The guest requests lobby metadata and checks the protocol, game, Mod Loader and compatibility digest. Missing, timed-out or incompatible data stops the join.

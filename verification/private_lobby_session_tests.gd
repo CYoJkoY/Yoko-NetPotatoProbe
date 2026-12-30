@@ -142,6 +142,7 @@ func _initialize() -> void:
 	netp_test_room_key()
 	netp_test_invitation_codes()
 	netp_test_compatible_peer_completes_both_directions()
+	netp_test_compatible_peer_cache()
 	netp_test_probe_timeout_and_recovery()
 	netp_test_incompatible_peer_is_removed_by_owner()
 	netp_test_invitation_is_opt_in()
@@ -641,6 +642,37 @@ func netp_test_compatible_peer_completes_both_directions() -> void:
 	assert(not steam.is_connected("lobby_created", session, "on_lobby_created"))
 	assert(session.lobby_id == 0)
 	session.free()
+
+
+func netp_test_compatible_peer_cache() -> void:
+	var steam := FakeSteam.new()
+	steam.lobby_id = 700
+	steam.members = [100, 200]
+	var session := PrivateLobbySession.new()
+	assert(session.initialize(steam, sample_manifest()))
+	session.lobby_id = 700
+	assert(session.compatible_peers().empty())
+	var idle_builds: int = session.compatible_builds
+	for _step in range(20):
+		assert(session.compatible_peers().empty())
+	assert(session.compatible_builds == idle_builds)
+	netp_offer(session, 200)
+	assert(session.compatible_peers().empty())
+	var offered_builds: int = session.compatible_builds
+	assert(offered_builds > idle_builds)
+	session._handle_payload(200, netp_decision(session, 200))
+	assert(session.compatible_peers() == [200])
+	var accepted_builds: int = session.compatible_builds
+	assert(accepted_builds > offered_builds)
+	for _step in range(20):
+		assert(session.compatible_peers() == [200])
+	assert(session.compatible_builds == accepted_builds)
+	session._forget_peer(200)
+	assert(session.compatible_peers().empty())
+	assert(session.compatible_builds == accepted_builds + 1)
+	session.shutdown()
+	session.free()
+	print("NetPotatoProbe: PASS compatible peer list is cached until a handshake changes")
 
 
 func netp_test_probe_timeout_and_recovery() -> void:
