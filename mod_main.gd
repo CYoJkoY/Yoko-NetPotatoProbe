@@ -3,6 +3,7 @@ extends Node
 signal netp_session_changed(available)
 signal netp_manifest_ready(error)
 signal netp_state_received(channel, data)
+signal netp_binding_error(channel, reason)
 
 const LOG_NAME := "Yoko-NetPotatoProbe"
 const NETP_API_VERSION := 1
@@ -22,6 +23,8 @@ var _channels := {}
 var _bindings := {}
 var _next_bind := 0
 var _last_bound_owner := 0
+var _last_bound_room := 0
+var _dirty_bindings := {}
 
 
 # ══════════════════════════════════════════ Extensions ══════════════════════════════════════════ #
@@ -68,7 +71,9 @@ func netp_api_contract() -> Dictionary:
 		"max_channels": PrivateLobbySession.CompatibilityManifest.ModState.MAX_CHANNELS,
 		"authoritative_host": true,
 		"optional_channels": true,
-		"callbacks": ["netp_session_changed", "netp_manifest_ready", "netp_state_received"]
+		"event_driven_bindings": true,
+		"network_diagnostics": true,
+		"callbacks": ["netp_session_changed", "netp_manifest_ready", "netp_state_received", "netp_binding_error"]
 	}
 
 
@@ -124,7 +129,7 @@ func netp_peers() -> Array:
 	return session.compatible_peers() if session != null else []
 
 
-func netp_bind_state(channel: String, schema: int, source: Object, getter: String, applier = null, setter := "") -> bool:
+func netp_bind_state(channel: String, schema: int, source: Object, getter: String, applier = null, setter := "", event_driven := false) -> bool:
 	if not is_instance_valid(source) or getter.empty() or not source.has_method(getter):
 		return false
 	if applier != null and (not is_instance_valid(applier) or setter.empty() or not applier.has_method(setter)):
@@ -132,7 +137,8 @@ func netp_bind_state(channel: String, schema: int, source: Object, getter: Strin
 	if not netp_register_channel(channel, schema):
 		return false
 	_bindings[channel] = {"source": source, "getter": getter, "applier": applier, "setter": setter,
-		"has_sample": false, "last_data": {}}
+		"has_sample": false, "last_data": {}, "event_driven": event_driven}
+	_dirty_bindings[channel] = true
 	var session := _active_session()
 	if applier != null and session != null and session.mod_state.latest.has(channel):
 		applier.call(setter, session.mod_state.read(channel))
@@ -141,6 +147,19 @@ func netp_bind_state(channel: String, schema: int, source: Object, getter: Strin
 
 func netp_unbind_state(channel: String) -> void:
 	_bindings.erase(channel)
+	_dirty_bindings.erase(channel)
+
+
+func netp_mark_state_dirty(channel: String) -> bool:
+	if not _bindings.has(channel):
+		return false
+	_dirty_bindings[channel] = true
+	return true
+
+
+func netp_network_diagnostics() -> Dictionary:
+	var session := _active_session()
+	return session.network_stats() if session != null else {}
 
 
 func _active_session() -> Node:
@@ -166,24 +185,45 @@ func _process(_delta: float) -> void:
 
 
 func _poll_bound_state(now: int) -> void:
-	if now < _next_bind:
+	var polling := now >= _next_bind
+	if not polling and (_dirty_bindings.empty() or _last_bound_owner == 0):
 		return
-	_next_bind = now + BIND_INTERVAL_MS
-	if not netp_is_room_owner():
+	if polling:
+		_next_bind = now + BIND_INTERVAL_MS
+	var session := _active_session()
+	if session == null or not session.is_room_owner():
+		_last_bound_owner = 0
+		_last_bound_room = 0
 		return
 	var owner := netp_room_owner_id()
-	if owner != _last_bound_owner:
+	if owner != _last_bound_owner or session.lobby_id != _last_bound_room:
 		_last_bound_owner = owner
+		_last_bound_room = session.lobby_id
 		for binding in _bindings.values():
 			binding["has_sample"] = false
-	for channel in _bindings:
-		var binding: Dictionary = _bindings[channel]
-		if is_instance_valid(binding.source):
-			var data = binding.source.call(binding.getter)
-			if data is Dictionary and (not binding.get("has_sample", false) or data != binding.get("last_data", {})):
-				if netp_publish_state(channel, data):
-					binding["last_data"] = data.duplicate(true)
-					binding["has_sample"] = true
+			binding["resample"] = true
+	for channel in _bindings.keys():
+		var binding: Dictionary = _bindings.get(channel, {})
+		if binding.empty() or (not _dirty_bindings.has(channel) and not binding.get("resample", false) and (binding.event_driven or not polling)):
+			continue
+		_dirty_bindings.erase(channel)
+		binding["resample"] = false
+		if not is_instance_valid(binding.source) or not binding.source.has_method(binding.getter):
+			netp_unbind_state(channel)
+			emit_signal("netp_binding_error", channel, "State source is no longer available.")
+			continue
+		var data = binding.source.call(binding.getter)
+		if not _bindings.has(channel) or _bindings[channel] != binding:
+			continue
+		if not data is Dictionary:
+			emit_signal("netp_binding_error", channel, "State getter must return a Dictionary.")
+			continue
+		if not binding.get("has_sample", false) or data != binding.get("last_data", {}):
+			if netp_publish_state(channel, data):
+				binding["last_data"] = data.duplicate(true)
+				binding["has_sample"] = true
+			else:
+				emit_signal("netp_binding_error", channel, "State rejected; check channel registration, size and supported values.")
 
 
 func _finish_manifest_scan() -> void:

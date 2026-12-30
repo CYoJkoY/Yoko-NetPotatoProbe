@@ -15,6 +15,7 @@ const P2P_CHANNEL := 19
 const P2P_UNRELIABLE_LIMIT := 1200
 const P2P_PACKET_LIMIT := 262144
 const NETWORK_TICK_MS := 20
+const ReceiveBudget = preload("receive_budget.gd")
 const MAX_STEAM_PACKETS_PER_TICK := 64
 const MAX_LAN_PACKETS_PER_TICK := 128
 const CompatibilityHandshake = preload("compatibility_handshake.gd")
@@ -77,6 +78,10 @@ var _description := ""
 var _next_reattach := 0
 var _room_key := ""
 var _next_network_tick := 0
+var _receive_budget := ReceiveBudget.new(MAX_STEAM_PACKETS_PER_TICK)
+var _network_ticks := 0
+var _network_skipped := 0
+var _network_max_us := 0
 var _route_target := ""
 var _practice_route: Reference
 var _attempted_run := ""
@@ -98,11 +103,39 @@ var _route_preference := "auto"
 # ══════════════════════════════════════════ Extensions ══════════════════════════════════════════ #
 
 func _process(_delta: float) -> void:
+	_pump_network()
+
+
+func _pump_network() -> void:
 	var now := OS.get_ticks_msec()
-	if now < _next_network_tick:
+	if not _network_due(now):
 		return
-	_next_network_tick = now + NETWORK_TICK_MS
-	poll(now)
+	var started := OS.get_ticks_usec()
+	poll()
+	_network_max_us = int(max(_network_max_us, OS.get_ticks_usec() - started))
+
+
+func _network_due(now: int) -> bool:
+	if now < _next_network_tick:
+		return false
+	if _next_network_tick <= 0:
+		_next_network_tick = now + NETWORK_TICK_MS
+	else:
+		var skipped := int((now - _next_network_tick) / NETWORK_TICK_MS)
+		_network_skipped += skipped
+		_next_network_tick += (skipped + 1) * NETWORK_TICK_MS
+	_network_ticks += 1
+	return true
+
+
+func network_stats() -> Dictionary:
+	var result := {"ticks": _network_ticks, "skipped_ticks": _network_skipped,
+		"max_pump_us": _network_max_us, "receive": _receive_budget.snapshot()}
+	if lan != null:
+		result["lan_receive"] = lan.receive_stats()
+	if _battle_backend != null:
+		result["worker"] = _battle_backend.stats()
+	return result
 
 
 func _exit_tree() -> void:
@@ -162,7 +195,8 @@ func poll(now: int = -1) -> void:
 				continue
 			var direct := _packet_message(sender, packet.get("data", PoolByteArray()))
 			if _is_motion(direct):
-				_handle_message(sender, direct, now, -1, packet.probe)
+				var received_at := OS.get_ticks_msec() if realtime else -1
+				_handle_message(sender, direct, received_at if realtime else now, received_at, packet.probe)
 	if checkpoints != null and checkpoints.enemy_stream != null:
 		_poll_enemies(now)
 	elif live == null and _battle_backend != null:
@@ -780,6 +814,9 @@ func _poll_enemies(now: int) -> void:
 		fail_wave(checkpoints, "敌人同步中断，请重新核对共同进度。")
 		return
 	var hits: Dictionary = checkpoints.enemy_stream.take_hits()
+	var refresh: Dictionary = checkpoints.enemy_stream.take_refresh(now)
+	if not refresh.empty():
+		send_payload(checkpoints.enemy_stream.host, JSON.print(refresh))
 	if not hits.empty() and not send_payload(checkpoints.enemy_stream.host, JSON.print(hits)):
 		fail_wave(checkpoints, "命中同步失败，请重新核对共同进度。")
 		return
@@ -976,15 +1013,21 @@ func _packet_message(peer_id: int, bytes: PoolByteArray) -> Dictionary:
 
 
 func _read_packets(now: int, realtime: bool = false) -> void:
+	_receive_budget.begin()
 	if lan != null:
-		var packet_count := min(lan.incoming.size(), MAX_LAN_PACKETS_PER_TICK)
-		for packet_index in range(packet_count):
-			var packet = lan.incoming[packet_index]
+		var packet_count := 0
+		while packet_count < min(lan.incoming.size(), MAX_LAN_PACKETS_PER_TICK):
+			var packet = lan.incoming[packet_count]
+			if not _receive_budget.allows(packet.data.size()):
+				break
+			packet_count += 1
+			_receive_budget.record(packet.data.size())
 			if lobby_id <= 0 or not _is_lobby_member(packet.sender) or _blocked(packet.sender):
 				continue
+			var received_at: int = packet.get("received_at", OS.get_ticks_msec()) if realtime else -1
 			var message := _packet_message(packet.sender, packet.data)
 			if not message.empty():
-				_handle_message(packet.sender, message, now, OS.get_ticks_msec() if realtime else -1)
+				_handle_message(packet.sender, message, OS.get_ticks_msec() if realtime else now, received_at)
 		if packet_count >= lan.incoming.size():
 			lan.incoming.clear()
 		else:
@@ -992,24 +1035,29 @@ func _read_packets(now: int, realtime: bool = false) -> void:
 			for remaining_index in range(packet_count, lan.incoming.size()):
 				remaining.append(lan.incoming[remaining_index])
 			lan.incoming = remaining
+		_receive_budget.finish(not lan.incoming.empty())
 		return
 	for _packet_index in range(MAX_STEAM_PACKETS_PER_TICK):
 		if lobby_id <= 0:
-			return
+			break
 		var packet_size: int = steam.getAvailableP2PPacketSize(P2P_CHANNEL)
 		if packet_size <= 0:
-			return
+			break
+		if not _receive_budget.allows(min(packet_size, P2P_PACKET_LIMIT)):
+			break
 		var packet: Dictionary = steam.readP2PPacket(min(packet_size, P2P_PACKET_LIMIT), P2P_CHANNEL)
 		var received_at := OS.get_ticks_msec() if realtime else -1
 		if packet.empty():
-			return
+			break
+		_receive_budget.record(min(packet_size, P2P_PACKET_LIMIT))
 		var peer_id: int = packet.get("remote_steam_id", 0)
 		if packet_size > P2P_PACKET_LIMIT or not _is_lobby_member(peer_id) or _blocked(peer_id):
 			continue
 		var payload: PoolByteArray = packet.get("data", PoolByteArray())
 		var message := _packet_message(peer_id, payload)
 		if not message.empty():
-			_handle_message(peer_id, message, now, received_at)
+			_handle_message(peer_id, message, OS.get_ticks_msec() if realtime else now, received_at)
+	_receive_budget.finish(lobby_id > 0 and steam.getAvailableP2PPacketSize(P2P_CHANNEL) > 0)
 
 
 func _handle_payload(peer_id: int, payload: String, now: int = 0, received_at: int = -1) -> void:
@@ -1029,9 +1077,11 @@ func _handle_message(peer_id: int, message: Dictionary, now: int = 0, received_a
 			if not reply.empty():
 				send_payload(peer_id, reply)
 		return
-	if message.get("type") in [NativeEnemyStream.PACKET, NativeEnemyStream.HIT_PACKET, NativeEnemyStream.FINISH_PACKET]:
+	if message.get("type") in [NativeEnemyStream.PACKET, NativeEnemyStream.HIT_PACKET, NativeEnemyStream.FINISH_PACKET, NativeEnemyStream.REFRESH_PACKET]:
 		if _checkpoint_roster_valid() and peer_id in checkpoints.peers and checkpoints.enemy_stream != null and checkpoints.prepared_wave == checkpoints.enemy_stream.checkpoint:
-			if message.type == NativeEnemyStream.HIT_PACKET:
+			if message.type == NativeEnemyStream.REFRESH_PACKET:
+				checkpoints.enemy_stream.request_refresh(message, now)
+			elif message.type == NativeEnemyStream.HIT_PACKET:
 				checkpoints.enemy_stream.receive_hits(peer_id, message, now)
 			elif message.type == NativeEnemyStream.FINISH_PACKET:
 				checkpoints.enemy_stream.receive_finish(peer_id, message, now)

@@ -1,5 +1,8 @@
 extends Reference
 
+const ReceiveBudget = preload("receive_budget.gd")
+var _receive_budget := ReceiveBudget.new()
+
 const RoomKey = preload("room_key.gd")
 const Manifest = preload("compatibility_manifest.gd")
 const PORT := 27462
@@ -158,11 +161,15 @@ func poll(now: int) -> void:
 		if now >= _pending[link].until:
 			_pending.erase(link)
 			socket.disconnect_peer(link, true)
+	_receive_budget.begin()
 	for _index in range(64):
 		if socket.get_available_packet_count() <= 0 or not error.empty() or incoming.size() >= 64:
 			break
+		if not _receive_budget.allows():
+			break
 		var link := socket.get_packet_peer()
 		var bytes := socket.get_packet()
+		_receive_budget.record(bytes.size())
 		if bytes.size() == 0 or bytes.size() > LIMIT + HEADER:
 			continue
 		if bytes[0] == 68 and bytes.size() > HEADER and (link in _links or (link == 1 and _deadline == 0)):
@@ -171,6 +178,11 @@ func poll(now: int) -> void:
 			var parsed := JSON.parse(bytes.get_string_from_utf8())
 			if parsed.error == OK and parsed.result is Array and not parsed.result.empty():
 				_handshake(link, parsed.result)
+	_receive_budget.finish(socket != null and socket.get_available_packet_count() > 0)
+
+
+func receive_stats() -> Dictionary:
+	return _receive_budget.snapshot()
 
 
 func _handshake(link: int, fields: Array) -> void:
@@ -264,7 +276,7 @@ func _receive(link: int, frame: PoolByteArray) -> void:
 			return
 		player = sender
 	if player != local_id:
-		incoming.append({"sender": player, "data": data})
+		incoming.append({"sender": player, "data": data, "received_at": OS.get_ticks_msec()})
 
 
 # ══════════════════════════════════════════ Signals ══════════════════════════════════════════ #

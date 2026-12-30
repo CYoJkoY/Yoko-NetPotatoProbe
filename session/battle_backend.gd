@@ -12,6 +12,9 @@ const LIMIT := 262144
 const MARKER := 90
 const RESPONSE_MS := 50
 const MIN_BYTES := 320
+const MIN_SAVING_BYTES := 64
+const RETRY_MS := 1000
+const LATENCY_BUDGET_US := 20000
 const LOOPBACK := "127.0.0.1"
 
 var ready := false
@@ -25,6 +28,13 @@ var _token := ""
 var _deadline := 0
 var _original := PoolByteArray()
 var _incoming := PoolByteArray()
+var _submitted_us := 0
+var _discard_pending := false
+var _cooldowns := {}
+var _saved_bytes := 0
+var _superseded := 0
+var _last_ipc_us := 0
+var _max_ipc_us := 0
 
 
 # ══════════════════════════════════════════ Methods ══════════════════════════════════════════ #
@@ -117,10 +127,11 @@ func close() -> void:
 	_original = PoolByteArray()
 	_incoming = PoolByteArray()
 	_deadline = 0
+	_discard_pending = false
 
 
 func _fallback() -> PoolByteArray:
-	var raw := _original
+	var raw := PoolByteArray() if _discard_pending else _original
 	close()
 	failed = true
 	print("NetPotatoProbe: managed battle unavailable; using original packets")
@@ -129,6 +140,9 @@ func _fallback() -> PoolByteArray:
 
 func submit(raw: PoolByteArray) -> bool:
 	if raw.size() < MIN_BYTES:
+		bypassed += 1
+		return false
+	if OS.get_ticks_msec() < _cooldowns.get(_bucket(raw.size()), 0):
 		bypassed += 1
 		return false
 	if not ready or not _original.empty() or raw.empty() or raw.size() > LIMIT:
@@ -141,6 +155,8 @@ func submit(raw: PoolByteArray) -> bool:
 		_fallback()
 		return false
 	_original = raw
+	_submitted_us = OS.get_ticks_usec()
+	_discard_pending = false
 	submitted += 1
 	_deadline = OS.get_ticks_msec() + RESPONSE_MS
 	return true
@@ -149,6 +165,8 @@ func submit(raw: PoolByteArray) -> bool:
 func poll(flush: bool = false) -> PoolByteArray:
 	if failed or _deadline == 0:
 		return PoolByteArray()
+	if flush and ready and not _original.empty():
+		_discard_pending = true
 	if OS.get_ticks_msec() >= _deadline:
 		return _fallback()
 	if _socket == null:
@@ -161,8 +179,6 @@ func poll(flush: bool = false) -> PoolByteArray:
 		return _fallback()
 	var available := _socket.get_available_bytes()
 	if available <= 0:
-		if flush and ready:
-			return _fallback()
 		return PoolByteArray()
 	var limit := _original.size() if ready else 32
 	if _incoming.size() + available > limit:
@@ -182,21 +198,46 @@ func poll(flush: bool = false) -> PoolByteArray:
 			print("NetPotatoProbe: managed battle connected")
 		return PoolByteArray()
 	if _incoming.size() < 4:
-		return _fallback() if flush else PoolByteArray()
+		return PoolByteArray()
 	var size := _incoming[0] | (_incoming[1] << 8) | (_incoming[2] << 16) | (_incoming[3] << 24)
 	if size + 4 > _original.size() or _incoming.size() > size + 4:
 		return _fallback()
 	if _incoming.size() < size + 4:
-		return _fallback() if flush else PoolByteArray()
+		return PoolByteArray()
+	return _complete_response(size)
+
+
+func _complete_response(size: int) -> PoolByteArray:
+	_last_ipc_us = OS.get_ticks_usec() - _submitted_us
+	_max_ipc_us = int(max(_max_ipc_us, _last_ipc_us))
 	var packet := _original
-	if size > 0:
+	var useful := size > 0 and _original.size() - size - 4 >= max(MIN_SAVING_BYTES, int(_original.size() / 10))
+	if not useful or _last_ipc_us > LATENCY_BUDGET_US:
+		_cooldowns[_bucket(_original.size())] = OS.get_ticks_msec() + RETRY_MS
+	if useful:
 		packet = _incoming
 		packet[0] = MARKER
 		packet[1] = _original.size() & 255
 		packet[2] = (_original.size() >> 8) & 255
 		packet[3] = _original.size() >> 16
 		compressed += 1
+		if not _discard_pending:
+			_saved_bytes += _original.size() - packet.size()
+	if _discard_pending:
+		packet = PoolByteArray()
+		_superseded += 1
+	_discard_pending = false
 	_original = PoolByteArray()
 	_incoming = PoolByteArray()
 	_deadline = 0
 	return packet
+
+
+func _bucket(size: int) -> int:
+	return 0 if size <= 1024 else (1 if size <= 16384 else 2)
+
+
+func stats() -> Dictionary:
+	return {"ready": ready, "failed": failed, "submitted": submitted, "compressed": compressed,
+		"bypassed": bypassed, "superseded": _superseded, "saved_bytes": _saved_bytes,
+		"last_ipc_us": _last_ipc_us, "max_ipc_us": _max_ipc_us}

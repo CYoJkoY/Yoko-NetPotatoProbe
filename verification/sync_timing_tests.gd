@@ -53,7 +53,7 @@ func run_tests() -> void:
 	get_root().add_child(scene)
 	set_current_scene(scene)
 	yield(self, "idle_frame")
-	if not test_deltas() or not test_pacing() or not test_playback_gap():
+	if not test_deltas() or not test_baseline_request() or not test_pacing() or not test_playback_gap():
 		return
 	if not test_route_quality() or not test_asymmetric_probe() or not test_contacts() or not test_full_roster() or not test_player_timeline() or not test_jitter_correction() or not test_cadence():
 		quit(1)
@@ -110,6 +110,46 @@ func test_deltas() -> bool:
 			assert(entity.position == Vector2(row[2], row[3]) and entity.health == row[4])
 	assert(wire < full * 0.75 and guest.sequence == 21)
 	print("NetPotatoProbe: PASS native 21 frames, 128 enemies full=", full, " delta=", wire, " loss, stale, refresh and rebirth")
+	return true
+
+
+func test_baseline_request() -> bool:
+	var guest := make_receiver()
+	guest.scenes = ["alien"]
+	var source := EnemyStream.new()
+	var spawner := Spawner.new()
+	source._source = weakref(spawner)
+	source.checkpoint = guest.checkpoint
+	source._epoch = "refresh".sha256_text()
+	var frame := {"type": EnemyStream.PACKET, "checkpoint": guest.checkpoint, "catalog": guest._catalog,
+		"epoch": source._epoch, "sequence": 1, "after_event": 0, "host_ms": 51000,
+		"remaining_ms": 10000, "halfway": false, "rows": [[1, 0, 10, 20, 10, 30, 0, 2]],
+		"bullets": [], "contacts": [], "drop_count": 0, "drops": [], "consumable_count": 0, "consumables": []}
+	source.wire_frame(frame)
+	frame.sequence = 2
+	frame.host_ms = 51100
+	var delta := source.wire_frame(frame)
+	assert(delta.has("anchor") and not guest.receive(HOST, delta, 1100))
+	var request: Dictionary = guest.take_refresh(1100)
+	assert(not request.empty() and guest.take_refresh(1101).empty())
+	var wrong := request.duplicate(true)
+	wrong.after_event = 99
+	assert(not source.request_refresh(wrong, 1100))
+	wrong = request.duplicate(true)
+	wrong.epoch = "other".sha256_text()
+	assert(not source.request_refresh(wrong, 1100))
+	assert(source.request_refresh(request, 1100) and not source.request_refresh(request, 1101))
+	frame.sequence = 3
+	frame.host_ms = 51200
+	var full := source.wire_frame(frame)
+	assert(not full.has("anchor") and guest.receive(HOST, full, 1200))
+	assert(guest.enemies.size() == 1 and guest.take_refresh(2000).empty())
+	assert(guest.refresh_requests == 1 and source.refresh_responses == 1)
+	guest.close()
+	assert(guest.take_refresh(3000).empty())
+	source.close()
+	spawner.free()
+	print("NetPotatoProbe: PASS lost baseline request, throttled full refresh and event/epoch guards")
 	return true
 
 

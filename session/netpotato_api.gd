@@ -43,6 +43,11 @@ static func session_info() -> Dictionary:
 	return node.netp_session_info() if node != null else {"api_version": VERSION, "state": "offline"}
 
 
+static func network_diagnostics() -> Dictionary:
+	var node := entry()
+	return node.netp_network_diagnostics() if node != null and node.has_method("netp_network_diagnostics") else {}
+
+
 static func is_online() -> bool:
 	var node := entry()
 	return node != null and node.netp_is_online()
@@ -73,9 +78,20 @@ static func register_channel(channel: String, schema: int) -> bool:
 	return node != null and node.netp_register_channel(channel, schema)
 
 
-static func bind_state(channel: String, schema: int, source: Object, getter: String, applier = null, setter := "") -> bool:
+static func bind_state(channel: String, schema: int, source: Object, getter: String, applier = null, setter := "", event_driven := false) -> bool:
 	var node := entry()
-	return node != null and node.netp_bind_state(channel, schema, source, getter, applier, setter)
+	if node == null:
+		return false
+	if event_driven and not node.has_method("netp_mark_state_dirty"):
+		return false
+	if node.has_method("netp_mark_state_dirty"):
+		return node.netp_bind_state(channel, schema, source, getter, applier, setter, event_driven)
+	return node.netp_bind_state(channel, schema, source, getter, applier, setter)
+
+
+static func mark_state_dirty(channel: String) -> bool:
+	var node := entry()
+	return node != null and node.has_method("netp_mark_state_dirty") and node.netp_mark_state_dirty(channel)
 
 
 static func unbind_state(channel: String) -> void:
