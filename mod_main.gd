@@ -126,7 +126,7 @@ func netp_room_owner_id() -> int:
 
 func netp_peers() -> Array:
 	var session := _active_session()
-	return session.compatible_peers() if session != null else []
+	return session.compatible_peers().duplicate() if session != null else []
 
 
 func netp_bind_state(channel: String, schema: int, source: Object, getter: String, applier = null, setter := "", event_driven := false) -> bool:

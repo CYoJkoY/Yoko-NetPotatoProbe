@@ -61,6 +61,9 @@ var checking_lobby_id := 0
 var check_deadline := 0
 var invited_by := 0
 var peer_states := {}
+var _compatible_cache := []
+var _compatible_dirty := true
+var compatible_builds := 0
 var initialized := false
 var creating := false
 var cancelling := false
@@ -573,6 +576,7 @@ func _forget_peer(peer_id: int) -> void:
 	var interrupted := is_resuming()
 	recovery = null
 	peer_states.erase(peer_id)
+	_compatible_dirty = true
 	if lan == null:
 		steam.closeP2PChannelWithUser(peer_id, P2P_CHANNEL)
 	if interrupted:
@@ -582,6 +586,7 @@ func _forget_peer(peer_id: int) -> void:
 func _peer_state(peer_id: int) -> Dictionary:
 	if not peer_states.has(peer_id):
 		peer_states[peer_id] = {"challenge": RoomKey.generate(), "next_offer": 0, "local_accepted_remote": false, "remote_accepted_local": false, "probe": LinkProbe.new()}
+		_compatible_dirty = true
 	return peer_states[peer_id]
 
 
@@ -611,13 +616,19 @@ func is_room_owner() -> bool:
 	return lobby_id > 0 and room_owner_id() == local_player_id()
 
 
+## Read-only view of the peers that finished the compatibility handshake.
+## The returned array is shared between callers until a handshake state changes.
 func compatible_peers() -> Array:
-	var result := []
-	for peer_id in peer_states:
-		var state: Dictionary = peer_states[peer_id]
-		if state.local_accepted_remote and state.remote_accepted_local:
-			result.append(peer_id)
-	return result
+	if _compatible_dirty:
+		var result := []
+		for peer_id in peer_states:
+			var state: Dictionary = peer_states[peer_id]
+			if state.local_accepted_remote and state.remote_accepted_local:
+				result.append(peer_id)
+		_compatible_cache = result
+		_compatible_dirty = false
+		compatible_builds += 1
+	return _compatible_cache
 
 
 func start_practice() -> bool:
@@ -971,6 +982,7 @@ func leave_room() -> void:
 	pending_lobby_id = 0
 	invited_by = 0
 	peer_states.clear()
+	_compatible_dirty = true
 	mod_state.reset()
 
 
@@ -1161,6 +1173,7 @@ func _handle_message(peer_id: int, message: Dictionary, now: int = 0, received_a
 			state.remote_challenge = message.challenge
 		state.local_accepted_remote = evaluation.accepted
 		peer_states[peer_id] = state
+		_compatible_dirty = true
 		send_payload(peer_id, CompatibilityHandshake.create_decision(evaluation.accepted, evaluation.reasons, proof))
 		if reconnect or (evaluation.accepted and message.get("request_offer") == true and state.remote_accepted_local):
 			send_payload(peer_id, CompatibilityHandshake.create_offer(local_manifest, state.challenge))
@@ -1176,6 +1189,7 @@ func _handle_message(peer_id: int, message: Dictionary, now: int = 0, received_a
 			return
 		state.remote_accepted_local = decision.accepted
 		peer_states[peer_id] = state
+		_compatible_dirty = true
 		_emit_peer_state(peer_id, decision.reasons)
 		if not decision.accepted:
 			_reject_peer(peer_id)

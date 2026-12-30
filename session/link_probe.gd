@@ -18,6 +18,16 @@ var _skip := 0
 var _recover_after := 0
 var _observed := -1
 var _failures := 0
+var _stats_dirty := true
+var _cost_dirty := true
+var _misses := 0
+var _jitter := -1
+var _pairs := 0
+var _valid := 0
+var _total := 0
+var _cost := -1
+var stats_builds := 0
+var cost_builds := 0
 
 
 func observe_route(current: String) -> void:
@@ -31,6 +41,8 @@ func observe_route(current: String) -> void:
 	_recover_after = 0
 	_failures = 0
 	_results.clear()
+	_stats_dirty = true
+	_cost_dirty = true
 	last_reply = -1
 	_samples.clear()
 	pending = -1
@@ -48,22 +60,43 @@ func _record(result: int) -> void:
 	_results.append(result)
 	if _results.size() > WINDOW:
 		_results.pop_front()
+	_stats_dirty = true
+	_cost_dirty = true
 
 
-func quality() -> Dictionary:
+func _refresh_stats() -> void:
+	if not _stats_dirty:
+		return
+	_stats_dirty = false
+	_cost_dirty = true
+	stats_builds += 1
 	var misses := 0
 	var variation := 0
 	var pairs := 0
+	var valid := 0
+	var total := 0
 	var previous := -1
 	for result in _results:
 		if result < 0:
 			misses += 1
-		elif previous >= 0:
-			variation += abs(int(result) - previous)
-			pairs += 1
+		else:
+			total += result
+			valid += 1
+			if previous >= 0:
+				variation += abs(int(result) - previous)
+				pairs += 1
 		previous = result
-	return {"switching": _switching, "samples": _results.size(), "misses": misses,
-		"jitter": int(round(float(variation) / pairs)) if pairs > 0 else -1}
+	_misses = misses
+	_pairs = pairs
+	_jitter = int(round(float(variation) / pairs)) if pairs > 0 else -1
+	_valid = valid
+	_total = total
+
+
+func quality() -> Dictionary:
+	_refresh_stats()
+	return {"switching": _switching, "samples": _results.size(), "misses": _misses,
+		"jitter": _jitter}
 
 
 func allow_motion(now: int) -> bool:
@@ -71,12 +104,12 @@ func allow_motion(now: int) -> bool:
 		_slow_down(3, now)
 	elif last_reply > _observed:
 		_observed = last_reply
-		var stats := quality()
-		if stats.misses >= 2 or stats.jitter >= 80:
+		_refresh_stats()
+		if _misses >= 2 or _jitter >= 80:
 			_slow_down(3, now)
-		elif stats.misses > 0 or stats.jitter >= 35:
+		elif _misses > 0 or _jitter >= 35:
 			_slow_down(2, now)
-		elif motion_stride > 1 and now >= _recover_after and stats.jitter >= 0 and stats.jitter < 20:
+		elif motion_stride > 1 and now >= _recover_after and _jitter >= 0 and _jitter < 20:
 			motion_stride -= 1
 			_recover_after = now + INTERVAL_MS * 2
 	if _skip > 0:
@@ -101,16 +134,14 @@ func motion_result(sent: bool, now: int) -> void:
 func route_cost(now: int) -> int:
 	if timeout or last_reply < 0 or now < last_reply or now - last_reply > INTERVAL_MS + 1000:
 		return -1
-	var total := 0
-	var valid := 0
-	for result in _results:
-		if result >= 0:
-			total += result
-			valid += 1
-	if valid < 3:
+	_refresh_stats()
+	if _valid < 3:
 		return -1
-	var stats := quality()
-	return int(round(float(total) / valid)) + int(max(0, stats.jitter)) + int(1000.0 * stats.misses / stats.samples)
+	if _cost_dirty:
+		_cost_dirty = false
+		cost_builds += 1
+		_cost = int(round(float(_total) / _valid)) + int(max(0, _jitter)) + int(1000.0 * _misses / _results.size())
+	return _cost
 
 
 func next_ping(now: int) -> String:
