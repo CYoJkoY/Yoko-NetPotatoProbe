@@ -381,7 +381,7 @@ func update_manifest(manifest: Dictionary) -> bool:
 	return true
 
 
-func room_status() -> Dictionary:
+func room_status(only_peer_id: int = -1) -> Dictionary:
 	var status := {"phase": "idle", "owner": false, "local_id": local_player_id(), "members": []}
 	if cancelling:
 		status.phase = "cancelling"
@@ -401,9 +401,15 @@ func room_status() -> Dictionary:
 		status.phase = "lobby"
 		var owner_id: int = room_owner_id()
 		status.owner = owner_id == status.local_id
+		var peers := []
+		if only_peer_id < 0:
+			peers = peer_states.keys()
+			peers.sort()
+		elif only_peer_id != status.local_id and peer_states.has(only_peer_id):
+			peers.append(only_peer_id)
+		else:
+			return status
 		var accepted := compatible_peers()
-		var peers: Array = peer_states.keys()
-		peers.sort()
 		for peer_id in peers:
 			var route_state := {"route": "lan", "source": "private LAN", "active": true, "proven": true} if lan != null and peer_id in accepted else (RouteObservation.read(steam, peer_id) if peer_id in accepted else {"route": "unknown", "source": "unverified", "active": false, "proven": false})
 			var probe: Reference = peer_states[peer_id].probe

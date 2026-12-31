@@ -2,7 +2,9 @@
 
 An experimental Brotato online-co-op research Mod. It provides a **private Steam lobby**, one independent game client per player, compatibility checks, a host-authoritative practice wave, host and room-owner handover experiments, and local checkpoint recovery. It does not require a public room browser or a self-hosted cloud game server.
 
-The lobby uses Brotato's native fonts and buttons, dark black-bordered cards and simple section separators. It opens as a full-window room page and follows every viewport resize. Empty-room hints span the full body width; player cards use as many as four columns when the available width allows, then reduce columns automatically so Chinese labels and latency readings remain readable. The header and close button stay outside the scrolling body. Copying and revoking a private invitation remain equal-width actions on the same row.
+The room opens in a large rounded panel with a margin on every side. **Collapse** keeps the room connected. Click anywhere on the top-right signal and ping button to expand the same panel, or select **Online Co-op** again. The button shows only your round-trip time to the current host, **本机** if you are hosting, or **-- ms** without a reading. Use **Leave Room** to disconnect. Changing scenes outside the online flow can still end the session.
+
+After defeat, move with the usual controls to explore as a ghost. **Q / E** cycle through living teammates; **F** switches between following and free movement. Losing a target returns you to free movement. Your camera follows one subject and does not zoom out to fit the team. Ghosts cannot attack, collect drops or attract enemies. Practice uses potato icons. The native development battle copies your visible character sprites locally; other clients display a tinted potato at the ghost position, not your custom outfit.
 
 [Download the release](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/releases/latest) · [Build history](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/actions/workflows/release.yml) · [Report a problem](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/issues)
 
@@ -191,7 +193,7 @@ The open-source [BrotatoOnline](https://github.com/xx666zz/BrotatoOnline) is a s
 
 With NetPotatoProbe enabled in Mod Loader, launch Brotato with your normal launch options. Select **Online Co-op** just below **Start** with the mouse or the menu's usual confirm action. The Mod collects and hashes its compatibility manifest once during startup; opening the private lobby reuses that cached result instead of starting another scan. The button does not create a room. Steam networking selects the private Steam path; without Steam, the panel can use private LAN when ENet is available. No function key is reserved.
 
-The lobby keeps Brotato's native typography, warm accent colors and button treatment, with a left-aligned title and clearly labeled room, team, invite and action sections. It fills the current window rather than appearing as a small centered popup. The local player is shown as the highlighted seat and remote players use a responsive seat grid with route and latency readings, so the room reads as a shared waiting room instead of a flat status list. Its content scrolls inside the window on shorter displays so the seven-player list, practice area and controls remain reachable without expanding beyond the screen.
+The lobby keeps Brotato's native typography and buttons. The highlighted local seat and responsive teammate grid show route and latency readings. On shorter displays the body scrolls between the fixed header and footer. Copy and invalidate invitation actions share one row.
 
 After the startup manifest is ready, follow [Start a private game](#start-a-private-game). Joining still checks the cached game, protocol and Mod compatibility data against the room. The isolated test below is for developers only.
 
@@ -249,7 +251,7 @@ Keep both the ZIP and its extracted folder. Steam runs the external startup scri
 
 In **Steam → Library → Brotato → Properties → General → Launch Options**, save your current options, temporarily replace them with the printed line, then start Brotato through Steam. The lobby opens directly. No room is created until you ask for one.
 
-This isolated launch disables other mods. It tests the packaged mod and the game's Steam callbacks, not Workshop discovery or your usual mod list. Closing the panel leaves the room and ends this test. **Restore your previous launch options when finished.**
+This isolated launch disables other mods. It tests the packaged mod and the game's Steam callbacks, not Workshop discovery or your usual mod list. Choose **Leave Room** to end the test; collapsing the panel keeps it running. **Restore your previous launch options when finished.**
 
 ### 3. Invite a player
 

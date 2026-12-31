@@ -16,6 +16,7 @@ class CheckpointState:
 class Lobby:
 	extends Node
 	var initialized := true
+	var lobby_id := 700
 	var live: Reference
 	var checkpoints: Reference
 	var owner_id := 2
@@ -23,7 +24,7 @@ class Lobby:
 		{"id": 2, "ready": true, "timeout": false, "rtt_ms": 50},
 		{"id": 3, "ready": true, "timeout": false, "rtt_ms": 101, "route": "relay"}]}
 
-	func room_status() -> Dictionary:
+	func room_status(_only_peer_id: int = -1) -> Dictionary:
 		return status
 
 	func room_owner_id() -> int:

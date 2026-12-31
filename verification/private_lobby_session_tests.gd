@@ -34,6 +34,7 @@ class FakeSteam:
 	var sent_packets := []
 	var reject_packets := false
 	var connection := {}
+	var route_queries := []
 	var relationship := 0
 	var requested_room := 0
 	var request_ok := true
@@ -103,7 +104,8 @@ class FakeSteam:
 	func getAvailableP2PPacketSize(_channel: int) -> int:
 		return 0 if incoming.empty() else incoming[0].data.size()
 
-	func getP2PSessionState(_peer_id: int) -> Dictionary:
+	func getP2PSessionState(peer_id: int) -> Dictionary:
+		route_queries.append(peer_id)
 		return connection
 
 	func readP2PPacket(_packet_size: int, _channel: int) -> Dictionary:

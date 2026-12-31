@@ -263,7 +263,12 @@ func netp_mount_online_button(menu: Control, anchor: BaseButton) -> Button:
 
 
 func netp_open_lobby(scene: Node) -> PopupPanel:
-	if scene.has_node("NetPotatoLobby") or not is_instance_valid(_lobby_session) or not _lobby_session.initialized:
+	var existing := scene.get_node_or_null("NetPotatoLobby")
+	if existing != null:
+		if not existing.is_queued_for_deletion() and existing.has_method("restore_room"):
+			existing.restore_room()
+		return null
+	if not is_instance_valid(_lobby_session) or not _lobby_session.initialized:
 		return null
 	var panel := LobbyPanel.instance() as PopupPanel
 	scene.add_child(panel)

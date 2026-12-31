@@ -2,6 +2,7 @@ extends Node
 
 const Adapter = preload("solo_run_adapter.gd")
 const PlayerStream = preload("native_player_stream.gd")
+const GhostView = preload("../ui/ghost_view.gd")
 const RemotePlayers = preload("../ui/remote_players.gd")
 const RemoteTarget = preload("../ui/remote_target.gd")
 const EnemyTargets = preload("native_enemy_targets.gd")
@@ -62,6 +63,7 @@ func _ready() -> void:
 	overlay.layer = 20
 	add_child(overlay)
 	var latency := LatencyIndicator.new()
+	latency.compact = true
 	latency.name = "HostLatency"
 	latency.theme = load("res://resources/themes/base_theme.tres")
 	latency.anchor_left = 1.0
@@ -237,17 +239,26 @@ func netp_isolate_defeat() -> void:
 		arena.queue_free()
 		return
 	var player: Node = arena._players[0]
+	arena._camera.targets = [player]
 	if _stream.host != _session.local_player_id():
 		for weapon in player.current_weapons:
 			weapon._range.collision_mask |= RemoteTarget.TARGET_LAYER
 	player.disconnect("died", arena, "_on_player_died")
-	player.connect("died", self, "netp_on_player_died", [], CONNECT_ONESHOT)
+	player.connect("died", self, "netp_on_player_died")
 
 
 func netp_on_player_died(player: Node2D, _args) -> void:
 	get_parent()._players_ui[0].player_life_bar.hide()
 	if _targets != null:
 		_targets.netp_local_defeated(player)
+	if _valid_combat() and _exchange.player_stream != null and not has_node("GhostView"):
+		var ghost := GhostView.new()
+		ghost.name = "GhostView"
+		add_child(ghost)
+		ghost.connect("revived", get_parent()._players_ui[0].player_life_bar, "show")
+		if _targets != null:
+			ghost.connect("revived", _targets, "netp_local_revived")
+		ghost.start(player, _exchange.player_stream, get_parent()._camera, $NetPotatoLatencyHUD)
 
 
 func netp_on_halfway() -> void:

@@ -190,6 +190,11 @@ func run_tests() -> void:
 	moved.sample_ms += 100
 	moved.alive = false
 	assert(players.receive(HOST, moved, OS.get_ticks_msec()) and players.poses.empty())
+	assert(players.ghosts.has(HOST) and not players.ghosts[HOST].has("circle"))
+	yield(self, "idle_frame")
+	assert(player_view.get_child_count() == 1 and player_view.get_child(0).modulate == player_view.Spectator.TINT)
+	players.prune(OS.get_ticks_msec() + PlayerStream.TIMEOUT_MS)
+	assert(players.ghosts.empty())
 	yield(create_timer(2.5), "timeout")
 	assert(arena._entity_spawner.enemies.empty() and arena._entity_spawner.queue_to_spawn.empty())
 	assert(arena._entity_spawner.active_births == 0 and arena._players.size() == 1)
@@ -376,9 +381,28 @@ func test_native_targets(arena: Node, stream: Reference, checkpoint: String) -> 
 	packet.sequence = 2
 	assert(stream.receive(GUEST, packet, 2000))
 	assert(not target.dead and enemy.current_target == target)
+	assert(arena._camera.targets == [player])
 	player.die()
 	assert(player.dead and enemy.current_target == target and not arena.is_queued_for_deletion())
+	var ghost := arena.find_node("GhostView", true, false)
+	assert(ghost != null and arena._camera.targets == [ghost] and ghost._body.get_child_count() > 0)
+	var matched := false
+	for sprite in ghost._body.get_children():
+		assert(sprite is Sprite and sprite.get_child_count() == 0 and sprite.get_script() == null)
+		if sprite.texture == player.get_node("Animation/Sprite").texture:
+			matched = true
+	assert(matched)
+	assert(ghost.view.select(KEY_E, stream.poses.keys()) and ghost.view.target == GUEST)
+	ghost.advance(0.0)
+	assert(ghost.global_position == position and player.dead)
+	var dead_pose: Dictionary = stream.sample(OS.get_ticks_msec() + 1000)
+	assert(not dead_pose.alive and not dead_pose.has("hurt"))
+	assert(Vector2(dead_pose.x, dead_pose.y) == ghost._body.global_position.round())
 	stream.prune(2000 + PlayerStream.TIMEOUT_MS)
+	ghost.advance(0.0)
+	assert(ghost.view.target == null and arena._camera.targets == [ghost])
+	ghost.view.move(Vector2.ONE, 100, arena._camera._max_bounds)
+	assert(ghost.view.position == arena._camera._max_bounds.end and player.dead)
 	assert(target.dead and enemy.current_target != target and enemy.current_target.global_position == player.global_position)
 	var replacement = spawner.spawn_entity(load(enemy.filename), spawner.SpawnEntityArgs.new(position, 1))
 	assert(is_instance_valid(replacement.current_target) and replacement.current_target == enemy.current_target)
@@ -386,6 +410,11 @@ func test_native_targets(arena: Node, stream: Reference, checkpoint: String) -> 
 	assert(stream.receive(GUEST, packet, 4000))
 	assert(enemy.current_target == target and replacement.current_target == target)
 	assert(arena._players.size() == 1 and arena._players_ui.size() == 1 and enemy.players_ref.size() == 1)
+	player.dead = false
+	ghost.advance(0.0)
+	assert(ghost.is_queued_for_deletion() and arena._camera.targets == [player] and stream.ghost_source == null)
+	assert(arena._players_ui[0].player_life_bar.visible and spawner.targetable_pets.size() == 1)
+	print("NetPotatoProbe: PASS native ghost appearance, harmless pose, target loss and simulated revival")
 	print("NetPotatoProbe: PASS native host death, expired guest, spawn and reacquisition; simulated transport")
 
 

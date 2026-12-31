@@ -7,6 +7,7 @@ const PENDING := 4
 
 var session: Node
 var target := ""
+var compact := false
 var state := PENDING
 var _refresh_at := 0
 var _icon: TextureRect
@@ -85,7 +86,7 @@ func set_reading(rtt_ms: int, timed_out: bool = false, ready: bool = true, local
 		state = PENDING
 	_icon.texture = _textures[state]
 	_target.text = target
-	_target.visible = not target.empty()
+	_target.visible = not compact and not target.empty()
 	_value.text = "本机" if local_host else ("-- ms" if timed_out or not ready or rtt_ms < 0 else "%d ms" % rtt_ms)
 	_value.add_color_override("font_color", COLORS[state])
 	hint_tooltip = "本机是当前主机，无网络往返" if local_host else ("主机响应超时" if timed_out else ("等待有效往返测量" if state == PENDING else "往返延迟：%d 毫秒" % rtt_ms))
@@ -105,6 +106,7 @@ func set_quality(quality: Dictionary) -> void:
 func bind_session(lobby: Node) -> void:
 	session = lobby
 	target = "主机"
+	_refresh_at = OS.get_ticks_msec() + 250
 	refresh_host()
 
 
@@ -112,17 +114,19 @@ func refresh_host() -> void:
 	if not is_instance_valid(session) or not session.initialized:
 		hide()
 		return
-	var status: Dictionary = session.room_status()
-	visible = status.phase == "lobby"
-	if not visible:
-		set_reading(-1)
-		return
-	var host: int = session.room_owner_id()
+	var host := 0
 	target = "主机"
 	if session.live != null:
 		host = int(session.live.host)
 	elif session.checkpoints != null and session.checkpoints.enemy_stream != null:
 		host = session.checkpoints.enemy_stream.host
+	elif session.lobby_id > 0:
+		host = session.room_owner_id()
+	var status: Dictionary = session.room_status(host)
+	visible = status.phase == "lobby"
+	if not visible:
+		set_reading(-1)
+		return
 	if host == status.local_id:
 		set_reading(-1, false, true, true)
 		return

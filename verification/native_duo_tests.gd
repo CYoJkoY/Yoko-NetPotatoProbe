@@ -274,6 +274,7 @@ func run_tests() -> void:
 			assert(not player.dead and player.current_stats.health == initial_health and spawner.enemies.size() == 1)
 			if death_seen:
 				assert(not session.checkpoints.player_stream.poses.has(peer_id))
+				assert(session.checkpoints.player_stream.ghosts.has(peer_id))
 				assert(enemy.current_target == player and enemy.global_position.x > player.global_position.x + 230)
 				assert(channel.put_packet("death observed".to_utf8()) == OK)
 		else:
@@ -292,6 +293,8 @@ func run_tests() -> void:
 					assert(not arena._players_ui[0].player_life_bar.visible)
 			if death_seen:
 				assert(first_contact >= 0 and contact_count >= 2 and player.dead and session.checkpoints.player_stream.poses.has(peer_id))
+				var ghost := arena.find_node("GhostView", true, false)
+				assert(ghost != null and arena._camera.targets == [ghost])
 		if not death_seen:
 			session._poll_enemies(OS.get_ticks_msec())
 			yield(self, "idle_frame")
@@ -430,7 +433,7 @@ func finish_duo(session: Node, peer_id: int, previous: Node, progress: Node, run
 		yield(self, "idle_frame")
 		yield(self, "idle_frame")
 		assert(panel.visible and not panel.native_pending and session.lobby_id == 700)
-		panel.hide()
+		panel.leave_and_close()
 		yield(self, "idle_frame")
 		assert(not is_instance_valid(panel) and session.lobby_id == 0)
 		print("NetPotatoProbe: PASS native lobby resume, return and explicit leave")
