@@ -1,5 +1,11 @@
 # Testing and cross-device readiness
 
+## v0.4.59 — Steam seats and moderation
+
+- `private_lobby_session_tests.gd` uses a fake Steam binding to test friend dialog dispatch, disabled overlay, owner changes, self/guest restrictions, stale seat selection, cached avatars, account separation, persisted removal and re-entry rules. A room kick survives unblocking until the room changes.
+- `lobby_ui_tests.gd` requires the Mod Loader. Check the opening beam, eight cards, long names, seat block and list unblock clicks, collapse, restoration and shutdown. Layout checks use 800×600, 1024×720, 1280×900 and 1920×1080.
+- On two real Steam accounts, check overlay availability, profile delivery and joining with a privately shared code. Block the guest, start another lobby with the same owner and confirm the guest cannot complete admission. Unblock, start a fresh room and retry. Repeat on another owner account on the same PC. These platform checks are not covered by the simulated tests.
+
 ## v0.4.36 contract
 
 Only replaceable native enemy/bullet motion uses binary v1. It contains a metadata header, up to 512 enemy rows and 512 bullet rows, bounded signed coordinates and an explicit version marker. Each motion frame still depends on its last reliable event and reliable enemy identity baseline. Binary decoding does not bypass those checks. JSON remains the path for reliable events and control messages. Tests exercise mixed row types, coordinate boundaries, every truncation point, unknown versions, trailing bytes, malformed values and wrong room prefixes.

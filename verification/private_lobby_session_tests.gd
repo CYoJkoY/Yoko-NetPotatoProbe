@@ -16,6 +16,11 @@ class FakeSteam:
 	signal lobby_data_update
 	signal p2p_session_request
 	signal p2p_session_connect_fail
+	signal avatar_loaded
+
+	var invite_window := 0
+	var overlay_enabled := true
+	var avatar_requests := []
 
 	var local_id := 100
 	var online := true
@@ -39,6 +44,23 @@ class FakeSteam:
 	var requested_room := 0
 	var request_ok := true
 	var failed_key := ""
+
+	func activateGameOverlayInviteDialog(room_id: int) -> void:
+		invite_window = room_id
+
+	func isOverlayEnabled() -> bool:
+		return overlay_enabled
+
+	func getPersonaName() -> String:
+		return "Local player"
+
+	func getFriendPersonaName(peer_id: int) -> String:
+		return "A very long Steam player name to check layout clipping %s" % peer_id
+
+	func getPlayerAvatar(_size: int, peer_id: int) -> void:
+		avatar_requests.append(peer_id)
+		var event := "avatar_loaded"
+		emit_signal(event, peer_id, 1, PoolByteArray([255, 180, 60, 255]))
 
 	func deliver_lobby_update(room_id: int, success := 1, member_id := 0) -> void:
 		var event := "lobby_data_update"
@@ -151,6 +173,7 @@ func _initialize() -> void:
 	netp_test_preflight()
 	netp_test_cancel_in_flight()
 	netp_test_lobby_panel()
+	netp_test_steam_blocks()
 	netp_test_multiclient_exchange()
 	netp_test_owner_returns_after_revalidation()
 	netp_test_probe_exchange()
@@ -532,7 +555,7 @@ func netp_test_lobby_panel() -> void:
 	assert(local.initialize_lan(sample_manifest(), peer_id))
 	panel.bind_session(session, null, local)
 	var layout := panel.get_node("Frame/Body/Layout")
-	assert(not layout.get_node("Key").visible and not layout.get_node("Peer").visible)
+	assert(not layout.has_node("Key") and not layout.has_node("Peer"))
 	layout.get_node("InvitationCode").text = PrivateLobbySession.InvitationCode.local(RoomKey.generate())
 	panel.on_join_invitation_pressed()
 	assert(panel.session == local and local.room_status().phase == "discovering")
@@ -546,19 +569,8 @@ func netp_test_lobby_panel() -> void:
 	panel.refresh()
 	assert(not layout.get_node("Native").visible)
 	assert(layout.get_node("Actions/Create").visible)
-	assert(not layout.get_node("Actions/Remove").visible)
-	for invalid in ["", "1234", "7656119800000000a", str(steam.local_id)]:
-		layout.get_node("Peer").text = invalid
-		panel.on_wait_pressed()
-		assert(session.invited_by == 0)
-	layout.get_node("Peer").text = str(peer_id)
-	panel.on_wait_pressed()
-	assert(session.invited_by == 0 and layout.get_node("Key").secret)
-	layout.get_node("Key").text = RoomKey.generate()
-	panel.on_wait_pressed()
-	assert(layout.get_node("Key").text.empty())
-	assert(session.invited_by == peer_id)
-	session.leave_room()
+	assert(not layout.has_node("Actions/Remove") and not layout.has_node("Actions/Wait"))
+	assert(not session.open_friend_invites())
 	panel.on_create_pressed()
 	assert(steam.created_type == 0 and steam.created_limit == 8)
 	session.on_lobby_created(1, 700)
@@ -603,28 +615,77 @@ func netp_test_lobby_panel() -> void:
 	assert(not layout.has_node("OwnerKey/Reveal"))
 	assert(not layout.has_node("OwnerKey/Value"))
 	panel.on_invite_pressed()
-	assert(steam.invited_peer == peer_id)
+	assert(steam.invite_window == 700)
+	steam.overlay_enabled = false
+	assert(not session.open_friend_invites())
 	session.poll(1)
 	steam.connection = {"connection_active": 1, "using_relay": 1}
 	netp_offer(session, peer_id)
-	assert(not "校验通过" in layout.get_node("Members").get_child(0).get_child(0).text)
+	var seats := layout.get_node("Members")
+	assert(seats.get_child_count() == 8 and seats.get_child(7).peer_id == 0)
+	assert(seats.get_child(0).nickname.text == "Local player" and not seats.get_child(0).controls.visible)
+	assert("校验中" in seats.get_child(1).role.text)
 	session._handle_payload(peer_id, netp_decision(session, peer_id))
-	assert("双向校验通过" in layout.get_node("Members").get_child(0).get_child(0).text)
-	assert("Steam 中继" in layout.get_node("Members").get_child(0).get_child(0).text)
+	assert("Steam 中继" in seats.get_child(1).role.text)
+	assert(seats.get_child(1).portrait.texture != null and seats.get_child(1).controls.visible)
 	steam.connection.using_relay = 0
 	steam.owner_id = peer_id
 	panel.refresh()
-	assert("直连" in layout.get_node("Members").get_child(0).get_child(0).text)
-	assert(not layout.get_node("Actions/Remove").visible)
-	panel.on_remove_pressed()
+	assert("直连" in seats.get_child(0).role.text and seats.get_child(0).peer_id == peer_id)
+	assert(not seats.get_child(0).controls.visible and not seats.get_child(1).controls.visible)
+	assert(not session.open_friend_invites() and not session.block_player(peer_id, "peer"))
+	panel.on_moderate(seats.get_child(0), false)
 	assert(session.compatible_peers() == [peer_id])
 	steam.owner_id = steam.local_id
-	panel.on_remove_pressed()
+	panel.refresh()
+	assert(steam.avatar_requests.size() == 2)
+	assert(seats.get_child(1).kick.is_connected("pressed", panel, "on_moderate"))
+	seats.get_child(1).pressed_peer = peer_id + 1
+	panel.on_moderate(seats.get_child(1), false)
+	assert(session.compatible_peers() == [peer_id])
+	seats.get_child(1).capture_peer()
+	panel.on_moderate(seats.get_child(1), false)
 	assert(session.compatible_peers().empty())
 	panel.free()
 	local.free()
 	session.shutdown()
 	session.free()
+
+
+func netp_test_steam_blocks() -> void:
+	var steam := FakeSteam.new()
+	steam.local_id = 76561198000000001
+	steam.owner_id = steam.local_id
+	var peer_id := steam.local_id + 1
+	steam.members = [steam.local_id, peer_id]
+	steam.lobby_id = 700
+	var session := PrivateLobbySession.new()
+	var folder := "user://netp-block-test-%s-%s" % [OS.get_process_id(), OS.get_ticks_usec()]
+	session.block_list.folder = folder
+	assert(session.initialize(steam, sample_manifest()))
+	session.lobby_id = 700
+	assert(not session.block_player(steam.local_id, "me"))
+	assert(not session.block_player(peer_id + 1, "absent"))
+	assert(session.block_player(peer_id, "guest"))
+	assert(not session.invite_player(peer_id))
+	session.block_list.select_account(peer_id)
+	assert(session.block_list.names.empty())
+	session.block_list.select_account(steam.local_id)
+	assert(session.block_list.names[str(peer_id)] == "guest")
+	steam.metadata.clear()
+	session._refresh_members(100)
+	assert(not session.peer_states.has(peer_id) and steam.metadata[session.BLOCK_PREFIX + str(peer_id)] == "1")
+	assert(session.unblock_player(peer_id) and session._blocked(peer_id))
+	steam.metadata.clear()
+	session.block_list.select_account(steam.local_id)
+	session._refresh_members(200)
+	assert(session.peer_states.has(peer_id) and not session._blocked(peer_id))
+	var directory := Directory.new()
+	assert(directory.remove(session.block_list._path()) == OK)
+	assert(directory.remove(folder) == OK)
+	session.shutdown()
+	session.free()
+	print("NetPotatoProbe: PASS owner enforcement, Steam account isolation and persisted unblock")
 
 
 func netp_test_compatible_peer_completes_both_directions() -> void:

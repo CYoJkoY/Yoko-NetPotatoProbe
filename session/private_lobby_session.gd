@@ -106,6 +106,7 @@ var _retry_links_at := 0
 var link_error := ""
 var mod_state := CompatibilityManifest.ModState.new()
 var _route_preference := "auto"
+var block_list := preload("steam_block_list.gd").new()
 
 
 # azskills-layout
@@ -337,6 +338,7 @@ func initialize(steam_binding: Object, compatibility_manifest: Dictionary) -> bo
 			emit_signal("session_error", "Could not connect Steam signal: %s" % signal_name)
 			_disconnect_steam_signals()
 			return false
+	block_list.select_account(local_player_id())
 	initialized = true
 	return true
 
@@ -561,6 +563,29 @@ func invite_player(peer_id: int) -> bool:
 	return steam.inviteUserToLobby(lobby_id, peer_id)
 
 
+func open_friend_invites() -> bool:
+	if lan != null or not is_room_owner() or not steam.has_method("activateGameOverlayInviteDialog"):
+		return false
+	if steam.has_method("isOverlayEnabled") and not steam.isOverlayEnabled():
+		return false
+	steam.activateGameOverlayInviteDialog(lobby_id)
+	return true
+
+
+func block_player(peer_id: int, nickname: String) -> bool:
+	if lan != null or not is_room_owner() or not _is_lobby_member(peer_id) or peer_id == local_player_id():
+		return false
+	if block_list.account != local_player_id() or not block_list.change(peer_id, true, nickname):
+		return false
+	if not remove_player(peer_id) and peer_states.has(peer_id):
+		_forget_peer(peer_id)
+	return true
+
+
+func unblock_player(peer_id: int) -> bool:
+	return lan == null and block_list.account == local_player_id() and block_list.change(peer_id, false)
+
+
 func remove_player(peer_id: int) -> bool:
 	if not is_room_owner() or not _is_lobby_member(peer_id) or peer_id == local_player_id():
 		return false
@@ -579,6 +604,8 @@ func remove_player(peer_id: int) -> bool:
 func _blocked(peer_id: int) -> bool:
 	if lan != null:
 		return peer_id in lan.blocked
+	if block_list.contains(peer_id) and block_list.account == local_player_id() and is_room_owner():
+		return true
 	return steam.getLobbyData(lobby_id, BLOCK_PREFIX + str(peer_id)) == "1"
 
 
@@ -616,8 +643,16 @@ func _refresh_members(now: int) -> void:
 	for peer_id in peer_states.keys():
 		if not _is_lobby_member(peer_id) or _blocked(peer_id):
 			_forget_peer(peer_id)
+	var enforce_blocks := lan == null and not block_list.names.empty() and block_list.account == local_player_id() and is_room_owner()
 	for peer_id in _room_members():
-		if peer_id <= 0 or peer_id == local_player_id() or _blocked(peer_id):
+		if peer_id <= 0 or peer_id == local_player_id():
+			continue
+		if enforce_blocks and block_list.contains(peer_id):
+			var key := BLOCK_PREFIX + str(peer_id)
+			if steam.getLobbyData(lobby_id, key) != "1":
+				steam.setLobbyData(lobby_id, key, "1")
+			continue
+		if _blocked(peer_id):
 			continue
 		var state := _peer_state(peer_id)
 		if now >= state.next_offer and not (state.remote_accepted_local and state.local_accepted_remote):
