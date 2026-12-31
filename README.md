@@ -2,7 +2,7 @@
 
 An experimental Brotato online-co-op research Mod. It provides a **private Steam lobby**, one independent game client per player, compatibility checks, a host-authoritative practice wave, host and room-owner handover experiments, and local checkpoint recovery. It does not require a public room browser or a self-hosted cloud game server.
 
-The room opens in a large rounded panel with a margin on every side. **Collapse** shrinks the panel into the top-right signal button without disconnecting. Click anywhere on that button or select **Online Co-op** again to expand the same panel. The button shows your round-trip time to the current host, a local-host label if you are hosting, or **-- ms** without a reading. **Leave Room** plays a short TV-style power-off animation before disconnecting. Changing scenes outside the online flow can still end the session.
+The room opens in a large rounded panel with a margin on every side. **Collapse** shrinks the panel into the top-right signal button without disconnecting. Click anywhere on that button or select **Online Co-op** again to expand the same panel. The button shows network round-trip time to the current host: **0 ms** with three green bars for a local host, measured ping for a remote host, or **-- ms** without a reading. **Leave Room** plays a short TV-style power-off animation before disconnecting. Changing scenes outside the online flow can still end the session.
 
 After defeat, move with the usual controls to explore as a ghost. **Q / E** cycle through living teammates; **F** switches between following and free movement. Losing a target returns you to free movement. Your camera follows one subject and does not zoom out to fit the team. Ghosts cannot attack, collect drops or attract enemies. Practice uses potato icons. The native development battle copies your visible character sprites locally; other clients display a tinted potato at the ghost position, not your custom outfit.
 
@@ -218,7 +218,7 @@ The lobby and practice arena show **Host** followed by a three-bar icon and the 
 
 ![Connection signal states: green, yellow, red, crossed and pending](ui/icons/signal_states.png)
 
-The host sees **Local** rather than a fabricated `0 ms`. Changing Steam routes clears the old measurement; changing combat hosts selects the new host's peer probe. Hover over the signal for recent probe counts, timeouts and average RTT variation. RTT includes queueing and game-loop scheduling. A probe timeout is not a measurement of gameplay packet loss.
+`0 ms` on the local host means there is no network hop to the game authority. It does not measure local processing time or ping to Steam. Owning the room does not override a remote combat host's measured RTT. Changing Steam routes clears the old measurement; changing combat hosts selects the new host's peer probe. Hover over a remote signal for recent probe counts, timeouts and average RTT variation. Remote RTT includes queueing and game-loop scheduling. A probe timeout is not a measurement of gameplay packet loss.
 
 The icons share a Magpie-generated source glyph for consistent outlines and geometry. To rebuild the five-state atlas, install Pillow in your development environment and run `python verification/build_signal_icons.py`. This is an artwork build step only; players do not need Python or Pillow.
 

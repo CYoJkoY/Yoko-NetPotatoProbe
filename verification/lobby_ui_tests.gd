@@ -356,7 +356,8 @@ func netp_run_test() -> void:
 		assert(netp_rect_contains(row.get_global_rect(), row.get_child(1).get_global_rect()))
 		assert(row.card_style.border_width_left == row.card_style.border_width_right)
 		assert(row.card_style.border_color == Color.black)
-	assert(panel.get_node("Frame/Body/Layout/HostLatency/Milliseconds").text == "本机")
+	assert(panel.get_node("Frame/Body/Layout/HostLatency/Milliseconds").text == "0 ms")
+	assert(panel.get_node("Frame/Body/Layout/HostLatency").state == 0)
 	assert(panel.get_node("Frame/Body").get_v_scrollbar().max_value > 0)
 	for path in ["HostLatency", "Actions"]:
 		assert(netp_rect_contains(layout.get_global_rect(), panel.get_node("Frame/Body/Layout/" + path).get_global_rect()))
@@ -467,7 +468,8 @@ func netp_run_test() -> void:
 	yield(create_timer(0.22), "timeout")
 	yield(self, "idle_frame")
 	assert(not panel.visible and dock.is_visible_in_tree() and not get_root().gui_has_modal_stack())
-	assert(dock.get_node("Latency/Milliseconds").text == "本机" and not dock.get_node("Latency").get_child(0).visible)
+	assert(dock.get_node("Latency/Milliseconds").text == "0 ms" and not dock.get_node("Latency").get_child(0).visible)
+	assert(dock.get_node("Latency").state == 0)
 	assert(session.lobby_id == 700 and session.live == original_wave)
 	var prior_host: String = original_wave.host
 	steam.route_queries.clear()
@@ -480,6 +482,8 @@ func netp_run_test() -> void:
 	for queried_id in steam.route_queries:
 		assert(queried_id == steam.local_id + 2)
 	original_wave.host = prior_host
+	dock.get_node("Latency").refresh_host()
+	assert(dock.get_node("Latency/Milliseconds").text == "0 ms")
 	print("NetPotatoProbe: PASS collapsed room tracks the current host")
 	yield(netp_click(dock), "completed")
 	yield(self, "idle_frame")

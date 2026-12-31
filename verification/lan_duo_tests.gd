@@ -57,8 +57,9 @@ func start() -> void:
 				session.add_child(indicator)
 				indicator.bind_session(session)
 				var reading: int = session.peer_states[peer].probe.rtt_ms
-				assert(indicator.get_node("Milliseconds").text == ("本机" if host_side else "%d ms" % reading))
-				assert(indicator.state == (Indicator.PENDING if host_side else Indicator.signal_state(reading)))
+				var expected_ms := 0 if host_side else reading
+				assert(indicator.get_node("Milliseconds").text == "%d ms" % expected_ms)
+				assert(indicator.state == Indicator.signal_state(expected_ms))
 				indicator.free()
 				print("NetPotatoProbe: independent LAN ", "host" if host_side else "guest", " running tick=", session.live.frame.tick, " RTT=", session.peer_states[peer].probe.rtt_ms)
 				finished = true
