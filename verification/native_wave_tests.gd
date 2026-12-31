@@ -92,7 +92,7 @@ func run_tests() -> void:
 	var host_indicator = arena.find_node("HostLatency", true, false)
 	assert(host_indicator != null and host_indicator.is_visible_in_tree())
 	assert(host_indicator.theme != null and host_indicator.get_node("Milliseconds").get_font("font") != null)
-	assert(host_indicator.get_node("Milliseconds").text == "本机")
+	assert(host_indicator.state == 0 and host_indicator.get_node("Milliseconds").text == "0 ms")
 	var capture := OS.get_environment("NETPOTATO_NATIVE_CAPTURE")
 	if not capture.empty():
 		yield(self, "idle_frame")
@@ -137,7 +137,7 @@ func run_tests() -> void:
 	assert(arena != null and run.wave_in_progress)
 	var guest_indicator = arena.find_node("HostLatency", true, false)
 	assert(guest_indicator != null and guest_indicator.is_visible_in_tree())
-	assert(guest_indicator.get_node("Milliseconds").text != "本机")
+	assert(guest_indicator.get_node("Milliseconds").text == "-- ms")
 	assert(not arena._wave_manager.is_physics_processing() and not arena._entity_spawner.is_physics_processing())
 	arena._wave_timer.start(0.2)
 	host.steam.deliver_to(guest.steam)

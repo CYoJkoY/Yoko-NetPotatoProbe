@@ -62,19 +62,28 @@ func run_tests() -> void:
 	get_root().add_child(lobby)
 	widget.bind_session(lobby)
 	assert(widget.state == 0 and widget.get_node("Milliseconds").text == "50 ms")
+	lobby.owner_id = 1
+	widget.refresh_host()
+	assert(widget.state == 0 and widget.get_node("Milliseconds").text == "0 ms")
+	assert(widget.get_node("Signal").texture.region.position.x == 0)
+	assert(widget.get_node("Milliseconds").get_color("font_color") == Indicator.COLORS[0])
+	assert("无网络往返" in widget.hint_tooltip)
 	lobby.live = HostState.new()
 	lobby.live.host = "3"
 	widget.refresh_host()
 	assert(widget.state == 2 and widget.get_node("Milliseconds").text == "101 ms")
 	assert(widget.target == "主机 · Steam 中继")
+	assert(not "无网络往返" in widget.hint_tooltip)
+	lobby.owner_id = 2
 	lobby.live.host = "1"
 	widget.refresh_host()
-	assert(widget.state == 4 and widget.get_node("Milliseconds").text == "本机")
+	assert(widget.state == 0 and widget.get_node("Milliseconds").text == "0 ms")
 	assert(widget.target == "主机")
 	lobby.live.host = "999"
 	widget.refresh_host()
 	assert(widget.state == 3 and widget.get_node("Milliseconds").text == "-- ms")
 	lobby.live = null
+	lobby.owner_id = 1
 	lobby.checkpoints = CheckpointState.new()
 	lobby.checkpoints.enemy_stream = HostState.new()
 	lobby.checkpoints.enemy_stream.host = 3
@@ -87,6 +96,11 @@ func run_tests() -> void:
 	lobby.status.members[1].rtt_ms = -1
 	widget.refresh_host()
 	assert(widget.state == 4 and widget.get_node("Milliseconds").text == "-- ms")
+	lobby.checkpoints = null
+	lobby.owner_id = 0
+	lobby.status.local_id = 0
+	widget.refresh_host()
+	assert(widget.state == 3 and widget.get_node("Milliseconds").text == "-- ms")
 	lobby.status.phase = "idle"
 	widget.refresh_host()
 	assert(not widget.visible)

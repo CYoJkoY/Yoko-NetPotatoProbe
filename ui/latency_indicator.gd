@@ -80,16 +80,14 @@ static func signal_state(rtt_ms: int, timed_out: bool = false) -> int:
 	return 3
 
 
-func set_reading(rtt_ms: int, timed_out: bool = false, ready: bool = true, local_host: bool = false) -> void:
+func set_reading(rtt_ms: int, timed_out: bool = false, ready: bool = true) -> void:
 	state = signal_state(rtt_ms if ready else -1, timed_out)
-	if local_host:
-		state = PENDING
 	_icon.texture = _textures[state]
 	_target.text = target
 	_target.visible = not compact and not target.empty()
-	_value.text = "本机" if local_host else ("-- ms" if timed_out or not ready or rtt_ms < 0 else "%d ms" % rtt_ms)
+	_value.text = "-- ms" if timed_out or not ready or rtt_ms < 0 else "%d ms" % rtt_ms
 	_value.add_color_override("font_color", COLORS[state])
-	hint_tooltip = "本机是当前主机，无网络往返" if local_host else ("主机响应超时" if timed_out else ("等待有效往返测量" if state == PENDING else "往返延迟：%d 毫秒" % rtt_ms))
+	hint_tooltip = "主机响应超时" if timed_out else ("等待有效往返测量" if state == PENDING else "往返延迟：%d 毫秒" % rtt_ms)
 
 
 func set_quality(quality: Dictionary) -> void:
@@ -127,8 +125,12 @@ func refresh_host() -> void:
 	if not visible:
 		set_reading(-1)
 		return
+	if host <= 0:
+		set_reading(-1, true)
+		return
 	if host == status.local_id:
-		set_reading(-1, false, true, true)
+		set_reading(0)
+		hint_tooltip = "当前主机在本机运行，无网络往返。0 ms 不包含本地处理耗时。"
 		return
 	for member in status.members:
 		if member.id == host:

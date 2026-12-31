@@ -57,6 +57,11 @@ Require every expected PASS marker and no `SCRIPT ERROR`/failed assertion. Stati
 
 ## Lobby layout
 
+### Version 0.4.55 local coverage
+
+- `latency_indicator_tests.gd` checks full green bars and `0 ms` for the local host, a remote combat host while the local player owns the lobby, and unknown, pending and timed-out endpoints. Unknown identities must never be treated as a local host.
+- `lobby_ui_tests.gd` checks the expanded panel and the collapsed badge across simulated host changes. `native_wave_tests.gd` checks the battle HUD. The LAN duo test compares the guest display against its probe, not a hard-coded delay.
+
 ### Version 0.4.54 local coverage
 
 - `lobby_ui_tests.gd` checks that hover, press and focus do not extend the signal button outline. It observes the panel shrinking toward the button without disconnecting, then restores the same panel and verifies that the power-off beam is centered and shrinks before the room disconnects. A second action during either transition must not interrupt it.
