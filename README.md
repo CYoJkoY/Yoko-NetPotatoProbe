@@ -15,7 +15,7 @@ After defeat, move with the usual controls to explore as a ghost. **Q / E** cycl
 3. **Guest:** Copy the entire code, open **Online Co-op** and select **Join from clipboard**. The code selects the transport. You can also paste into the invitation field. Do not enter a separate IP address, room number or Steam ID.
 4. **Host:** Wait for mutual verification and a latency reading, then select **Start Practice**. For an unfinished session, see [recovery](#resume-after-everyone-exits).
 
-Steam handles Internet routing, including direct or relay connections where available. The Mod never lists public rooms, runs its own Internet discovery service or forwards ports. A Steam code requests entry into a private lobby; Steam can still require a platform invitation. The owner can invite the guest's SteamID64 and the guest can retry the code. Non-friend admission still needs a two-PC test.
+Steam handles Internet routing, including direct or relay connections where available. The Mod never lists public rooms or forwards ports. **Invite Steam friends** opens the Steam overlay for the current private lobby when supported. Send the private code separately: the Steam invitation does not contain the Mod's room key. Guests join using the code, without typing a Steam ID. Steam can still require a platform invitation; non-friend admission needs a two-PC test.
 
 Online co-op remains experimental. The Steam path currently opens a private lobby and a short practice arena. It does not yet provide the complete Brotato character-selection flow, every vanilla shop path, or a real Steam validation of all eight seats. The lobby controls are currently in Chinese; the instructions below identify them by position and purpose.
 
@@ -211,7 +211,9 @@ The open-source [BrotatoOnline](https://github.com/xx666zz/BrotatoOnline) is a s
 
 With NetPotatoProbe enabled in Mod Loader, launch Brotato with your normal launch options. Select **Online Co-op** just below **Start** with the mouse or the menu's usual confirm action. The Mod collects and hashes its compatibility manifest once during startup; opening the private lobby reuses that cached result instead of starting another scan. The button does not create a room. Steam networking selects the private Steam path; without Steam, the panel can use private LAN when ENet is available. No function key is reserved.
 
-The lobby keeps Brotato's native typography and buttons. The highlighted local seat and responsive teammate grid show route and latency readings. On shorter displays the body scrolls between the fixed header and footer. Copy and invalidate invitation actions share one row.
+The lobby opens from a central beam. Restoring it from the top-right latency button reuses the same panel and connection. Eight seats wrap into rows, with the room owner first and your own seat marked separately. Steam portraits and names appear when available; otherwise the seat uses the player ID. Remote latency is measured from this client, not a third party. The local seat has no network round trip. Hover over a remote reading for route details.
+
+Only the owner sees **Kick** on other players' seats. In Steam rooms **Block** also saves the player's Steam ID and display name under `user://Yoko-NetPotatoProbe/blocked-<account>.json`. This is a local, per-account Mod setting, not a Steam block or cloud sync. It applies while you own a Steam room, including after taking over. The **Block list** lets you remove an entry for future rooms. Unblocking does not undo an existing room kick. Standalone LAN identities are not Steam accounts and support room kicks only.
 
 After the startup manifest is ready, follow [Start a private game](#start-a-private-game). Joining still checks the cached game, protocol and Mod compatibility data against the room. The isolated test below is for developers only.
 
@@ -289,7 +291,7 @@ After everyone passes verification, the owner can use the next two buttons after
 
 - Find your character by the green ring. Use your usual movement controls or a stick. Shooting is automatic. A downed player can watch until the timer expires or everyone falls.
 - Open room management to invite a returning player or remove a member. This stops your own input without pausing other players. Select the same control again to return to the arena.
-- The starting roster is locked. New players cannot fill empty seats mid-wave. To remove someone, enter their SteamID64 and select **Remove**. The mod prevents re-entry to that room on cooperating clients; this is not a platform ban.
+- The starting roster is locked. New players cannot fill empty seats mid-wave. Select **Kick** on the player's seat to prevent re-entry to that room on cooperating clients; this is not a platform ban.
 - Each room supports one practice session. Create a new room for another attempt.
 
 ## When a player disconnects

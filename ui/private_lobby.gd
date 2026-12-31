@@ -4,6 +4,7 @@ const LatencyIndicator = preload("latency_indicator.gd")
 const MemberRow = preload("member_row.gd")
 const InvitationCode = preload("../session/invitation_code.gd")
 const MEMBER_FONT = preload("res://resources/fonts/actual/base/font_26.tres")
+var profiles := preload("steam_profiles.gd").new()
 const DOCK_SCALE := 0.08
 const COLLAPSE_TIME := 0.23
 const POWER_OFF_TIME := 0.32
@@ -85,6 +86,9 @@ func _exit_tree() -> void:
 func bind_session(lobby: Node, manifest_scan: Reference = null, lan_lobby: Node = null, owner: Node = null, manifest_error := "") -> void:
 	session = lobby
 	sessions = [lobby]
+	if lobby.lan == null:
+		profiles.bind(lobby.steam)
+		profiles.connect("avatar_ready", self, "on_avatar_ready", [], CONNECT_DEFERRED)
 	var mode := $Frame/Body/Layout/Mode
 	mode.clear()
 	mode.add_item("LAN · 私人局域网" if lobby.lan != null else "Steam · 私人邀请")
@@ -138,12 +142,11 @@ func refresh() -> void:
 	layout.get_node("RoomSection").visible = not in_arena
 	layout.get_node("PlayersSection").visible = not in_arena
 	layout.get_node("InviteSection").visible = not in_arena and (idle or state.owner)
-	layout.get_node("RoomActionsSection").visible = not in_arena and (idle or state.owner or active_wave != null)
+	layout.get_node("RoomActionsSection").visible = not in_arena and (idle or state.owner or active_wave != null or session.lan == null)
 	for section in ["Room", "Players", "Invite", "RoomActions"]:
 		layout.get_node(section + "Divider").visible = layout.get_node(section + "Section").visible
-	layout.get_node("Members").visible = not in_arena
+	layout.get_node("Members").visible = not in_arena and state.phase == "lobby"
 	layout.get_node("MemberNotice").visible = not in_arena and not layout.get_node("MemberNotice").text.empty()
-	layout.get_node("LocalSeat").visible = not in_arena and state.phase == "lobby"
 	layout.get_node("Notice").visible = not in_arena and not layout.get_node("Notice").text.empty()
 	layout.get_node("Actions/Practice").visible = active_wave != null or (state.owner and not state.members.empty())
 	layout.get_node("Actions/Practice").disabled = session.is_resuming()
@@ -155,21 +158,14 @@ func refresh() -> void:
 	var identity_text: String = ("LAN · 本机身份 %s" % state.local_id) if session.lan != null else ("Steam · 我的 SteamID64 %s" % state.local_id)
 	layout.get_node("Identity").text = identity_text
 	layout.get_node("Actions/Create").visible = idle
-	layout.get_node("Actions/Wait").visible = false
 	layout.get_node("Actions/JoinInvitation").visible = idle
 	layout.get_node("Actions/JoinInvitation").text = "从剪贴板加入" if layout.get_node("InvitationCode").text.empty() else "使用口令加入"
 	layout.get_node("InvitationCode").visible = idle
 	layout.get_node("InvitationCode").placeholder_text = "可粘贴到此处，也可点“从剪贴板加入”"
 	layout.get_node("OwnerKey/CopyInvitation").disabled = session.lan == null and session.invitation_code().empty()
 	layout.get_node("Actions/Invite").visible = state.owner and not in_arena and session.lan == null
-	layout.get_node("Actions/Remove").visible = state.owner and not in_arena
-	layout.get_node("Peer").visible = state.owner and not in_arena
-	layout.get_node("Peer").placeholder_text = "清退时填成员 ID" if session.lan != null else "邀请或清退时填对方的 SteamID64"
-	layout.get_node("Actions/Wait").text = "连接 LAN 房间" if session.lan != null else "等待此人邀请"
+	layout.get_node("Actions/Blocked").visible = not in_arena and session.lan == null
 	layout.get_node("Actions/Create").text = "创建 LAN 房间" if session.lan != null else "创建私人房间"
-	layout.get_node("Key").visible = false
-	if not idle:
-		layout.get_node("Key").clear()
 	layout.get_node("OwnerKey").visible = state.owner and not in_arena
 	layout.get_node("OwnerKey/Rotate").disabled = not state.owner or not session.can_rotate_invitation()
 	if in_arena:
@@ -197,54 +193,37 @@ func refresh() -> void:
 	var rows := layout.get_node("Members")
 	layout.get_node("MemberNotice").text = ""
 	layout.get_node("MemberNotice").hide()
-	while rows.get_child_count() > state.members.size():
-		var extra := rows.get_child(rows.get_child_count() - 1)
-		extra.free()
-	var index := 0
+	while rows.get_child_count() < session.MAX_PLAYERS:
+		var seat := MemberRow.new()
+		rows.add_child(seat)
+		seat.configure(self, rows.get_child_count())
+	var source: Reference = profiles if session.lan == null else null
+	var local_seat := 0 if state.owner else 1
+	rows.get_child(local_seat).show_player({"id": state.local_id, "owner": state.owner, "ready": true, "rtt_ms": 0, "quality": {}, "timeout": false}, true, false, source, "本机")
+	if not state.owner:
+		rows.get_child(0).show_empty(1)
+	var index := local_seat + 1
 	for member in state.members:
-		var role := "房主" if member.owner else "成员"
-		var result: String = "双向校验通过 · %s" % LatencyIndicator.ROUTES[member.route] if member.ready else "未通过双向校验"
+		var result: String = LatencyIndicator.ROUTES[member.route] if member.ready else "校验中"
 		if member.ready and session.lan == null:
 			if member.fallback or not session.link_error.empty():
 				result += " · 回退 Steam"
-			result += "\n" + route_readings(member.links)
 		if member.ready and member.timeout:
 			result += " · 超时重试"
 		elif member.ready and member.rtt_ms < 0:
 			result += " · 换线测速" if member.quality.switching else " · 测速中"
-		if index >= rows.get_child_count():
-			var new_row := MemberRow.new()
-			new_row.rect_min_size = Vector2(0, 68)
-			new_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			new_row.add_constant_override("separation", 10)
-			rows.add_child(new_row)
-			var identity := Label.new()
-			identity.add_font_override("font", MEMBER_FONT)
-			identity.add_color_override("font_color", Color("eee9df"))
-			identity.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			identity.rect_min_size = Vector2(0, 58)
-			identity.valign = Label.VALIGN_CENTER
-			var padding := StyleBoxEmpty.new()
-			padding.content_margin_left = 12
-			padding.content_margin_right = 8
-			padding.content_margin_top = 8
-			padding.content_margin_bottom = 8
-			identity.add_stylebox_override("normal", padding)
-			new_row.add_child(identity)
-			new_row.add_child(LatencyIndicator.new())
-			new_row.get_child(1).get_node("Milliseconds").add_font_override("font", MEMBER_FONT)
-		var row := rows.get_child(index)
-		index += 1
-		row.get_child(0).text = "%s  %s\n%s" % [role, member.id, result]
-		row.get_child(0).autowrap = true
-		row.get_child(0).hint_tooltip = "%s  %s · %s" % [role, member.id, result]
-		var latency := row.get_child(1)
-		latency.set_reading(member.rtt_ms, member.timeout, member.ready)
-		latency.set_quality(member.quality)
-		latency.hint_tooltip = "本机与该成员的往返延迟。" + latency.hint_tooltip
-		row.set_presence(member.owner, member.ready)
+		var position := 0 if member.owner else index
+		if position >= rows.get_child_count():
+			continue
+		var row := rows.get_child(position)
+		row.show_player(member, false, state.owner, source, result)
+		if member.ready and source != null:
+			row.latency.hint_tooltip += "\n" + route_readings(member.links)
+		if not member.owner:
+			index += 1
+	for remaining in range(index, rows.get_child_count()):
+		rows.get_child(remaining).show_empty(remaining + 1)
 	var local_role := "房主" if state.owner else "成员"
-	layout.get_node("LocalSeat").text = "%s\n%s\n%s" % ["房主席位" if state.owner else "你的席位", state.local_id, "房间管理权限" if state.owner else "已连接到房间"]
 	layout.get_node("PlayersSection").text = "队伍席位    %d / %d" % [1 + state.members.size(), session.MAX_PLAYERS]
 	layout.get_node("Phase").text = "私人房间 · 你是%s · %d / %d" % [local_role, 1 + state.members.size(), session.MAX_PLAYERS]
 	if session.is_resuming():
@@ -293,11 +272,16 @@ func fit_layout_for_size(viewport_size: Vector2) -> void:
 	rect_position = Vector2.ONE * inset
 
 
-func open_fullscreen() -> void:
+func open_fullscreen(from_dock := false) -> void:
 	var viewport_size: Vector2 = get_viewport_rect().size
 	fit_layout_for_size(viewport_size)
 	popup(Rect2(rect_position, rect_size))
 	fit_layout_for_size(get_viewport_rect().size)
+	if not from_dock:
+		rect_pivot_offset = rect_size * 0.5
+		_power_off(1.0)
+		$RestoreTween.interpolate_method(self, "_power_off", 1.0, 0.0, POWER_OFF_TIME, Tween.TRANS_LINEAR, Tween.EASE_IN)
+		$RestoreTween.start()
 
 
 func _style_dock() -> void:
@@ -329,7 +313,7 @@ func restore_room() -> void:
 		return
 	$Dock/Return.hide()
 	refresh()
-	open_fullscreen()
+	open_fullscreen(true)
 	rect_pivot_offset = _dock_pivot()
 	var tween := $RestoreTween
 	rect_scale = Vector2.ONE * DOCK_SCALE
@@ -358,6 +342,7 @@ func _begin_exit(disconnect_room: bool) -> void:
 	set_process_input(true)
 	var tween := $RestoreTween
 	tween.remove_all()
+	$Dock/Beam.hide()
 	var duration := POWER_OFF_TIME if disconnect_room else COLLAPSE_TIME
 	if disconnect_room:
 		session.prepare_departure()
@@ -386,33 +371,21 @@ func _power_off(progress: float) -> void:
 
 func _fit_member_rows(content_width: float) -> void:
 	var rows := $Frame/Body/Layout/Members
-	var minimum_row_width := 240.0
-	for row in rows.get_children():
-		var latency: Control = row.get_child(1)
-		minimum_row_width = max(minimum_row_width, 240.0 + latency.get_combined_minimum_size().x + row.get_constant("separation"))
+	var minimum_row_width := 262.0
 	var columns := 4
 	while columns > 1 and minimum_row_width * columns + rows.get_constant("hseparation") * (columns - 1) > content_width:
 		columns -= 1
 	rows.columns = columns
 	var row_width: float = floor((content_width - rows.get_constant("hseparation") * (rows.columns - 1)) / rows.columns)
 	for row in rows.get_children():
-		var latency: Control = row.get_child(1)
 		row.rect_min_size = Vector2(max(0.0, row_width), row.rect_min_size.y)
-		var identity: Control = row.get_child(0)
-		identity.rect_min_size = Vector2(max(240.0, row_width - latency.get_combined_minimum_size().x - row.get_constant("separation")), identity.rect_min_size.y)
 	rows.minimum_size_changed()
 	$Frame/Body/Layout.minimum_size_changed()
 	$Frame/Body.minimum_size_changed()
 	$Frame.minimum_size_changed()
 
 
-func clear_member_rows() -> void:
-	for row in $Frame/Body/Layout/Members.get_children():
-		row.free()
-
-
 func set_member_notice(text: String) -> void:
-	clear_member_rows()
 	var label := $Frame/Body/Layout/MemberNotice
 	label.text = text
 	label.visible = not text.empty() and not in_arena
@@ -473,14 +446,6 @@ func on_viewport_size_changed() -> void:
 		call_deferred("fit_layout")
 
 
-func peer_input() -> int:
-	var raw: String = $Frame/Body/Layout/Peer.text.strip_edges()
-	if raw.length() != 17 or not raw.is_valid_integer() or str(int(raw)) != raw or int(raw) <= 0 or int(raw) == session.room_status().local_id:
-		$Frame/Body/Layout/Notice.text = "请输入对方的 17 位 SteamID64，不是昵称或好友代码。"
-		return 0
-	return int(raw)
-
-
 # ══════════════════════════════════════════ Signals ══════════════════════════════════════════ #
 
 func on_mode_selected(index: int) -> void:
@@ -497,8 +462,7 @@ func on_mode_selected(index: int) -> void:
 	session.connect("session_error", self, "on_session_error")
 	session.connect("peer_compatibility_changed", self, "on_peer_compatibility_changed")
 	$Frame/Body/Layout/HostLatency.bind_session(session)
-	$Frame/Body/Layout/Peer.clear()
-	$Frame/Body/Layout/Key.clear()
+	$BlockList.hide()
 	$Frame/Body/Layout/Notice.text = ""
 	refresh()
 
@@ -602,31 +566,82 @@ func on_native_pressed(create: bool, reduced: bool = false) -> void:
 	$Frame/Body/Layout/Notice.text = "正在核对共同进度，请所有队友选择存档槽 %d 并确认。" % slot
 
 
-func on_wait_pressed() -> void:
-	if session.lan != null:
-		var address: String = $Frame/Body/Layout/Peer.text.strip_edges()
-		var secret: String = $Frame/Body/Layout/Key.text.strip_edges().to_lower()
-		$Frame/Body/Layout/Notice.text = "" if session.join_lan(address, secret) else "请输入房主私网 IPv4 和有效的 32 位密钥。"
-		refresh()
-		return
-	var peer_id := peer_input()
-	if peer_id > 0:
-		var key: String = $Frame/Body/Layout/Key.text.strip_edges().to_lower()
-		$Frame/Body/Layout/Notice.text = "" if session.wait_for_invite(peer_id, key) else "请输入 32 位房间密钥（0–9、a–f）。"
-		refresh()
-
-
 func on_invite_pressed() -> void:
-	var peer_id := peer_input()
-	if peer_id > 0:
-		$Frame/Body/Layout/Notice.text = "邀请已提交，等待对方加入。" if session.invite_player(peer_id) else "无法发送邀请。"
+	$Frame/Body/Layout/Notice.text = "请同时私发邀请口令，好友收到 Steam 邀请后用口令加入。" if session.open_friend_invites() else "Steam 好友邀请窗口不可用，请检查游戏内覆盖界面或私发邀请口令。"
+	refresh()
 
 
-func on_remove_pressed() -> void:
-	var peer_id := peer_input()
-	if peer_id > 0:
-		$Frame/Body/Layout/Notice.text = "已清退该成员。" if session.remove_player(peer_id) else "无法清退，请确认成员 ID 和房主权限。"
-		refresh()
+func on_moderate(row: Control, permanent: bool) -> void:
+	if _exiting or not row.controls.visible or row.pressed_peer != row.peer_id or not session.is_room_owner():
+		return
+	row.pressed_peer = 0
+	var notice := $Frame/Body/Layout/Notice
+	if permanent:
+		notice.text = "已拉黑。你主持的 Steam 房间将拒绝该玩家。" if session.block_player(row.peer_id, row.nickname.text) else "拉黑失败，请检查成员状态和本地存储。"
+	else:
+		notice.text = "已清退该成员。" if session.remove_player(row.peer_id) else "无法清退，请确认成员和房主权限。"
+	refresh()
+
+
+func on_block_list_pressed() -> void:
+	if session.lan != null:
+		return
+	_refresh_block_list()
+	var viewport := get_viewport_rect().size
+	$BlockList.popup_centered(Vector2(min(viewport.x * 0.88, 900), min(viewport.y * 0.8, 680)))
+
+
+func _refresh_block_list() -> void:
+	var rows := $BlockList/Content/Scroll/Rows
+	for child in rows.get_children():
+		child.free()
+	var hint := $BlockList/Content/Hint
+	if not session.block_list.readable:
+		hint.text = "无法读取本账号的黑名单。"
+		return
+	var names: Dictionary = session.block_list.names
+	hint.text = "本机当前 Steam 账号暂无拉黑记录。" if names.empty() else "仅在本机当前 Steam 账号下生效。解除拉黑不会撤销当前房间的清退。"
+	for key in names:
+		var peer_id := int(key)
+		var row := HBoxContainer.new()
+		row.name = key
+		row.add_constant_override("separation", 14)
+		rows.add_child(row)
+		var portrait := TextureRect.new()
+		portrait.name = "Avatar"
+		portrait.rect_min_size = Vector2(64, 64)
+		portrait.expand = true
+		portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		portrait.texture = profiles.avatar(peer_id)
+		row.add_child(portrait)
+		var details := VBoxContainer.new()
+		details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(details)
+		for value in [profiles.nickname(peer_id, names[key]), "Steam ID  " + key]:
+			var label := Label.new()
+			label.text = value
+			label.clip_text = true
+			label.hint_tooltip = value
+			label.add_font_override("font", MEMBER_FONT)
+			details.add_child(label)
+		var remove := Button.new()
+		remove.text = "解除拉黑"
+		remove.add_font_override("font", MEMBER_FONT)
+		remove.connect("pressed", self, "on_unblock", [peer_id])
+		row.add_child(remove)
+
+
+func on_unblock(peer_id: int) -> void:
+	if session.unblock_player(peer_id):
+		call_deferred("_refresh_block_list")
+	else:
+		$BlockList/Content/Hint.text = "无法保存黑名单，请检查本地存储。"
+
+
+func on_avatar_ready(peer_id: int) -> void:
+	var portrait := $BlockList/Content/Scroll/Rows.get_node_or_null("%s/Avatar" % peer_id)
+	if portrait != null:
+		portrait.texture = profiles.avatars[peer_id]
 
 
 func on_peer_compatibility_changed(_peer_id: int, accepted: bool, reasons: PoolStringArray) -> void:
@@ -643,6 +658,7 @@ func on_session_error(message: String) -> void:
 
 
 func on_panel_hidden() -> void:
+	$BlockList.hide()
 	$RestoreTween.remove_all()
 	$Dock/Beam.hide()
 	_exiting = false
@@ -658,5 +674,4 @@ func on_panel_hidden() -> void:
 		$Dock/Return/Latency.bind_session(session)
 		$Dock/Return.show()
 		return
-	$Frame/Body/Layout/Key.clear()
 	queue_free()

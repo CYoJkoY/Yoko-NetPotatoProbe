@@ -168,14 +168,6 @@ custom_colors/font_color_pressed = Color( 0, 0, 0, 1 )
 custom_colors/font_color_focus = Color( 0, 0, 0, 1 )
 hint_tooltip = "每位玩家可独立选择战斗线路。直连不可用时回退至 Steam。"
 
-[node name="LocalSeat" type="Label" parent="Frame/Body/Layout"]
-custom_styles/normal = SubResource( 5 )
-custom_fonts/font = ExtResource( 4 )
-custom_colors/font_color = Color( 0.96, 0.91, 0.81, 1 )
-rect_min_size = Vector2( 0, 68 )
-autowrap = true
-valign = 1
-
 [node name="Members" type="GridContainer" parent="Frame/Body/Layout"]
 columns = 2
 size_flags_horizontal = 3
@@ -202,12 +194,6 @@ rect_clip_content = true
 visible = false
 rect_min_size = Vector2( 0, 320 )
 script = ExtResource( 2 )
-
-[node name="Key" type="LineEdit" parent="Frame/Body/Layout"]
-custom_fonts/font = ExtResource( 4 )
-rect_min_size = Vector2( 0, 54 )
-secret = true
-placeholder_text = "来宾输入房主私发的 32 位房间密钥"
 
 [node name="InvitationCode" type="LineEdit" parent="Frame/Body/Layout"]
 custom_fonts/font = ExtResource( 4 )
@@ -242,12 +228,6 @@ custom_colors/font_color = Color( 1, 1, 1, 1 )
 
 [node name="RoomActionsDivider" type="HSeparator" parent="Frame/Body/Layout"]
 
-[node name="Peer" type="LineEdit" parent="Frame/Body/Layout"]
-custom_fonts/font = ExtResource( 4 )
-placeholder_alpha = 0.75
-rect_min_size = Vector2( 0, 54 )
-placeholder_text = "输入对方的 17 位 SteamID64"
-
 [node name="Actions" type="GridContainer" parent="Frame/Body/Layout"]
 columns = 2
 custom_constants/hseparation = 12
@@ -259,11 +239,6 @@ rect_min_size = Vector2( 0, 54 )
 size_flags_horizontal = 3
 text = "创建私人房间"
 
-[node name="Wait" type="Button" parent="Frame/Body/Layout/Actions"]
-visible = false
-size_flags_horizontal = 3
-text = "等待此人邀请"
-
 [node name="JoinInvitation" type="Button" parent="Frame/Body/Layout/Actions"]
 custom_fonts/font = ExtResource( 4 )
 rect_min_size = Vector2( 0, 54 )
@@ -274,13 +249,14 @@ text = "从剪贴板加入"
 custom_fonts/font = ExtResource( 4 )
 rect_min_size = Vector2( 0, 54 )
 size_flags_horizontal = 3
-text = "邀请此人"
+text = "邀请 Steam 好友"
+hint_tooltip = "打开 Steam 好友邀请窗口。请另行私发房间口令。"
 
-[node name="Remove" type="Button" parent="Frame/Body/Layout/Actions"]
+[node name="Blocked" type="Button" parent="Frame/Body/Layout/Actions"]
 custom_fonts/font = ExtResource( 4 )
 rect_min_size = Vector2( 0, 54 )
 size_flags_horizontal = 3
-text = "清退此人"
+text = "黑名单"
 
 [node name="Practice" type="Button" parent="Frame/Body/Layout/Actions"]
 custom_fonts/font = ExtResource( 4 )
@@ -348,6 +324,34 @@ custom_fonts/font = ExtResource( 4 )
 rect_min_size = Vector2( 0, 54 )
 text = "关闭"
 
+[node name="BlockList" type="PopupPanel" parent="."]
+custom_styles/panel = SubResource( 5 )
+popup_exclusive = true
+
+[node name="Content" type="VBoxContainer" parent="BlockList"]
+custom_constants/separation = 14
+
+[node name="Title" type="Label" parent="BlockList/Content"]
+custom_fonts/font = ExtResource( 6 )
+text = "黑名单"
+
+[node name="Hint" type="Label" parent="BlockList/Content"]
+custom_fonts/font = ExtResource( 4 )
+autowrap = true
+
+[node name="Scroll" type="ScrollContainer" parent="BlockList/Content"]
+size_flags_vertical = 3
+scroll_horizontal_enabled = false
+follow_focus = true
+
+[node name="Rows" type="VBoxContainer" parent="BlockList/Content/Scroll"]
+size_flags_horizontal = 3
+custom_constants/separation = 12
+
+[node name="Back" type="Button" parent="BlockList/Content"]
+custom_fonts/font = ExtResource( 4 )
+text = "返回房间"
+
 [node name="RestoreTween" type="Tween" parent="."]
 
 [node name="Dock" type="CanvasLayer" parent="."]
@@ -394,12 +398,12 @@ script = ExtResource( 3 )
 [connection signal="popup_hide" from="." to="." method="on_panel_hidden"]
 [connection signal="item_selected" from="Frame/Body/Layout/Mode" to="." method="on_mode_selected"]
 [connection signal="pressed" from="Frame/Body/Layout/Actions/Create" to="." method="on_create_pressed"]
-[connection signal="pressed" from="Frame/Body/Layout/Actions/Wait" to="." method="on_wait_pressed"]
 [connection signal="pressed" from="Frame/Body/Layout/Actions/JoinInvitation" to="." method="on_join_invitation_pressed"]
 [connection signal="pressed" from="Frame/Body/Layout/OwnerKey/CopyInvitation" to="." method="on_copy_invitation_pressed"]
 [connection signal="pressed" from="Frame/Body/Layout/OwnerKey/Rotate" to="." method="on_rotate_invitation_pressed"]
 [connection signal="pressed" from="Frame/Body/Layout/Actions/Invite" to="." method="on_invite_pressed"]
-[connection signal="pressed" from="Frame/Body/Layout/Actions/Remove" to="." method="on_remove_pressed"]
+[connection signal="pressed" from="Frame/Body/Layout/Actions/Blocked" to="." method="on_block_list_pressed"]
+[connection signal="pressed" from="BlockList/Content/Back" to="BlockList" method="hide"]
 [connection signal="pressed" from="Frame/Body/Layout/Actions/Practice" to="." method="on_practice_pressed"]
 [connection signal="pressed" from="Frame/Body/Layout/Actions/Resume" to="." method="on_resume_pressed"]
 [connection signal="pressed" from="Frame/Body/Layout/Native/Start" to="." method="on_native_pressed" binds= [ true ]]
