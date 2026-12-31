@@ -62,8 +62,8 @@ static func _id(value) -> int:
 func open(address: String, player: int, key: String, manifest: Dictionary, steam_room := 0, allowed := []) -> bool:
 	if socket != null or not RoomKey.valid(key) or _id(str(player)) == 0 or (not address.empty() and not private_address(address)):
 		return false
-	_stamp = Manifest.lobby_stamp(manifest)
-	if _stamp.empty():
+	var stamp := Manifest.lobby_stamp(manifest)
+	if stamp.empty():
 		return false
 	var connection := NetworkedMultiplayerENet.new()
 	connection.server_relay = false
@@ -76,6 +76,7 @@ func open(address: String, player: int, key: String, manifest: Dictionary, steam
 	if result != OK:
 		return false
 	socket = connection
+	_stamp = stamp
 	local_id = player
 	_key = key
 	_steam_room = steam_room
@@ -102,6 +103,9 @@ func close() -> void:
 		socket.close_connection(0)
 	socket = null
 	_key = ""
+	_stamp = ""
+	_steam_room = 0
+	_allowed.clear()
 	_challenge = ""
 	_deadline = 0
 	owner = 0
@@ -116,6 +120,11 @@ func close() -> void:
 	_links.clear()
 	_pending.clear()
 	incoming.clear()
+	_receive_budget = ReceiveBudget.new()
+	_queue_peak = 0
+	_sent_packets = 0
+	_sent_bytes = 0
+	_flushed_ticks = 0
 
 
 func _put(link: int, bytes: PoolByteArray, reliable: bool) -> bool:

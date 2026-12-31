@@ -35,7 +35,7 @@ The table below distinguishes observed results from planned or unverified behavi
 | Private lobby creation, eight-seat limit, metadata readback and leaving the room | One Steam client running Brotato 1.2.0.8, Mod Loader 6.3.0 and GodotSteam 3.31 |
 | Private LAN compatibility handshake, independent host/guest practice simulation, RTT probe, guest departure and host port reuse | Two Godot development processes on one machine using `127.0.0.1`; not a physical-LAN test |
 | Idle LAN lobby succession, fresh invitation secret, preserved removals and reconnection UI | Three session instances on loopback, plus the development menu regression; not abrupt-host-loss or mid-combat migration |
-| Eight-seat sustained LAN queue and reliable-message checks | A 120-second single-machine fixture; see [testing](docs/testing.md#version-0457-continuity-lan-succession-and-sustained-load) for results and limits |
+| Eight-seat LAN queues, delivery and memory | [Local profiles](docs/testing.md#lan-memory-profiles) separate engine startup from traffic and room teardown. Closing a room clears its counters and sample history. |
 | Compatibility checks, movement, host handover and checkpoint recovery | Local simulations with up to eight participants |
 | Separate path comparison experiment (not enabled in play) | ENet loopback against simulated Steam with injected delay |
 | Disk recovery with a different coordinator, delayed receipts and a failed write | Two and eight simulated players, separate write and restart processes |
