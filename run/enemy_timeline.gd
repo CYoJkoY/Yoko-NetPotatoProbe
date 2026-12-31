@@ -19,6 +19,7 @@ var _spacing := float(INTERVAL_MS)
 var _previous_gap := INTERVAL_MS
 var _previous := {}
 var _lead := 0
+var _lead_weight := 0.0
 var compensating := false
 
 
@@ -45,7 +46,8 @@ func push(stamp: int, now: int, enemies: Dictionary) -> void:
 	_arrival = now
 	frames.append({"stamp": stamp, "offset": stamp - now, "rows": enemies})
 	if frames.size() > MAX_FRAMES:
-		frames.pop_front()
+		_previous = frames.pop_front()
+		_lead = 0
 
 
 func playback(now: int) -> int:
@@ -64,30 +66,35 @@ func playback(now: int) -> int:
 	var target := float(now + offset - delay)
 	if _last_playback >= 0:
 		var elapsed := int(max(0, now - _last_playback))
+		if _lead > 0 and _lead_weight == 1.0 and frames.size() > 1:
+			elapsed = int(min(elapsed, MAX_LEAD_MS))
 		target = clamp(target, _playhead + elapsed * 0.8, _playhead + elapsed * 1.2)
 	_last_playback = int(max(now, _last_playback))
 	_playhead = clamp(target, frames.front().stamp, frames.back().stamp)
 	cursor = int(round(_playhead))
 	while frames.size() > 1 and frames[1].stamp <= cursor:
 		_previous = frames.pop_front()
-	_lead = 0
+		_lead = 0
 	compensating = false
 	if frames.size() > 1:
 		_weight = float(cursor - frames[0].stamp) / float(frames[1].stamp - frames[0].stamp)
+		_lead_weight = 1.0 - max(_weight, min(1.0, float(cursor - frames[0].stamp) / INTERVAL_MS))
 	elif not _previous.empty():
 		var missing := now + offset - delay - cursor
-		compensating = missing < 200
-		_lead = int(clamp(min(missing, (200 - missing) * 0.5), 0, MAX_LEAD_MS))
+		if missing < 200:
+			_lead = int(clamp(missing, _lead, MAX_LEAD_MS))
+		_lead_weight = 1.0
+		compensating = missing < 200 and _lead < MAX_LEAD_MS
 	return cursor
 
 
 func visual_offset(birth: int) -> Vector2:
-	if _lead > 0 and frames.size() == 1 and _previous.rows.has(birth) and frames[0].rows.has(birth):
+	if _lead > 0 and _lead_weight > 0.0 and _previous.rows.has(birth) and frames[0].rows.has(birth):
 		var point: Vector2 = frames[0].rows[birth].position
 		var elapsed: int = frames[0].stamp - _previous.stamp
 		var travel: Vector2 = point - _previous.rows[birth].position
 		if elapsed <= 300 and travel.length_squared() <= 256.0 * 256.0:
-			return (travel * (float(_lead) / elapsed)).clamped(MAX_LEAD_DISTANCE)
+			return (travel * (float(_lead) / elapsed)).limit_length(MAX_LEAD_DISTANCE) * _lead_weight
 	return Vector2.ZERO
 
 
@@ -95,7 +102,8 @@ func position(birth: int, visual: bool = true) -> Vector2:
 	if visual and _lead > 0 and frames.size() == 1 and frames[0].rows.has(birth):
 		return frames[0].rows[birth].position + visual_offset(birth)
 	if frames.size() > 1 and frames[0].rows.has(birth) and frames[1].rows.has(birth):
-		return frames[0].rows[birth].position.linear_interpolate(frames[1].rows[birth].position, _weight)
+		var point: Vector2 = frames[0].rows[birth].position.linear_interpolate(frames[1].rows[birth].position, _weight)
+		return point + visual_offset(birth) if visual and _lead > 0 else point
 	for frame in frames:
 		if frame.rows.has(birth):
 			return frame.rows[birth].position

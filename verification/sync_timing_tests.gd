@@ -142,7 +142,15 @@ func test_baseline_request() -> bool:
 	frame.sequence = 3
 	frame.host_ms = 51200
 	var full := source.wire_frame(frame)
-	assert(not full.has("anchor") and guest.receive(HOST, full, 1200))
+	var fallback: Reference = guest.timeline.probe
+	var direct := make_probe(1100)
+	assert(not full.has("anchor") and guest.receive(HOST, full, 1200, direct))
+	assert(guest.timeline.probe == direct and not guest.receive(HOST, full, 1201, fallback))
+	assert(guest.timeline.probe == direct)
+	frame.sequence = 4
+	frame.host_ms = 51300
+	assert(guest.receive(HOST, source.wire_frame(frame), 1310, fallback))
+	assert(guest.timeline.probe == fallback and guest.timeline.frames.size() == 2)
 	assert(guest.enemies.size() == 1 and guest.take_refresh(2000).empty())
 	assert(guest.refresh_requests == 1 and source.refresh_responses == 1)
 	guest.close()
@@ -189,9 +197,15 @@ func test_playback_gap() -> bool:
 	timeline.push(1100, 100, {1: {"position": Vector2(100, 0)}, 2: {"position": Vector2.ZERO}})
 	assert(timeline.playback(250) == 1100)
 	assert(timeline.position(1) == Vector2(132, 0) and timeline.position(2) == Vector2.ZERO)
-	assert(timeline.compensating and timeline.position(1, false) == Vector2(100, 0))
-	assert(timeline.playback(400) == 1100 and timeline.position(1) == Vector2(100, 0))
-	for stamp in [1400, 1700, 2000]:
+	assert(not timeline.compensating and timeline.position(1, false) == Vector2(100, 0))
+	assert(timeline.playback(400) == 1100 and timeline.position(1) == Vector2(132, 0))
+	assert(not timeline.accepts(1050) and not timeline.accepts(1100))
+	timeline.push(1400, 410, {1: {"position": Vector2(400, 0)}})
+	assert(timeline.playback(410) > 1100 and timeline.position(1).x >= 132.0)
+	assert(timeline.position(1, false).x < timeline.position(1).x)
+	timeline.playback(550)
+	assert(timeline.position(1) == timeline.position(1, false))
+	for stamp in [1700, 2000]:
 		timeline.push(stamp, stamp - 1000, {1: {"position": Vector2(100, 0)}})
 	assert(timeline._spacing == 250.0)
 	print("NetPotatoProbe: PASS bounded visual lead, no invented spawn velocity, stalled freeze and adaptive buffering")
