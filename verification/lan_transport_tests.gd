@@ -10,7 +10,7 @@ func _init() -> void:
 	call_deferred("run")
 
 
-func test_discovery_batch(responder: Reference, secret: String) -> void:
+func test_discovery_batch(responder: Reference, secret: String) -> bool:
 	var seekers := []
 	for _slot in range(7):
 		var seeker := Discovery.new()
@@ -28,6 +28,7 @@ func test_discovery_batch(responder: Reference, secret: String) -> void:
 		assert(seeker.error.empty() and seeker._remaining == Discovery.ATTEMPTS - 1)
 		seeker.close()
 	print("NetPotatoProbe: PASS seven concurrent discovery replies at deadline")
+	return true
 
 
 func poll_room(room: Array) -> void:
@@ -36,7 +37,7 @@ func poll_room(room: Array) -> void:
 	OS.delay_msec(2)
 
 
-func wait_for_roster(room: Array) -> void:
+func wait_for_roster(room: Array) -> bool:
 	var deadline := OS.get_ticks_msec() + 2000
 	while OS.get_ticks_msec() < deadline:
 		poll_room(room)
@@ -46,11 +47,11 @@ func wait_for_roster(room: Array) -> void:
 			if participant.members.size() != room.size() or participant.members != room[0].members or not participant.local_id in participant.members:
 				synced = false
 		if synced:
-			return
-	assert(false)
+			return true
+	return false
 
 
-func test_group(host: Reference, guest: Reference, secret: String, manifest: Dictionary) -> void:
+func test_group(host: Reference, guest: Reference, secret: String, manifest: Dictionary) -> bool:
 	var room := [host, guest]
 	var duplicate := LanTransport.new()
 	assert(duplicate.open("127.0.0.1", guest.local_id, secret, manifest))
@@ -63,7 +64,7 @@ func test_group(host: Reference, guest: Reference, secret: String, manifest: Dic
 		var participant := LanTransport.new()
 		assert(participant.open("127.0.0.1", host.local_id + slot, secret, manifest))
 		room.append(participant)
-	wait_for_roster(room)
+	assert(wait_for_roster(room))
 	var target: Reference = room[7]
 	var message := "relayed".to_utf8()
 	assert(guest.send(target.local_id, message, true))
@@ -77,16 +78,22 @@ func test_group(host: Reference, guest: Reference, secret: String, manifest: Dic
 		assert(packet.data == message)
 		senders.append(packet.sender)
 	assert(guest.local_id in senders and host.local_id in senders)
+	assert(guest.receive_stats().samples > 0 and guest.receive_stats().sent_bytes > 0)
+	var identity: int = guest.local_id
 	guest.close()
+	var closed: Dictionary = guest.receive_stats()
+	assert(guest.local_id == identity and guest.socket == null and guest._stamp.empty())
+	assert(closed.samples == 0 and closed.packets == 0 and closed.sent_bytes == 0)
+	assert(closed.peak_queued == 0 and closed.flushed_ticks == 0 and closed.sent_packets == 0)
 	room.erase(guest)
-	wait_for_roster(room)
+	assert(wait_for_roster(room))
 	assert(host.incoming.empty() and target.incoming.size() == 1 and target.incoming[0].sender == host.local_id)
 	assert(guest.open("127.0.0.1", host.local_id + 1, secret, manifest))
 	room.append(guest)
-	wait_for_roster(room)
+	assert(wait_for_roster(room))
 	assert(host.remove(guest.local_id))
 	room.erase(guest)
-	wait_for_roster(room)
+	assert(wait_for_roster(room))
 	guest.close()
 	assert(guest.open("127.0.0.1", host.local_id + 1, secret, manifest))
 	deadline = OS.get_ticks_msec() + 1500
@@ -98,6 +105,7 @@ func test_group(host: Reference, guest: Reference, secret: String, manifest: Dic
 		if participant != host:
 			participant.close()
 	print("NetPotatoProbe: PASS eight loopback LAN seats, duplicate rejection, relay, leave, rejoin and kick")
+	return true
 
 
 func ready_room(room: Array) -> bool:
@@ -185,8 +193,11 @@ func run() -> void:
 		OS.delay_msec(2)
 	assert(address == "127.0.0.1")
 	seeker.close()
-	test_discovery_batch(responder, secret)
+	var discovery_ok := test_discovery_batch(responder, secret)
 	responder.close()
+	if not discovery_ok:
+		quit(1)
+		return
 	var mismatch := manifest.duplicate(true)
 	mismatch.game_version = "other-build"
 	assert(guest.open(address, 10000000000000002, secret, mismatch))
@@ -213,10 +224,10 @@ func run() -> void:
 	assert(host.incoming.size() == 1)
 	assert(host.incoming[0].sender == guest.local_id)
 	assert(host.incoming[0].data == message)
-	test_group(host, guest, secret, manifest)
+	var group_ok := test_group(host, guest, secret, manifest)
 	guest.close()
 	host.close()
-	if not test_successor(manifest):
+	if not group_ok or not test_successor(manifest):
 		quit(1)
 		return
 	print("NetPotatoProbe: private LAN transport handshake, manifest check, and payload passed")

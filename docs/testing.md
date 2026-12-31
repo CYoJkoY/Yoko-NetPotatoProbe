@@ -55,6 +55,30 @@ Require every expected PASS marker and no `SCRIPT ERROR`/failed assertion. Stati
 
 - With Mod Loader enabled, `lobby_ui_tests.gd` checks initialization without Steam or custom launch flags, no sockets on entry, then the main menu and simulated lobby. Seven rows survive twenty refreshes without recreation. Clipboard tests use a substitute, not the desktop clipboard.
 
+### LAN memory profiles
+
+From v0.4.58, run these separately in PowerShell 7.2+ from the Mod directory. Set `$runner` to the configured `project-runtime.mjs`. Start with `-Seconds 10` for a short check, then use 120 or longer. Do not run competing LAN fixtures on the same port.
+
+```powershell
+./verification/run_lan_soak.ps1 -RuntimeRunner $runner -Seconds 120
+./verification/run_lan_soak.ps1 -RuntimeRunner $runner -Seconds 120 -FullProject
+```
+
+The default `MainLoop` skips project autoloads. `-FullProject` restores the original `SceneTree` startup with Mods disabled. Both run the same eight-endpoint workload, not a rendered battle. The sampler verifies the engine PID, executable, start time and direct parent against the project runner. `startup_peak_ws` is the process high-water mark before opening sockets, not the peak of the load phase. Compare the **load** deltas and 200 ms samples separately from startup, two seconds idle, two seconds connected idle, drain and post-close. The script checks both application and native receive queues and verifies by weak reference that the transports and sockets are released. A passing run does not imply a clean engine shutdown.
+
+The process working set is resident memory; private bytes measure private committed memory, not residency. The engine allocator covers only part of either. In the full-project profile, working set fell from 2,326,929,408 to 884,736 bytes during idle while private bytes stayed at 2,409,078,784. The large peak in #77 is reproducible **before opening a LAN room**. A sampler starting only after the handshake can miss that peak. This comparison does not isolate individual game resources or demonstrate a reduction in players' RAM use.
+
+Local Windows results, 120 seconds of load per run, bytes unless noted:
+
+| Profile | Startup peak WS | Sampled load peak WS | Load private delta | Load CPU | Motion delivered | Reliable |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full project | 2,327,379,968 | 2,327,666,688 | −552,960 | 10.72 s | 85,008/85,008 | 840/840 |
+| Transport only | 433,688,576 | 434,294,784 | −32,768 | 11.12 s | 85,008/85,008 | 840/840 |
+
+Both completed 6,000 ticks, reached 56 queued packets and drained completely. The allocator delta was +34,508 at every ten-second checkpoint, peaked at +133,912 in fixture samples and returned to within 128 bytes of initial idle after close. Neither run shows sustained growth over this window. Full-project shutdown still reports live engine resources.
+
+Two earlier 10-second full-project trials with a 2 ms handshake pump delivered 6,906 and 6,929 of 7,084 motion messages, failing the 98% gate. With the handshake using the same 20 ms cadence as the load, three short runs (two full, one isolated) each delivered 7,084/7,084 motion and 70/70 reliable messages. The gate is unchanged. These are loopback observations, not proof of long-term leak freedom, a CPU speedup or physical LAN/Steam behavior.
+
 ### Version 0.4.57 continuity, LAN succession and sustained load
 
 - `sync_timing_tests.gd`: bounded visual-only extrapolation (50 ms, 32 units), adaptive jitter buffering, gradual blending on fresh samples and freeze after a prolonged gap. Rendered positions must not alter snapshot rows or local collision/damage positions. A valid frame on a new route changes the timing probe without clearing combat state; stale duplicates must not change it.
@@ -62,8 +86,7 @@ Require every expected PASS marker and no `SCRIPT ERROR`/failed assertion. Stati
 - `lobby_ui_tests.gd`: collapsed rooms survive the temporary no-room-ID discovery interval, show reconnection with unavailable RTT and restore the same panel. A cancelled/failed reconnect still cleans up normally.
 - LAN application reads keep their packet/byte/time budgets. If processing a round queued relay or control output, one additional native pump sends it without waiting for the next session tick; idle rounds do not add a pump. `receive_stats()` exposes `flushed_ticks`, accepted outgoing bytes/packets and peak application queue size. These counts do not include ENet framing, retransmissions or Steam traffic.
 - `lan_soak_tests.gd`: eight real ENet endpoints in one process exchange 512-byte motion payloads and ordered reliable markers. Every five seconds, a fourfold burst and four ticks without application draining exercise queue limits. Each receiver checks sender, destination and consecutive reliable sequence, not just aggregate counts. The generator skips overdue slots rather than issuing an unlimited catch-up burst. The acceptance thresholds remain at least 45 ticks/second, 98% motion delivery, all reliable markers, empty final queues, queue peak at most 64 and bounded diagnostic samples. Timed work, memory delta, enqueue bytes and queue residence are fixture metrics, not Internet RTT or wire traffic.
-- Run the sustained fixture alone in PowerShell 7.2+ with `verification/run_lan_soak.ps1 -RuntimeRunner <configured-project-runtime.mjs> -Seconds 120`. The wrapper samples the actual engine process CPU time and working set through process exit (including teardown), checks the fixture result, times out stalled runs and leaves no output files. The script's allocator delta is not the engine's total RAM footprint. Use a longer duration for leak investigation; two minutes is a smoke soak, not proof of long-running stability. Competing test processes can affect replaceable motion delivery and must be recorded rather than hidden by relaxing the threshold.
-- Latest local recorded sample after the bounded output pump: 6,000 ticks in 120 seconds; 84,348/85,008 motion deliveries (99.22%); 840/840 ordered reliable markers; final queues empty; peak queue 56; maximum application residence 80 ms (the fixture intentionally withholds draining for 80 ms). Accepted outgoing bytes total 45,185,007. Allocator usage stayed at +63,180 bytes in every ten-second sample and ended at +64,860 bytes; sampled allocator peak was +162,584 bytes. The engine-process sampler measured 9.05 CPU seconds over 122.3 seconds including teardown (7.40% of one core) and 2,327,277,568 bytes peak working set. This large process working-set sample needs investigation before using it as a memory baseline; allocator counters do not account for the process-wide measurement. These are full-project local fixture measurements, not an A/B performance claim or Steam/LAN/NAT cross-device result.
+- Historical full-project sample after the bounded output pump: 6,000 ticks in 120 seconds; 84,348/85,008 motion deliveries (99.22%); 840/840 ordered reliable markers; final queues empty; peak queue 56; maximum application residence 80 ms. Accepted outgoing bytes total 45,185,007. Allocator usage stayed at +63,180 bytes in every ten-second sample and ended at +64,860 bytes; sampled allocator peak was +162,584 bytes. The old sampler measured 9.05 CPU seconds over 122.3 seconds including teardown and 2,327,277,568 bytes peak working set. See [LAN memory profiles](#lan-memory-profiles) for the startup control.
 - Earlier instrumented 120-second attempts delivered 83,022 and 81,737 motion packets and failed the unchanged 98% threshold, despite delivering every reliable marker. An extra-channel experiment did not establish a benefit and was removed. The bounded output-pump sample passes, but one passing smoke soak does not establish robustness across machines. Existing engine teardown warnings about live resources/memory pools remain visible in captured output; they are not counted as a clean leak test.
 
 ### Version 0.4.56 mixed routes and LAN
