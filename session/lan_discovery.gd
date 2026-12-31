@@ -19,6 +19,7 @@ var _expected := ""
 var _deadline := 0
 var _next := 0
 var _remaining := 0
+var _sent := false
 var _loopback := false
 
 
@@ -40,6 +41,7 @@ func open(secret: String, guest: bool, now: int, loopback := false) -> bool:
 		_query = proof(secret, QUERY, _nonce).to_ascii()
 		_expected = proof(secret, REPLY, _nonce)
 		_remaining = ATTEMPTS
+		_sent = false
 		_deadline = now + TIMEOUT_MS
 		if not loopback:
 			udp.set_broadcast_enabled(true)
@@ -56,17 +58,9 @@ static func proof(secret: String, kind: String, nonce: String) -> String:
 func poll(secret: String, now: int) -> String:
 	if socket == null:
 		return ""
-	if searching and now >= _deadline:
-		error = "未找到局域网房主。请确认同一网络、口令及防火墙设置，或请房主另建 Steam 房间。"
-		return ""
-	if now < _next:
+	if now < _next and (not searching or now < _deadline):
 		return ""
 	_next = now + 40
-	if searching and _remaining > 0 and now >= _deadline - TIMEOUT_MS + (ATTEMPTS - _remaining) * RETRY_MS:
-		_remaining -= 1
-		if socket.put_packet(_query) != OK:
-			error = "无法发送局域网请求，请检查网络和防火墙。"
-			return ""
 	for _index in range(min(8, socket.get_available_packet_count())):
 		var packet := socket.get_packet()
 		var address := socket.get_packet_ip().replace("::ffff:", "")
@@ -83,7 +77,12 @@ func poll(secret: String, now: int) -> String:
 			continue
 		if Crypto.new().constant_time_compare(proof(secret, QUERY, nonce).to_ascii(), packet) and socket.set_dest_address(address, port) == OK:
 			socket.put_packet(proof(secret, REPLY, nonce).to_ascii())
-			break
+	if searching and now >= _deadline:
+		error = "未找到局域网房主。请确认同一网络、口令及防火墙设置，或请房主另建 Steam 房间。" if _sent else "无法发送局域网请求，请检查网络和防火墙。"
+	elif searching and _remaining > 0 and now >= _deadline - TIMEOUT_MS + (ATTEMPTS - _remaining) * RETRY_MS:
+		_remaining -= 1
+		if socket.put_packet(_query) == OK:
+			_sent = true
 	return ""
 
 

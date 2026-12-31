@@ -55,6 +55,15 @@ Require every expected PASS marker and no `SCRIPT ERROR`/failed assertion. Stati
 
 - With Mod Loader enabled, `lobby_ui_tests.gd` checks initialization without Steam or custom launch flags, no sockets on entry, then the main menu and simulated lobby. Seven rows survive twenty refreshes without recreation. Clipboard tests use a substitute, not the desktop clipboard.
 
+### Version 0.4.56 mixed routes and LAN
+
+- `peer_route_tests.gd`: three simulated peers select Steam, LAN and NAT independently. Verify the 12 ms cost margin, distinct replies, reset on interruption, immediate failover, and retry after stale probes. Repeated candidate offers must preserve the pending handshake.
+- The same suite uses two loopback UDP sockets with staggered startup, discards datagrams for 9.3 seconds of simulated time, then restores delivery. Reliable events and fallback motion reach a **fake** Steam sender. Recovered motion reaches the other socket without an extra Steam send.
+- `lan_transport_tests.gd`: seven concurrent loopback discovery requests, replies queued at the deadline, mismatched manifest rejection, eight ENet endpoints in one process, guest-to-guest relay, removal of queued messages on departure, duplicate rejection, rejoin and kick enforcement.
+- `run_duo_tests.ps1 -Mode lan` checks two independent processes, practice tick 80, RTT, departure and port reuse. Run these tests sequentially: LAN uses fixed ports.
+
+Before calling these routes stable on physical networks, repeat the tests on separate machines. In one private Steam room, keep a Steam-only peer, a local peer and a remote NAT peer active together. Record per-peer route, RTT, jitter, loss and time to recovery as each direct path is interrupted separately. Verify control events and rewards arrive once, other peers stay connected, and restored paths have fresh measurements. Repeat offline LAN discovery and rejoin over wired and wireless adapters with seven guests. Local tests do not establish these results.
+
 ## Lobby layout
 
 ### Version 0.4.55 local coverage

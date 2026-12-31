@@ -99,8 +99,9 @@ func attach(peer_id: int, now: int) -> void:
 		return
 	peers[peer_id] = {"local_offer": RoomKey.generate(), "remote_offer": "", "remote_candidates": [],
 		"preference": default_preference, "remote_preference": "auto", "selected": "steam", "fallback": false,
+		"challenger": "", "challenger_reply": -1,
 		"links": {}, "pending": [], "costs": {"lan": -1, "nat": -1},
-		"next_offer": now, "attempts": 0, "retry_at": 0, "sent": 0}
+		"next_offer": now, "attempts": 0, "sent": 0}
 
 
 func detach(peer_id: int) -> void:
@@ -138,10 +139,10 @@ func poll_into(now: int, allowed: Array, steam_probes: Dictionary, incoming: Arr
 			continue
 		var entry: Dictionary = peers[peer_id]
 		_offer(peer_id, entry, now)
+		_probe(entry, now)
 		if now >= entry.get("next_punch", 0):
 			_start_punch(peer_id, entry, now)
 		_punch(entry, now)
-		_probe(entry, now)
 		_select(peer_id, entry, now, steam_probes)
 	if not _detached.empty():
 		for peer_id in _detached:
@@ -167,6 +168,7 @@ func send(peer_id: int, bytes: PoolByteArray) -> bool:
 	frame.append_array(_crypto.hmac_digest(HashingContext.HASH_SHA256, entry.send_key, frame))
 	if not socket.send(link.address, link.port, frame):
 		link.fail()
+		entry.challenger = ""
 		entry.selected = "steam"
 		entry.fallback = true
 		return false
@@ -209,6 +211,7 @@ func set_preference(peer_id: int, mode: String) -> bool:
 	var entry: Dictionary = peers[peer_id]
 	if entry.preference != mode:
 		entry.preference = mode
+		entry.challenger = ""
 		_schedule_offer(entry)
 	return true
 
@@ -268,13 +271,16 @@ func receive_signal(peer_id: int, message: Dictionary, now: int) -> void:
 			return
 		if Endpoint.loopback(address) and not include_loopback:
 			return
-		parsed.append({"address": address, "port": int(port)})
+		parsed.append({"a": address, "p": int(port)})
 	var expected := RoomKey.link_offer_proof(_secret, _room, peer_id, _local_id, nonce, preference, list)
 	if not RoomKey.matches(expected, message.get("proof", null)):
 		return
 	var entry: Dictionary = peers[peer_id]
-	entry.remote_preference = preference
+	if entry.remote_preference != preference:
+		entry.remote_preference = preference
+		entry.challenger = ""
 	if entry.remote_offer != nonce:
+		entry.challenger = ""
 		entry.links.clear()
 		entry.pending.clear()
 		entry.selected = "steam"
@@ -283,7 +289,7 @@ func receive_signal(peer_id: int, message: Dictionary, now: int) -> void:
 		_schedule_offer(entry)
 		entry.send_key = RoomKey.link_frame_proof(_secret, _room, _local_id, peer_id, "data", entry.local_offer, nonce).to_ascii()
 		entry.receive_key = RoomKey.link_frame_proof(_secret, _room, peer_id, _local_id, "data", nonce, entry.local_offer).to_ascii()
-	if entry.remote_candidates != parsed:
+	if not _same_candidates(entry.remote_candidates, parsed):
 		entry.remote_candidates = parsed
 		entry.pending.clear()
 		entry.next_punch = now
@@ -308,6 +314,15 @@ static func read_id(bytes: PoolByteArray) -> int:
 	return value
 
 
+static func _same_candidates(previous: Array, current: Array) -> bool:
+	if previous.size() != current.size():
+		return false
+	for index in range(current.size()):
+		if previous[index].a != current[index].a or previous[index].p != current[index].p:
+			return false
+	return true
+
+
 func _refresh_candidates() -> void:
 	var list := []
 	if socket == null or not socket.bound:
@@ -325,7 +340,7 @@ func _refresh_candidates() -> void:
 			list.append({"a": address, "p": socket.port})
 	if list.size() > MAX_CANDIDATES:
 		list.resize(MAX_CANDIDATES)
-	if candidates != list:
+	if not _same_candidates(candidates, list):
 		candidates = list
 		for entry in peers.values():
 			_schedule_offer(entry)
@@ -404,14 +419,14 @@ func _handle_frame(frame: Dictionary, now: int, allowed: Array, incoming: Array)
 		_send_control(target, ack)
 	elif not target.accept_ack(message, _secret, _room, _local_id, entry.local_offer, entry.remote_offer):
 		return
-	if target.ready():
+	if target.ready() and entry.links.get(target.kind) != target:
+		target.probe.next_at = now + 2 * DirectLink.PUNCH_INTERVAL_MS
 		_promote(entry, target)
 
 
 static func _schedule_offer(entry: Dictionary) -> void:
 	entry.next_offer = 0
 	entry.attempts = 0
-	entry.retry_at = 0
 
 
 func _offer(peer_id: int, entry: Dictionary, now: int) -> void:
@@ -419,20 +434,13 @@ func _offer(peer_id: int, entry: Dictionary, now: int) -> void:
 		return
 	if entry.links.size() == 2:
 		entry.attempts = 0
-		entry.retry_at = 0
 		entry.next_offer = now + RETRY_MS
 	else:
-		if int(entry.attempts) >= OFFER_ATTEMPTS:
-			if int(entry.retry_at) == 0:
-				entry.retry_at = now + RETRY_MS
-				return
-			if now < int(entry.retry_at):
-				return
-			entry.attempts = 0
-			entry.retry_at = 0
-			entry.pending = []
 		entry.attempts = int(entry.attempts) + 1
 		entry.next_offer = now + OFFER_INTERVAL_MS
+		if entry.attempts >= OFFER_ATTEMPTS:
+			entry.attempts = 0
+			entry.next_offer += RETRY_MS
 	var payload := JSON.print({"type": "link_offer", "version": VERSION, "nonce": entry.local_offer,
 		"preference": entry.preference,
 		"proof": RoomKey.link_offer_proof(_secret, _room, _local_id, peer_id, entry.local_offer, entry.preference, candidates),
@@ -447,45 +455,42 @@ func _start_punch(peer_id: int, entry: Dictionary, now: int) -> void:
 	for candidate in entry.remote_candidates:
 		if entry.pending.size() >= MAX_CANDIDATES:
 			return
-		if entry.links.has(Endpoint.classify(candidate.address)):
-			continue
-		if not Endpoint.usable(candidate.address) or not Endpoint.valid_port(candidate.port):
-			continue
-		if _link_at(candidate.address, int(candidate.port), peer_id) != null:
-			continue
-		var kind := Endpoint.classify(candidate.address)
+		var kind := Endpoint.classify(candidate.a)
 		if kind.empty() or entry.links.has(kind):
 			continue
+		if _link_at(candidate.a, candidate.p, peer_id) != null:
+			continue
 		var link := DirectLink.new()
-		link.configure(peer_id, candidate.address, int(candidate.port), kind, now)
+		link.configure(peer_id, candidate.a, candidate.p, kind, now)
 		entry.pending.append(link)
 
 
 func _punch(entry: Dictionary, now: int) -> void:
 	if entry.pending.empty():
 		return
-	var keep := []
-	for link in entry.pending:
+	var index := 0
+	while index < entry.pending.size():
+		var link = entry.pending[index]
 		if link.expired(now):
 			link.fail()
+			entry.pending.remove(index)
 			continue
-		keep.append(link)
 		if link.due(now):
 			_send_control(link, link.syn_frame(_secret, _room, _local_id, entry.local_offer, entry.remote_offer, now))
-	if keep.size() != entry.pending.size():
-		entry.pending = keep
+		index += 1
 
 
 func _probe(entry: Dictionary, now: int) -> void:
 	if entry.links.empty():
 		return
-	for kind in entry.links.keys():
-		var link = entry.links[kind]
-		if not link.ready():
-			entry.links.erase(kind)
+	for kind in DIRECT_MODES:
+		var link = entry.links.get(kind, null)
+		if link == null:
 			continue
-		if link.probe.timeout and (link.probe.last_reply < 0 or now - link.probe.last_reply > STALE_MS):
+		if not link.ready() or (link.probe.timeout and (link.probe.last_reply < 0 or now - link.probe.last_reply > STALE_MS)):
 			entry.links.erase(kind)
+			entry.next_punch = now
+			entry.challenger = ""
 			_schedule_offer(entry)
 			continue
 		if link.probe.due(now):
@@ -521,20 +526,38 @@ func _select(peer_id: int, entry: Dictionary, now: int, steam_probes: Dictionary
 		return
 	var candidate := "steam"
 	var candidate_cost := steam_cost
+	var direct_available := false
 	for kind in DIRECT_MODES:
 		var cost := int(entry.costs.get(kind, -1))
-		if cost >= 0 and (candidate_cost < 0 or cost < candidate_cost):
+		if cost < 0:
+			continue
+		direct_available = true
+		if candidate_cost < 0 or cost < candidate_cost:
 			candidate = kind
 			candidate_cost = cost
+	entry.fallback = not direct_available and (entry.selected != "steam" or entry.fallback)
 	if candidate_cost < 0:
+		entry.challenger = ""
 		entry.selected = "steam"
-		entry.fallback = false
 		return
 	var current: String = entry.selected
 	var current_cost: int = steam_cost if current == "steam" else int(entry.costs.get(current, -1))
-	if current_cost < 0 or candidate_cost + MARGIN_MS <= current_cost:
+	if current_cost < 0:
+		entry.challenger = ""
 		entry.selected = candidate
-	entry.fallback = false
+		entry.fallback = current != "steam" and candidate == "steam"
+		return
+	if candidate == current or candidate_cost + MARGIN_MS > current_cost:
+		entry.challenger = ""
+		return
+	var candidate_probe = steam_probe if candidate == "steam" else entry.links[candidate].probe
+	if entry.challenger != candidate:
+		entry.challenger = candidate
+		entry.challenger_reply = candidate_probe.last_reply
+	elif candidate_probe.last_reply > entry.challenger_reply:
+		entry.selected = candidate
+		entry.challenger = ""
+		entry.fallback = false
 
 
 func _promote(entry: Dictionary, link) -> void:
