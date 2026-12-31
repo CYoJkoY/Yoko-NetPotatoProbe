@@ -449,8 +449,22 @@ func netp_run_test() -> void:
 	assert(not arena.visible and arena.live == null and members.visible)
 	assert(session.live != null and session.lobby_id == 700)
 	var dock := panel.get_node("Dock/Return") as Button
+	var normal := dock.get_stylebox("normal") as StyleBoxFlat
+	for state in ["hover", "pressed", "focus"]:
+		var style := dock.get_stylebox(state) as StyleBoxFlat
+		for side in [0, 1, 2, 3]:
+			assert(style.get_corner_radius(side) == normal.get_corner_radius(side))
+			assert(style.get_expand_margin(side) == normal.get_expand_margin(side))
+			assert(style.get_border_width(side) == normal.get_border_width(side))
+		assert(style.shadow_size <= normal.shadow_size)
+	assert(dock.get_stylebox("hover").bg_color != normal.bg_color)
 	var original_wave: Reference = session.live
 	yield(netp_click(panel.get_node("Frame/Footer/Close")), "completed")
+	yield(create_timer(0.09), "timeout")
+	assert(panel.visible and not dock.visible and panel.rect_scale.x < 1.0 and panel.rect_scale.x > 0.08)
+	assert(panel.get_global_transform().xform(panel.rect_size * 0.5).x > get_root().get_visible_rect().get_center().x)
+	panel.leave_and_close()
+	yield(create_timer(0.22), "timeout")
 	yield(self, "idle_frame")
 	assert(not panel.visible and dock.is_visible_in_tree() and not get_root().gui_has_modal_stack())
 	assert(dock.get_node("Latency/Milliseconds").text == "本机" and not dock.get_node("Latency").get_child(0).visible)
@@ -474,11 +488,21 @@ func netp_run_test() -> void:
 	assert(panel.rect_scale == Vector2.ONE and panel.modulate.a == 1.0)
 	assert(scene.get_node("NetPotatoLobby") == panel and not arena.visible and session.live == original_wave)
 	yield(netp_click(panel.get_node("Frame/Footer/Leave")), "completed")
-	yield(self, "idle_frame")
+	panel.close_or_collapse()
+	yield(create_timer(0.17), "timeout")
+	var beam := panel.get_node("Dock/Beam") as ColorRect
+	assert(panel.visible and beam.is_visible_in_tree() and not dock.visible and session.lobby_id == 700)
+	assert(panel.rect_scale.y < 0.1 and beam.rect_size.x > beam.rect_size.y)
+	assert(beam.get_global_rect().get_center().distance_to(get_root().get_visible_rect().get_center()) <= 1.0)
+	var beam_width := beam.rect_size.x
+	yield(create_timer(0.06), "timeout")
+	assert(beam.rect_size.x < beam_width)
+	yield(panel, "tree_exited")
 	yield(self, "idle_frame")
 	assert(steam.left_lobby == 700 and not get_root().gui_has_modal_stack())
 	assert(not scene.has_node("NetPotatoLobby"))
 	assert(button.has_focus())
+	print("NetPotatoProbe: PASS aligned dock, animated collapse and centered power-off")
 	var cached_fingerprint := CompatibilityManifest.fingerprint(session.local_manifest)
 	assert(not cached_fingerprint.empty())
 	assert(cached_fingerprint == CompatibilityManifest.fingerprint(lan_session.local_manifest))

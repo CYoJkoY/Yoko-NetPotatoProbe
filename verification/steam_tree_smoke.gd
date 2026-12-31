@@ -197,6 +197,7 @@ func netp_room_created(room: int) -> void:
 		netp_fail("Owner cannot access private invitations")
 		return
 	panel.leave_and_close()
+	yield(panel, "tree_exited")
 	yield(self, "idle_frame")
 	if session.lobby_id != 0 or get_root().gui_has_modal_stack():
 		netp_fail("Closing the panel did not leave the room")

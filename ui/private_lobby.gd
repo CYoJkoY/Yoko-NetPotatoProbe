@@ -4,6 +4,9 @@ const LatencyIndicator = preload("latency_indicator.gd")
 const MemberRow = preload("member_row.gd")
 const InvitationCode = preload("../session/invitation_code.gd")
 const MEMBER_FONT = preload("res://resources/fonts/actual/base/font_26.tres")
+const DOCK_SCALE := 0.08
+const COLLAPSE_TIME := 0.23
+const POWER_OFF_TIME := 0.32
 
 const PHASES := {
 	"idle": "未连接 · 私人合作练习，不影响原版存档",
@@ -29,12 +32,21 @@ var native_hidden := false
 var native_return_pending := false
 var copied_digest := ""
 var clipboard_api = OS
+var _exiting := false
+var _disconnecting := false
 const ROUTE_NAMES := {"auto": "自动择优", "lan": "局域网直连", "steam": "Steam P2P", "nat": "NAT 打洞"}
 
 
 # ══════════════════════════════════════════ Extensions ══════════════════════════════════════════ #
 
+func _input(_event: InputEvent) -> void:
+	if _exiting:
+		get_tree().set_input_as_handled()
+
+
 func _process(_delta: float) -> void:
+	if _exiting:
+		return
 	if native_pending or native_hidden:
 		_poll_native_resume()
 		return
@@ -49,6 +61,8 @@ func _process(_delta: float) -> void:
 
 
 func _ready() -> void:
+	set_process_input(false)
+	_style_dock()
 	$Dock/Return/Latency.compact = true
 	$Dock/Return/Latency.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var viewport := get_viewport()
@@ -95,6 +109,8 @@ func bind_session(lobby: Node, manifest_scan: Reference = null, lan_lobby: Node 
 
 
 func refresh() -> void:
+	if _exiting:
+		return
 	refresh_after = OS.get_ticks_msec() + 500
 	var state: Dictionary = session.room_status()
 	$Frame/Footer/Leave.visible = state.phase == "lobby"
@@ -281,25 +297,85 @@ func open_fullscreen() -> void:
 	fit_layout_for_size(get_viewport_rect().size)
 
 
+func _style_dock() -> void:
+	var button := $Dock/Return as Button
+	var normal := button.get_stylebox("normal") as StyleBoxFlat
+	var hover := normal.duplicate() as StyleBoxFlat
+	hover.bg_color = Color("30383c")
+	hover.border_color = Color("8ee6b6")
+	button.add_stylebox_override("hover", hover)
+	var pressed := hover.duplicate() as StyleBoxFlat
+	pressed.bg_color = Color("172923")
+	button.add_stylebox_override("pressed", pressed)
+	var focus := hover.duplicate() as StyleBoxFlat
+	focus.draw_center = false
+	focus.shadow_size = 0
+	button.add_stylebox_override("focus", focus)
+
+
+func _dock_pivot() -> Vector2:
+	var center := rect_size * 0.5
+	var target: Vector2 = $Dock/Return.get_global_rect().get_center() - rect_position
+	return center + (target - center) / (1.0 - DOCK_SCALE)
+
+
 func restore_room() -> void:
 	if not $Dock/Return.visible or session.lobby_id == 0 or get_viewport().gui_has_modal_stack():
 		return
-	var origin: Vector2 = $Dock/Return.get_global_rect().get_center()
 	$Dock/Return.hide()
 	refresh()
 	open_fullscreen()
-	rect_pivot_offset = origin - rect_position
+	rect_pivot_offset = _dock_pivot()
 	var tween := $RestoreTween
-	rect_scale = Vector2.ONE * 0.08
+	rect_scale = Vector2.ONE * DOCK_SCALE
 	modulate.a = 0.0
 	tween.interpolate_property(self, "rect_scale", rect_scale, Vector2.ONE, 0.26, Tween.TRANS_CUBIC, Tween.EASE_OUT)
 	tween.interpolate_property(self, "modulate:a", 0.0, 1.0, 0.16, Tween.TRANS_QUAD, Tween.EASE_OUT)
 	tween.start()
 
 
+func close_or_collapse() -> void:
+	if session.lobby_id == 0:
+		leave_and_close()
+	else:
+		_begin_exit(false)
+
+
 func leave_and_close() -> void:
-	session.leave_room()
-	hide()
+	_begin_exit(true)
+
+
+func _begin_exit(disconnect_room: bool) -> void:
+	if _exiting or not visible or native_pending:
+		return
+	_exiting = true
+	_disconnecting = disconnect_room
+	set_process_input(true)
+	var tween := $RestoreTween
+	tween.remove_all()
+	var duration := POWER_OFF_TIME if disconnect_room else COLLAPSE_TIME
+	if disconnect_room:
+		rect_pivot_offset = rect_size * 0.5
+		tween.interpolate_method(self, "_power_off", 0.0, 1.0, duration, Tween.TRANS_LINEAR, Tween.EASE_IN)
+	else:
+		rect_pivot_offset = _dock_pivot()
+		tween.interpolate_property(self, "rect_scale", rect_scale, Vector2.ONE * DOCK_SCALE, duration, Tween.TRANS_CUBIC, Tween.EASE_IN)
+		tween.interpolate_property(self, "modulate:a", modulate.a, 0.0, duration, Tween.TRANS_QUAD, Tween.EASE_IN)
+	tween.interpolate_deferred_callback(self, duration, "hide")
+	tween.start()
+
+
+func _power_off(progress: float) -> void:
+	var flatten := clamp(progress / 0.46, 0.0, 1.0)
+	var pinch := clamp((progress - 0.5) / 0.42, 0.0, 1.0)
+	var width := 1.0 - 0.99 * pinch * pinch
+	rect_scale = Vector2(width, max(0.003, 1.0 - flatten * flatten))
+	modulate.a = 1.0 - flatten * flatten
+	var beam := $Dock/Beam as ColorRect
+	beam.rect_size = Vector2(rect_size.x * width, 28.0 - 18.0 * pinch)
+	beam.rect_position = rect_position + (rect_size - beam.rect_size) * 0.5
+	beam.modulate.a = clamp((progress - 0.26) / 0.18, 0.0, 1.0) * clamp((1.0 - progress) / 0.15, 0.0, 1.0)
+	beam.visible = beam.modulate.a > 0.0
 
 
 func _fit_member_rows(content_width: float) -> void:
@@ -562,11 +638,15 @@ func on_session_error(message: String) -> void:
 
 func on_panel_hidden() -> void:
 	$RestoreTween.remove_all()
+	$Dock/Beam.hide()
+	_exiting = false
+	set_process_input(false)
 	rect_scale = Vector2.ONE
+	rect_pivot_offset = Vector2.ZERO
 	modulate.a = 1.0
 	if native_hidden:
 		return
-	if session.lobby_id > 0:
+	if not _disconnecting and session.lobby_id > 0:
 		if active_wave != null:
 			active_wave.movement = Vector2.ZERO
 		$Dock/Return/Latency.bind_session(session)

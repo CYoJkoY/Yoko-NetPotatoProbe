@@ -57,6 +57,11 @@ Require every expected PASS marker and no `SCRIPT ERROR`/failed assertion. Stati
 
 ## Lobby layout
 
+### Version 0.4.54 local coverage
+
+- `lobby_ui_tests.gd` checks that hover, press and focus do not extend the signal button outline. It observes the panel shrinking toward the button without disconnecting, then restores the same panel and verifies that the power-off beam is centered and shrinks before the room disconnects. A second action during either transition must not interrupt it.
+- `native_menu_tests.gd` closes an idle panel through the power-off animation and checks that the online menu remains usable afterward.
+
 ### Version 0.4.53 local coverage
 
 The inset panel supersedes the previous edge-to-edge layout. Check that collapsing releases the modal layer, the single host reading follows a simulated host change, and a click expands the original panel and wave instance. Explicit leave must release membership. Practice checks keyboard selection, free movement, revival and constant camera scale. Native tests cover local sprite copying, ghost-only poses, loss of the followed peer, simulated revival and two-process defeat/retargeting. These checks do not establish hardware network quality or visual fidelity for custom character renderers.

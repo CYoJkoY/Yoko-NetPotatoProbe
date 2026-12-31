@@ -434,6 +434,7 @@ func finish_duo(session: Node, peer_id: int, previous: Node, progress: Node, run
 		yield(self, "idle_frame")
 		assert(panel.visible and not panel.native_pending and session.lobby_id == 700)
 		panel.leave_and_close()
+		yield(panel, "tree_exited")
 		yield(self, "idle_frame")
 		assert(not is_instance_valid(panel) and session.lobby_id == 0)
 		print("NetPotatoProbe: PASS native lobby resume, return and explicit leave")

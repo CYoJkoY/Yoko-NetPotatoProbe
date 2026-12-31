@@ -353,6 +353,25 @@ text = "关闭"
 [node name="Dock" type="CanvasLayer" parent="."]
 layer = 20
 
+[node name="Beam" type="ColorRect" parent="Dock"]
+visible = false
+mouse_filter = 2
+color = Color( 0.46, 0.86, 1, 0.18 )
+
+[node name="Glow" type="ColorRect" parent="Dock/Beam"]
+anchor_top = 0.33
+anchor_right = 1.0
+anchor_bottom = 0.67
+mouse_filter = 2
+color = Color( 0.65, 0.92, 1, 0.55 )
+
+[node name="Core" type="ColorRect" parent="Dock/Beam"]
+anchor_top = 0.43
+anchor_right = 1.0
+anchor_bottom = 0.57
+mouse_filter = 2
+color = Color( 0.97, 1, 1, 1 )
+
 [node name="Return" type="Button" parent="Dock"]
 visible = false
 theme = ExtResource( 5 )
@@ -386,5 +405,5 @@ script = ExtResource( 3 )
 [connection signal="pressed" from="Frame/Body/Layout/Native/Start" to="." method="on_native_pressed" binds= [ true ]]
 [connection signal="pressed" from="Frame/Body/Layout/Native/Resume" to="." method="on_native_pressed" binds= [ false ]]
 [connection signal="pressed" from="Frame/Body/Layout/Native/Reduced" to="." method="on_native_pressed" binds= [ false, true ]]
-[connection signal="pressed" from="Frame/Footer/Close" to="." method="hide"]
+[connection signal="pressed" from="Frame/Footer/Close" to="." method="close_or_collapse"]
 [connection signal="pressed" from="Frame/Footer/Leave" to="." method="leave_and_close"]
