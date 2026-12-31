@@ -58,3 +58,12 @@ func netp_local_defeated(player: Node2D) -> void:
 	_fallback = _add_target()
 	_fallback.global_position = player.global_position
 	_refresh()
+
+
+func netp_local_revived() -> void:
+	if _fallback != null:
+		_spawner.targetable_pets.erase(_fallback)
+		_fallback.dead = true
+		_fallback.queue_free()
+		_fallback = null
+		_refresh()

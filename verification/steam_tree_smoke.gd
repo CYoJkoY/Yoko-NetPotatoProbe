@@ -125,7 +125,7 @@ func netp_start() -> void:
 		return
 	if OS.get_cmdline_args().has("--netpotato-lobby"):
 		timeout.disconnect("timeout", self, "netp_fail")
-		panel.connect("popup_hide", self, "quit", [0], CONNECT_DEFERRED)
+		panel.connect("tree_exited", self, "quit", [0], CONNECT_DEFERRED)
 		print("NetPotatoProbe: interactive mode, waiting for a private invitation or manual room creation")
 		netp_watch_room(evidence)
 		return
@@ -139,7 +139,7 @@ func netp_start() -> void:
 
 func netp_watch_room(evidence: Script) -> void:
 	var previous := ""
-	while is_instance_valid(panel) and panel.visible and is_instance_valid(session):
+	while is_instance_valid(panel) and is_instance_valid(session):
 		var sample: String = evidence.netp_sample(session)
 		var signature := sample.get_slice(" links=", 0)
 		if not sample.empty() and signature != previous:
@@ -196,7 +196,7 @@ func netp_room_created(room: int) -> void:
 	if not panel.get_node("Frame/Body/Layout/Actions/Invite").is_visible_in_tree():
 		netp_fail("Owner cannot access private invitations")
 		return
-	panel.hide()
+	panel.leave_and_close()
 	yield(self, "idle_frame")
 	if session.lobby_id != 0 or get_root().gui_has_modal_stack():
 		netp_fail("Closing the panel did not leave the room")

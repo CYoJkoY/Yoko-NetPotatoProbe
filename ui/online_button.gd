@@ -52,6 +52,7 @@ func netp_finish_open_private_lobby() -> void:
 		return
 	var panel: PopupPanel = _netp_entry.netp_open_lobby(scene)
 	if panel != null:
+		panel.connect("popup_hide", self, "netp_restore_focus", [], CONNECT_DEFERRED)
 		panel.connect("tree_exited", self, "netp_restore_focus", [], CONNECT_DEFERRED)
 
 

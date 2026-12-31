@@ -1,7 +1,7 @@
 {
   "name": "NetPotatoProbe",
   "namespace": "Yoko",
-  "version_number": "0.4.52",
+  "version_number": "0.4.53",
   "description": "Private Steam/LAN rooms, optional mixed LAN/NAT motion routes, per-path RTT, versioned Mod state, host handover and checkpoints. Experimental; not a full run.",
   "website_url": "",
   "dependencies": [],

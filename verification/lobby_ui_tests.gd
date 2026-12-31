@@ -68,6 +68,15 @@ func netp_click(button: Button) -> void:
 		yield(self, "idle_frame")
 
 
+func netp_spectator_key(code: int) -> void:
+	for pressed in [true, false]:
+		var key := InputEventKey.new()
+		key.scancode = code
+		key.pressed = pressed
+		Input.parse_input_event(key)
+		yield(self, "idle_frame")
+
+
 func netp_accept(pressed: bool) -> void:
 	var event := InputEventAction.new()
 	event.action = "ui_accept"
@@ -219,9 +228,8 @@ func netp_run_test() -> void:
 	assert(panel.get_node("Frame/Header/Intro").text.find("在线合作") >= 0)
 	var popup_bounds: Rect2 = panel.get_global_rect()
 	var scroll_bounds: Rect2 = panel.get_node("Frame/Body").get_global_rect()
-	assert(abs(popup_bounds.position.x) <= 1 and abs(popup_bounds.position.y) <= 1)
-	assert(abs(popup_bounds.size.x - get_root().get_visible_rect().size.x) <= 1)
-	assert(abs(popup_bounds.size.y - get_root().get_visible_rect().size.y) <= 1)
+	assert(popup_bounds.position.x >= 16 and popup_bounds.position.y >= 16)
+	assert(popup_bounds.get_center().distance_to(get_root().get_visible_rect().get_center()) <= 1)
 	assert(scroll_bounds.position.x >= popup_bounds.position.x + 20 and scroll_bounds.position.y > popup_bounds.position.y + 40)
 	assert(scroll_bounds.end.x <= popup_bounds.end.x - 20 and scroll_bounds.end.y < popup_bounds.end.y - 54)
 	assert(panel.get_node("Frame/Body").follow_focus)
@@ -352,7 +360,7 @@ func netp_run_test() -> void:
 	assert(panel.get_node("Frame/Body").get_v_scrollbar().max_value > 0)
 	for path in ["HostLatency", "Actions"]:
 		assert(netp_rect_contains(layout.get_global_rect(), panel.get_node("Frame/Body/Layout/" + path).get_global_rect()))
-	assert(netp_rect_contains(panel.get_global_rect(), panel.get_node("Frame/Leave").get_global_rect()))
+	assert(netp_rect_contains(panel.get_global_rect(), panel.get_node("Frame/Footer").get_global_rect()))
 	var capture := OS.get_environment("NETPOTATO_LOBBY_CAPTURE")
 	if not capture.empty():
 		yield(netp_capture(capture), "completed")
@@ -367,10 +375,10 @@ func netp_run_test() -> void:
 			yield(self, "idle_frame")
 		panel.fit_layout_for_size(viewport_size)
 		yield(self, "idle_frame")
-		print("NetPotatoProbe: fullscreen resize ", viewport_size, " panel=", panel.get_global_rect(), " body=", panel.get_node("Frame/Body").get_global_rect(), " leave=", panel.get_node("Frame/Leave").get_global_rect())
-		assert(abs(panel.rect_size.x - viewport_size.x) <= 1.0 and abs(panel.rect_size.y - viewport_size.y) <= 1.0)
-		assert(abs(panel.rect_position.x) <= 1.0 and abs(panel.rect_position.y) <= 1.0)
-		assert(netp_rect_contains(panel.get_global_rect(), panel.get_node("Frame/Leave").get_global_rect()))
+		print("NetPotatoProbe: inset resize ", viewport_size, " panel=", panel.get_global_rect())
+		assert(panel.get_global_rect().get_center().distance_to(viewport_size / 2) <= 1)
+		assert(panel.rect_position.x >= 16 and panel.rect_position.y >= 16)
+		assert(netp_rect_contains(panel.get_global_rect(), panel.get_node("Frame/Footer").get_global_rect()))
 		assert(abs(copy_invitation.rect_size.x - rotate.rect_size.x) <= 1.0)
 		assert(panel.get_node("Frame/Body").get_h_scrollbar().max_value <= panel.get_node("Frame/Body").rect_size.x)
 		assert(netp_buttons_fit(panel, panel))
@@ -400,12 +408,36 @@ func netp_run_test() -> void:
 	assert(not members.visible and not panel.get_node("Frame/Body/Layout/Peer").visible)
 	assert(netp_rect_contains(get_root().get_visible_rect(), panel.get_global_rect()))
 	assert(netp_rect_contains(layout.get_global_rect(), arena.get_global_rect()))
-	panel.get_node("Frame/Leave").grab_focus()
+	panel.get_node("Frame/Footer/Close").grab_focus()
 	yield(self, "idle_frame")
-	assert(panel.get_node("Frame/Leave").has_focus())
-	assert(netp_rect_contains(panel.get_global_rect(), panel.get_node("Frame/Leave").get_global_rect()))
+	assert(panel.get_node("Frame/Footer/Close").has_focus())
+	assert(netp_rect_contains(panel.get_global_rect(), panel.get_node("Frame/Footer").get_global_rect()))
 	assert("等待成员确认" in arena.hud(OS.get_ticks_msec()))
 	assert(session.live.frame.players.size() == 8)
+	var local: Array = session.live.frame.players[session.live.player]
+	var health: int = local[arena.Wave.HP]
+	local[arena.Wave.HP] = 0
+	yield(self, "idle_frame")
+	yield(self, "idle_frame")
+	assert(arena.ghost != null and session.live.movement == Vector2.ZERO)
+	yield(netp_spectator_key(KEY_E), "completed")
+	var watched = arena.ghost.target
+	assert(watched != null and watched != session.live.player)
+	yield(netp_spectator_key(KEY_E), "completed")
+	assert(arena.ghost.target != watched)
+	yield(netp_spectator_key(KEY_Q), "completed")
+	assert(arena.ghost.target == watched)
+	yield(netp_spectator_key(KEY_F), "completed")
+	assert(arena.ghost.target == null and local[arena.Wave.HP] == 0)
+	var left: Transform2D = arena.camera_transform(Vector2.ZERO)
+	var right: Transform2D = arena.camera_transform(arena.WORLD.end)
+	assert(left.x == right.x and left.y == right.y and left.origin != right.origin)
+	assert(left.x.x == left.y.y and left.xform(arena.WORLD.end).x > arena.rect_size.x)
+	local[arena.Wave.HP] = health
+	yield(self, "idle_frame")
+	yield(self, "idle_frame")
+	assert(arena.ghost == null)
+	print("NetPotatoProbe: PASS practice spectator keys, local framing and revival")
 	var report: String = session.diagnostic_status(session.room_status())
 	assert(report.count("relay:pong") == 7 and "epoch=1" in report and "present=8" in report)
 	for member in steam.members:
@@ -416,7 +448,32 @@ func netp_run_test() -> void:
 	yield(self, "idle_frame")
 	assert(not arena.visible and arena.live == null and members.visible)
 	assert(session.live != null and session.lobby_id == 700)
-	panel.hide()
+	var dock := panel.get_node("Dock/Return") as Button
+	var original_wave: Reference = session.live
+	yield(netp_click(panel.get_node("Frame/Footer/Close")), "completed")
+	yield(self, "idle_frame")
+	assert(not panel.visible and dock.is_visible_in_tree() and not get_root().gui_has_modal_stack())
+	assert(dock.get_node("Latency/Milliseconds").text == "本机" and not dock.get_node("Latency").get_child(0).visible)
+	assert(session.lobby_id == 700 and session.live == original_wave)
+	var prior_host: String = original_wave.host
+	steam.route_queries.clear()
+	dock.get_node("Latency").refresh_host()
+	assert(steam.route_queries.empty())
+	original_wave.host = str(steam.local_id + 2)
+	yield(create_timer(0.4), "timeout")
+	assert(dock.get_node("Latency/Milliseconds").text == "50 ms" and dock.get_node("Latency").state == 0)
+	assert(not steam.route_queries.empty())
+	for queried_id in steam.route_queries:
+		assert(queried_id == steam.local_id + 2)
+	original_wave.host = prior_host
+	print("NetPotatoProbe: PASS collapsed room tracks the current host")
+	yield(netp_click(dock), "completed")
+	yield(self, "idle_frame")
+	assert(panel.visible and not dock.visible and panel.rect_scale.x < 1.0)
+	yield(create_timer(0.35), "timeout")
+	assert(panel.rect_scale == Vector2.ONE and panel.modulate.a == 1.0)
+	assert(scene.get_node("NetPotatoLobby") == panel and not arena.visible and session.live == original_wave)
+	yield(netp_click(panel.get_node("Frame/Footer/Leave")), "completed")
 	yield(self, "idle_frame")
 	yield(self, "idle_frame")
 	assert(steam.left_lobby == 700 and not get_root().gui_has_modal_stack())

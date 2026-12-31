@@ -38,6 +38,10 @@ func _process(_delta: float) -> void:
 	if native_pending or native_hidden:
 		_poll_native_resume()
 		return
+	if $Dock/Return.visible and session.lobby_id == 0:
+		$Dock/Return.hide()
+		queue_free()
+		return
 	if visible and session != null and OS.get_ticks_msec() >= refresh_after:
 		refresh()
 	if visible and in_arena:
@@ -45,6 +49,8 @@ func _process(_delta: float) -> void:
 
 
 func _ready() -> void:
+	$Dock/Return/Latency.compact = true
+	$Dock/Return/Latency.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var viewport := get_viewport()
 	if not viewport.is_connected("size_changed", self, "on_viewport_size_changed"):
 		viewport.connect("size_changed", self, "on_viewport_size_changed")
@@ -91,6 +97,9 @@ func bind_session(lobby: Node, manifest_scan: Reference = null, lan_lobby: Node 
 func refresh() -> void:
 	refresh_after = OS.get_ticks_msec() + 500
 	var state: Dictionary = session.room_status()
+	$Frame/Footer/Leave.visible = state.phase == "lobby"
+	$Frame/Footer/Close.disabled = native_pending
+	$Frame/Footer/Close.text = "收起房间" if state.phase == "lobby" else ("关闭" if state.phase == "idle" else "取消并关闭")
 	call_deferred("fit_layout")
 	$Frame/Body/Layout/HostLatency.refresh_host()
 	if Engine.has_singleton("Steam"):
@@ -153,9 +162,7 @@ func refresh() -> void:
 			save_status = "缺员，暂停保存"
 		layout.get_node("Identity").text = "主机 %s  ·  第 %d 任  ·  %s" % [active_wave.host, active_wave.epoch, save_status if not save_status.empty() else "自动射击"]
 		layout.get_node("Phase").text = layout.get_node("Arena").hud(OS.get_ticks_msec())
-		$Frame/Leave.text = "离开房间并关闭"
 		return
-	$Frame/Leave.text = "关闭" if idle else "取消并关闭"
 	if scan != null or not scan_error.empty():
 		layout.get_node("Phase").text = "正在加载启动时的 Mod 清单：%d / %d" % [scan.index, scan.manifest.mods.size()] if scan != null else scan_error
 		set_member_notice("")
@@ -225,7 +232,6 @@ func refresh() -> void:
 		layout.get_node("Phase").text = "正在核对所有成员的本地进度…"
 	if state.members.empty():
 		set_member_notice("等待来宾加入")
-	$Frame/Leave.text = "离开房间并关闭"
 
 
 func on_route_selected(index: int) -> void:
@@ -250,8 +256,9 @@ func fit_layout() -> void:
 
 func fit_layout_for_size(viewport_size: Vector2) -> void:
 	var panel_margin: Vector2 = get_stylebox("panel").get_minimum_size()
-	var panel_size := Vector2(max(320.0, viewport_size.x), max(240.0, viewport_size.y))
-	var fixed_height: float = $Frame/Header.get_combined_minimum_size().y + $Frame/Leave.get_combined_minimum_size().y + 2 * $Frame.get_constant("separation")
+	var inset := round(clamp(min(viewport_size.x, viewport_size.y) * 0.045, 16.0, 64.0))
+	var panel_size := viewport_size - Vector2.ONE * (2.0 * inset)
+	var fixed_height: float = $Frame/Header.get_combined_minimum_size().y + $Frame/Footer.get_combined_minimum_size().y + 2 * $Frame.get_constant("separation")
 	$Frame/Body.rect_min_size = Vector2($Frame/Body.rect_min_size.x, max(120.0, panel_size.y - panel_margin.y - fixed_height))
 	var scrollbar_width: float = $Frame/Body.get_v_scrollbar().get_combined_minimum_size().x
 	var content_width: float = floor(panel_size.x - panel_margin.x - scrollbar_width - 8.0)
@@ -264,14 +271,35 @@ func fit_layout_for_size(viewport_size: Vector2) -> void:
 	rect_min_size = panel_size
 	$Frame.rect_min_size = panel_size - panel_margin
 	rect_size = panel_size
-	rect_position = Vector2.ZERO
+	rect_position = Vector2.ONE * inset
 
 
 func open_fullscreen() -> void:
 	var viewport_size: Vector2 = get_viewport_rect().size
 	fit_layout_for_size(viewport_size)
-	popup(Rect2(Vector2.ZERO, viewport_size))
+	popup(Rect2(rect_position, rect_size))
 	fit_layout_for_size(get_viewport_rect().size)
+
+
+func restore_room() -> void:
+	if not $Dock/Return.visible or session.lobby_id == 0 or get_viewport().gui_has_modal_stack():
+		return
+	var origin: Vector2 = $Dock/Return.get_global_rect().get_center()
+	$Dock/Return.hide()
+	refresh()
+	open_fullscreen()
+	rect_pivot_offset = origin - rect_position
+	var tween := $RestoreTween
+	rect_scale = Vector2.ONE * 0.08
+	modulate.a = 0.0
+	tween.interpolate_property(self, "rect_scale", rect_scale, Vector2.ONE, 0.26, Tween.TRANS_CUBIC, Tween.EASE_OUT)
+	tween.interpolate_property(self, "modulate:a", 0.0, 1.0, 0.16, Tween.TRANS_QUAD, Tween.EASE_OUT)
+	tween.start()
+
+
+func leave_and_close() -> void:
+	session.leave_room()
+	hide()
 
 
 func _fit_member_rows(content_width: float) -> void:
@@ -486,6 +514,7 @@ func on_native_pressed(create: bool, reduced: bool = false) -> void:
 		$Frame/Body/Layout/Notice.text = reason
 		return
 	native_pending = true
+	$Frame/Footer/Close.disabled = true
 	$Frame/Body/Layout/Actions.hide()
 	$Frame/Body/Layout/Native.hide()
 	$Frame/Body/Layout/Notice.text = "正在核对共同进度，请所有队友选择存档槽 %d 并确认。" % slot
@@ -532,8 +561,16 @@ func on_session_error(message: String) -> void:
 
 
 func on_panel_hidden() -> void:
-	$Frame/Body/Layout/Key.clear()
+	$RestoreTween.remove_all()
+	rect_scale = Vector2.ONE
+	modulate.a = 1.0
 	if native_hidden:
 		return
-	session.leave_room()
+	if session.lobby_id > 0:
+		if active_wave != null:
+			active_wave.movement = Vector2.ZERO
+		$Dock/Return/Latency.bind_session(session)
+		$Dock/Return.show()
+		return
+	$Frame/Body/Layout/Key.clear()
 	queue_free()

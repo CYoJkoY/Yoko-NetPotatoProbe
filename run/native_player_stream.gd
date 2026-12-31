@@ -13,6 +13,8 @@ const MAX_COORD := 1000000
 
 var checkpoint := ""
 var poses := {}
+var ghosts := {}
+var ghost_source: WeakRef
 var _source: WeakRef
 var _sequences := {}
 var _sequence := 0
@@ -40,6 +42,10 @@ func sample(now: int) -> Dictionary:
 	if not is_instance_valid(player) or not player.is_inside_tree() or player.get_tree().paused:
 		return {}
 	var position: Vector2 = player.global_position.round()
+	if player.dead and ghost_source != null:
+		var ghost = ghost_source.get_ref()
+		if is_instance_valid(ghost):
+			position = ghost.global_position.round()
 	if not _valid_coordinate(position.x) or not _valid_coordinate(position.y):
 		return {}
 	_sequence += 1
@@ -77,21 +83,27 @@ func receive(peer_id: int, message: Dictionary, now: int, probe: Reference = nul
 			pose.contact_until = sampled_at + CONTACT_MAX_AGE_MS
 	_sequences[peer_id] = int(message.sequence)
 	if message.alive:
+		ghosts.erase(peer_id)
 		poses[peer_id] = pose
 		if timeline == null:
 			timeline = Timeline.new()
 			_timelines[peer_id] = timeline
 		timeline.probe = probe
 		timeline.push(int(message.sample_ms), now, {peer_id: pose})
-	elif not poses.erase(peer_id):
-		return true
 	else:
+		ghosts[peer_id] = pose
+		if not poses.erase(peer_id):
+			return true
 		_timelines.erase(peer_id)
 	emit_signal("pose_changed", peer_id)
 	return true
 
 
 func prune(now: int) -> void:
+	if not ghosts.empty():
+		for peer_id in ghosts.keys():
+			if now >= ghosts[peer_id].expires:
+				ghosts.erase(peer_id)
 	for peer_id in poses.keys():
 		if now >= poses[peer_id].expires:
 			poses.erase(peer_id)

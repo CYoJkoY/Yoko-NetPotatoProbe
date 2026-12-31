@@ -19,10 +19,14 @@ border_width_top = 5
 border_width_right = 5
 border_width_bottom = 5
 border_color = Color( 0, 0, 0, 1 )
-corner_radius_top_left = 8
-corner_radius_top_right = 8
-corner_radius_bottom_right = 8
-corner_radius_bottom_left = 8
+corner_radius_top_left = 28
+corner_radius_top_right = 28
+corner_radius_bottom_right = 28
+corner_radius_bottom_left = 28
+corner_detail = 12
+shadow_color = Color( 0, 0, 0, 0.42 )
+shadow_size = 10
+shadow_offset = Vector2( 0, 5 )
 
 [sub_resource type="StyleBoxEmpty" id=2]
 content_margin_top = 8.0
@@ -194,6 +198,7 @@ custom_colors/font_color = Color( 1, 1, 1, 1 )
 [node name="InviteDivider" type="HSeparator" parent="Frame/Body/Layout"]
 
 [node name="Arena" type="Control" parent="Frame/Body/Layout"]
+rect_clip_content = true
 visible = false
 rect_min_size = Vector2( 0, 320 )
 script = ExtResource( 2 )
@@ -327,11 +332,46 @@ custom_fonts/font = ExtResource( 4 )
 autowrap = true
 custom_colors/font_color = Color( 1, 0.84, 0.5, 1 )
 
-[node name="Leave" type="Button" parent="Frame"]
+[node name="Footer" type="HBoxContainer" parent="Frame"]
+custom_constants/separation = 16
+
+[node name="Leave" type="Button" parent="Frame/Footer"]
+visible = false
+size_flags_horizontal = 3
+custom_fonts/font = ExtResource( 4 )
+rect_min_size = Vector2( 0, 54 )
+text = "离开房间"
+
+[node name="Close" type="Button" parent="Frame/Footer"]
+size_flags_horizontal = 3
 custom_fonts/font = ExtResource( 4 )
 rect_min_size = Vector2( 0, 54 )
 text = "关闭"
 
+[node name="RestoreTween" type="Tween" parent="."]
+
+[node name="Dock" type="CanvasLayer" parent="."]
+layer = 20
+
+[node name="Return" type="Button" parent="Dock"]
+visible = false
+theme = ExtResource( 5 )
+anchor_left = 1.0
+anchor_right = 1.0
+margin_left = -208.0
+margin_right = -18.0
+margin_top = 18.0
+margin_bottom = 76.0
+custom_styles/normal = SubResource( 1 )
+hint_tooltip = "返回私人房间"
+
+[node name="Latency" type="HBoxContainer" parent="Dock/Return"]
+anchor_right = 1.0
+anchor_bottom = 1.0
+alignment = 1
+script = ExtResource( 3 )
+
+[connection signal="pressed" from="Dock/Return" to="." method="restore_room" flags=2]
 [connection signal="popup_hide" from="." to="." method="on_panel_hidden"]
 [connection signal="item_selected" from="Frame/Body/Layout/Mode" to="." method="on_mode_selected"]
 [connection signal="pressed" from="Frame/Body/Layout/Actions/Create" to="." method="on_create_pressed"]
@@ -346,4 +386,5 @@ text = "关闭"
 [connection signal="pressed" from="Frame/Body/Layout/Native/Start" to="." method="on_native_pressed" binds= [ true ]]
 [connection signal="pressed" from="Frame/Body/Layout/Native/Resume" to="." method="on_native_pressed" binds= [ false ]]
 [connection signal="pressed" from="Frame/Body/Layout/Native/Reduced" to="." method="on_native_pressed" binds= [ false, true ]]
-[connection signal="pressed" from="Frame/Leave" to="." method="hide"]
+[connection signal="pressed" from="Frame/Footer/Close" to="." method="hide"]
+[connection signal="pressed" from="Frame/Footer/Leave" to="." method="leave_and_close"]
