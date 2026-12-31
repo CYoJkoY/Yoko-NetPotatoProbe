@@ -34,6 +34,8 @@ The table below distinguishes observed results from planned or unverified behavi
 | --- | --- |
 | Private lobby creation, eight-seat limit, metadata readback and leaving the room | One Steam client running Brotato 1.2.0.8, Mod Loader 6.3.0 and GodotSteam 3.31 |
 | Private LAN compatibility handshake, independent host/guest practice simulation, RTT probe, guest departure and host port reuse | Two Godot development processes on one machine using `127.0.0.1`; not a physical-LAN test |
+| Idle LAN lobby succession, fresh invitation secret, preserved removals and reconnection UI | Three session instances on loopback, plus the development menu regression; not abrupt-host-loss or mid-combat migration |
+| Eight-seat sustained LAN queue and reliable-message checks | A 120-second single-machine fixture; see [testing](docs/testing.md#version-0457-continuity-lan-succession-and-sustained-load) for results and limits |
 | Compatibility checks, movement, host handover and checkpoint recovery | Local simulations with up to eight participants |
 | Separate path comparison experiment (not enabled in play) | ENet loopback against simulated Steam with injected delay |
 | Disk recovery with a different coordinator, delayed receipts and a failed write | Two and eight simulated players, separate write and restart processes |
@@ -167,7 +169,9 @@ itself restore an interrupted battle.
 
 New LAN codes carry a secret, not a host address. Copying a code opens the host's discovery listener. Only joining with a LAN invitation triggers a guest search: up to four limited broadcasts on UDP `27463` over three seconds. These contain a random challenge and a keyed proof, not the key, roster or room name. A matching host replies directly. Other devices on the link can still observe discovery traffic. A verified private IPv4 reply starts ENet on UDP `27462` and a separate membership and compatibility check. Steam invitations never start LAN discovery.
 
-LAN uses a host-relayed ENet star topology. It has no Internet NAT traversal, no seamless LAN host migration, and no encryption of gameplay packets. The room key is challenge-checked but must be shared privately; this handshake is not a substitute for transport encryption. Windows Firewall, Wi-Fi client isolation, VLAN routing and multiple network adapters can prevent connections. The host must remain online for the LAN session. The LAN identity is local to the installation, not an authenticated Steam identity.
+LAN uses a host-relayed ENet star topology. In an idle, fully verified lobby, a host who leaves through the room UI can offer succession to the next member. Remaining clients reconnect automatically, repeat compatibility checks and use a newly derived secret; old invitations become invalid and removed players stay excluded. A collapsed room keeps its return control during reconnection and displays an unavailable RTT rather than a fabricated reading. This is a new lobby, not seamless continuation of combat. Sudden host loss, departure during combat or recovery, and restoration of the original owner's permissions are not covered by this LAN succession path.
+
+Independent LAN rooms have no Internet NAT traversal and no encryption of gameplay packets. The room key is challenge-checked but must be shared privately; this handshake is not a substitute for transport encryption. Windows Firewall, Wi-Fi client isolation, VLAN routing and multiple network adapters can prevent reconnection. The LAN identity is local to the installation, not an authenticated Steam identity.
 
 If discovery times out, confirm both PCs share the same broadcast domain and permit Brotato on the private network, or create a new Steam room and send its code. There is no automatic Internet fallback from a private LAN invitation. Never forward these ports to the Internet.
 

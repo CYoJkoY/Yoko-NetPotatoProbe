@@ -50,7 +50,7 @@ func _process(_delta: float) -> void:
 	if native_pending or native_hidden:
 		_poll_native_resume()
 		return
-	if $Dock/Return.visible and session.lobby_id == 0:
+	if $Dock/Return.visible and session.lobby_id == 0 and not session.reconnecting_lan():
 		$Dock/Return.hide()
 		queue_free()
 		return
@@ -185,7 +185,10 @@ func refresh() -> void:
 		return
 	if state.phase != "lobby":
 		layout.get_node("Phase").text = PHASES[state.phase]
-		if session.lan != null:
+		if session.reconnecting_lan():
+			layout.get_node("Phase").text = "房主已离开，正在重连局域网房间…"
+			set_member_notice("正在查找新房主并重新校验房间，无需再次输入口令。")
+		elif session.lan != null:
 			layout.get_node("Phase").text = "正在连接并校验 LAN 房间" if state.phase == "joining" else PHASES[state.phase]
 			set_member_notice("局域网房主：建房并复制口令。\n来宾：粘贴口令即可自动查找同一局域网内的房主。")
 		else:
@@ -320,7 +323,9 @@ func _dock_pivot() -> Vector2:
 
 
 func restore_room() -> void:
-	if not $Dock/Return.visible or session.lobby_id == 0 or get_viewport().gui_has_modal_stack():
+	if not $Dock/Return.visible or get_viewport().gui_has_modal_stack():
+		return
+	if session.lobby_id == 0 and not session.reconnecting_lan():
 		return
 	$Dock/Return.hide()
 	refresh()
@@ -355,6 +360,7 @@ func _begin_exit(disconnect_room: bool) -> void:
 	tween.remove_all()
 	var duration := POWER_OFF_TIME if disconnect_room else COLLAPSE_TIME
 	if disconnect_room:
+		session.prepare_departure()
 		rect_pivot_offset = rect_size * 0.5
 		tween.interpolate_method(self, "_power_off", 0.0, 1.0, duration, Tween.TRANS_LINEAR, Tween.EASE_IN)
 	else:
@@ -646,7 +652,7 @@ func on_panel_hidden() -> void:
 	modulate.a = 1.0
 	if native_hidden:
 		return
-	if not _disconnecting and session.lobby_id > 0:
+	if not _disconnecting and (session.lobby_id > 0 or session.reconnecting_lan()):
 		if active_wave != null:
 			active_wave.movement = Vector2.ZERO
 		$Dock/Return/Latency.bind_session(session)

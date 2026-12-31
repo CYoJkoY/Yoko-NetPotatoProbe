@@ -3,6 +3,7 @@ extends SceneTree
 const LanTransport = preload("../session/lan_transport.gd")
 const Manifest = preload("../session/compatibility_manifest.gd")
 const Discovery = preload("../session/lan_discovery.gd")
+const Session = preload("../session/private_lobby_session.gd")
 
 
 func _init() -> void:
@@ -99,6 +100,57 @@ func test_group(host: Reference, guest: Reference, secret: String, manifest: Dic
 	print("NetPotatoProbe: PASS eight loopback LAN seats, duplicate rejection, relay, leave, rejoin and kick")
 
 
+func ready_room(room: Array) -> bool:
+	var deadline := OS.get_ticks_msec() + 4500
+	while OS.get_ticks_msec() < deadline:
+		poll_room(room)
+		var ready := true
+		for member in room:
+			if member.compatible_peers().size() != room.size() - 1 or member.lobby_id == 0 or member.lobby_id != room[0].lobby_id:
+				ready = false
+		if ready:
+			return true
+	return false
+
+
+func test_successor(manifest: Dictionary) -> bool:
+	var host := Session.new()
+	var next := Session.new()
+	var guest := Session.new()
+	var room := [host, next, guest]
+	for index in range(room.size()):
+		assert(room[index].initialize_lan(manifest, 10000000000000001 + index))
+	assert(host.create_private_room() and not host.prepare_departure())
+	var flushed: int = host.lan.receive_stats().flushed_ticks
+	host.poll(OS.get_ticks_msec())
+	assert(host.lan.receive_stats().flushed_ticks == flushed)
+	var secret := host.owner_key()
+	assert(next.join_lan("127.0.0.1", secret) and ready_room([host, next]))
+	assert(guest.join_lan("127.0.0.1", secret) and ready_room(room))
+	assert(not guest.prepare_departure())
+	host.lan.blocked.append(10000000000000004)
+	host.checkpoints = Reference.new()
+	assert(not host.prepare_departure())
+	host.checkpoints = null
+	assert(host.prepare_departure() and not host.prepare_departure())
+	var deadline := OS.get_ticks_msec() + 320
+	while OS.get_ticks_msec() < deadline and (next.lan.succession.empty() or guest.lan.succession.empty()):
+		poll_room([host.lan, next.lan, guest.lan])
+	assert(not next.lan.succession.empty() and not guest.lan.succession.empty())
+	host.leave_room()
+	next._resume_lan_lobby(OS.get_ticks_msec(), true)
+	guest._resume_lan_lobby(OS.get_ticks_msec(), true)
+	assert(guest.reconnecting_lan() and guest.room_status().phase == "discovering")
+	assert(next.is_room_owner() and next.owner_key() != secret and next.lan.blocked == [10000000000000004])
+	assert(ready_room([next, guest]) and guest.room_owner_id() == next.local_player_id())
+	assert(not guest.reconnecting_lan() and host.local_player_id() != guest.room_owner_id())
+	for member in room:
+		member.shutdown()
+		member.free()
+	print("NetPotatoProbe: PASS private LAN lobby succession, new secret, exclusions and compatibility recheck")
+	return true
+
+
 func run() -> void:
 	get_root().get_node("CursorManager").set_process(false)
 	create_timer(15.0).connect("timeout", self, "quit", [1])
@@ -164,5 +216,8 @@ func run() -> void:
 	test_group(host, guest, secret, manifest)
 	guest.close()
 	host.close()
+	if not test_successor(manifest):
+		quit(1)
+		return
 	print("NetPotatoProbe: private LAN transport handshake, manifest check, and payload passed")
 	quit(0)

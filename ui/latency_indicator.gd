@@ -114,6 +114,11 @@ func refresh_host() -> void:
 		return
 	var host := 0
 	target = "主机"
+	if session.reconnecting_lan():
+		show()
+		set_reading(-1)
+		hint_tooltip = "房主已离开，正在重连局域网房间…"
+		return
 	if session.live != null:
 		host = int(session.live.host)
 	elif session.checkpoints != null and session.checkpoints.enemy_stream != null:

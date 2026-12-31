@@ -266,7 +266,7 @@ func finish_message(now: int) -> Dictionary:
 	return {"type": FINISH_PACKET, "checkpoint": checkpoint, "epoch": _epoch, "sequence": sequence, "after_event": _last_event_frame, "host_ms": now, "contacts": _pending_contacts.values(), "halfway": halfway, "drop_count": _drop_count, "drops": _pending_drops.duplicate(), "consumable_count": _consumable_count, "consumables": _pending_consumables.duplicate()}
 
 
-func receive_finish(peer_id: int, message: Dictionary, now: int) -> bool:
+func receive_finish(peer_id: int, message: Dictionary, now: int, path_probe: Reference = null) -> bool:
 	if _finished or host <= 0 or peer_id != host or sequence < 1 or expired(now) or message.get("type") != FINISH_PACKET:
 		return false
 	if message.get("checkpoint") != checkpoint or message.get("epoch") != _epoch or message.get("after_event") != _last_event_frame:
@@ -277,9 +277,11 @@ func receive_finish(peer_id: int, message: Dictionary, now: int) -> bool:
 		return false
 	if not Timeline.LinkProbe.valid_stamp(message.get("host_ms")):
 		return false
-	if (not timeline.frames.empty() and message.host_ms < timeline.frames.back().stamp) or (timeline.probe != null and timeline.probe.packet_age(int(message.host_ms), now) >= TIMEOUT_MS):
+	if path_probe == null:
+		path_probe = timeline.probe
+	if (not timeline.frames.empty() and message.host_ms < timeline.frames.back().stamp) or (path_probe != null and path_probe.packet_age(int(message.host_ms), now) >= TIMEOUT_MS):
 		return false
-	var contact := _contact_for_local(message.get("contacts"), int(message.host_ms), now)
+	var contact := _contact_for_local(message.get("contacts"), int(message.host_ms), now, path_probe)
 	if contact.empty():
 		return false
 	if _source == null and (not _valid_batch(message, {}) or not _valid_consumable_batch(message)):
@@ -406,7 +408,9 @@ func _collect_contacts(shape: CollisionShape2D, birth: int, damage: int, poses: 
 				return
 
 
-func _contact_for_local(contacts, host_ms: int, now: int) -> Dictionary:
+func _contact_for_local(contacts, host_ms: int, now: int, path_probe: Reference = null) -> Dictionary:
+	if path_probe == null:
+		path_probe = timeline.probe
 	if not contacts is Array or contacts.size() > 7:
 		return {}
 	var seen := {}
@@ -423,7 +427,7 @@ func _contact_for_local(contacts, host_ms: int, now: int) -> Dictionary:
 		serials[event[1]] = true
 		if event[0] == str(local_peer):
 			result.serial = int(max(result.serial, event[1]))
-			var age: int = max(host_ms - int(event[4]), timeline.probe.packet_age(int(event[4]), now) if timeline.probe != null else 0)
+			var age: int = max(host_ms - int(event[4]), path_probe.packet_age(int(event[4]), now) if path_probe != null else 0)
 			if event[1] > _received_contact_serial and age < CONTACT_MAX_AGE_MS:
 				result.damage = int(event[3])
 	return result
@@ -487,7 +491,7 @@ func request_refresh(message: Dictionary, now: int) -> bool:
 	return true
 
 
-func receive(peer_id: int, message: Dictionary, now: int) -> bool:
+func receive(peer_id: int, message: Dictionary, now: int, path_probe: Reference = null) -> bool:
 	if _finished or _source != null or host <= 0 or peer_id != host or message.get("type") != PACKET or message.get("checkpoint") != checkpoint or message.get("catalog") != _catalog:
 		return false
 	if expired(now) or not Store.is_digest(message.get("epoch")) or (not _epoch.empty() and _epoch != message.epoch):
@@ -498,7 +502,9 @@ func receive(peer_id: int, message: Dictionary, now: int) -> bool:
 		return false
 	if not Store.valid_number(message.get("remaining_ms"), 0) or not message.get("halfway") is bool or (halfway and not message.halfway):
 		return false
-	var age: int = timeline.probe.packet_age(int(message.host_ms), now) if timeline.probe != null else 0
+	if path_probe == null:
+		path_probe = timeline.probe
+	var age: int = path_probe.packet_age(int(message.host_ms), now) if path_probe != null else 0
 	if age >= TIMEOUT_MS:
 		return false
 	var shots := {}
@@ -517,7 +523,7 @@ func receive(peer_id: int, message: Dictionary, now: int) -> bool:
 			return false
 		next[int(row[BIRTH])] = {"scene": scenes[int(row[KIND])], "position": Vector2(row[POS_X], row[POS_Y]),
 			"health": int(row[HEALTH]), "max_health": int(row[MAX_HEALTH]), "flags": int(row[FLAGS]), "contact": int(row[CONTACT])}
-	var contact := _contact_for_local(message.get("contacts"), int(message.host_ms), now)
+	var contact := _contact_for_local(message.get("contacts"), int(message.host_ms), now, path_probe)
 	if contact.empty() or not _valid_batch(message, next) or not _valid_consumable_batch(message):
 		return false
 	if message.has("anchor"):
@@ -531,6 +537,7 @@ func receive(peer_id: int, message: Dictionary, now: int) -> bool:
 	var positions := next if shots.empty() else next.duplicate()
 	for birth in shots:
 		positions[-birth] = shots[birth]
+	timeline.probe = path_probe
 	timeline.push(int(message.host_ms), now, positions)
 	_epoch = message.epoch
 	_expires = now + TIMEOUT_MS

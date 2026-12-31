@@ -97,6 +97,7 @@ var _battle_backend: Reference
 var _managed_requested := BattleBackend.requested()
 var _backend_epoch := -1
 var _discovery := LanDiscovery.new()
+var _expected_lan_owner := 0
 var _motion_interest := NativeMotionInterest.new()
 var _links: Reference
 var _direct_enabled := false
@@ -168,12 +169,18 @@ func poll(now: int = -1) -> void:
 				if not lan.open(address, lan.local_id, _room_key, local_manifest):
 					lan.error = "找到房主，但无法建立局域网连接。"
 		lan.poll(now)
+		if not lan.succession.empty():
+			_resume_lan_lobby(now)
+			return
+		if _expected_lan_owner > 0 and lan.owner > 0 and lan.owner != _expected_lan_owner:
+			lan.error = "局域网接任房主不匹配，请重新邀请。"
 		if not lan.error.empty():
 			var reason: String = lan.error
 			leave_room()
 			emit_signal("session_error", reason)
 			return
 		if lobby_id == 0 and lan.local_id in lan.members:
+			_expected_lan_owner = 0
 			lobby_id = lan.room
 			creator_id = lan.owner
 		if lobby_id > 0:
@@ -978,7 +985,41 @@ func shared_checkpoint(now: int) -> Dictionary:
 	return checkpoints.common_candidate(now)
 
 
+func _waiting_lan_lobby() -> bool:
+	return lan != null and lobby_id > 0 and live == null and checkpoints == null and shop_barrier == null and not is_resuming() and lan.description.empty()
+
+
+func reconnecting_lan() -> bool:
+	return _expected_lan_owner > 0
+
+
+func prepare_departure() -> bool:
+	if not _waiting_lan_lobby() or not is_room_owner() or compatible_peers().size() + 1 != lan.members.size():
+		return false
+	return lan.offer_succession()
+
+
+func _resume_lan_lobby(now: int, loopback := false) -> void:
+	var offer: Dictionary = lan.succession
+	var eligible: bool = _waiting_lan_lobby() and lan.owner in compatible_peers()
+	leave_room()
+	if eligible and RoomKey.valid(offer.key):
+		_room_key = offer.key
+		if offer.owner == lan.local_id:
+			if lan.open("", lan.local_id, _room_key, local_manifest) and _discovery.open(_room_key, false, now, loopback):
+				lan.blocked = offer.blocked
+				lobby_id = lan.room
+				creator_id = lan.local_id
+				return
+		elif _discovery.open(_room_key, true, now, loopback):
+			_expected_lan_owner = offer.owner
+			return
+	leave_room()
+	emit_signal("session_error", "局域网房间交接失败，请由新房主重新邀请。")
+
+
 func leave_room() -> void:
+	_expected_lan_owner = 0
 	_discovery.close()
 	_close_practice_route()
 	_close_links()
@@ -1130,9 +1171,9 @@ func _handle_message(peer_id: int, message: Dictionary, now: int = 0, received_a
 			elif message.type == NativeEnemyStream.HIT_PACKET:
 				checkpoints.enemy_stream.receive_hits(peer_id, message, now)
 			elif message.type == NativeEnemyStream.FINISH_PACKET:
-				checkpoints.enemy_stream.receive_finish(peer_id, message, now)
+				checkpoints.enemy_stream.receive_finish(peer_id, message, now, path_probe)
 			else:
-				checkpoints.enemy_stream.receive(peer_id, message, now)
+				checkpoints.enemy_stream.receive(peer_id, message, now, path_probe)
 		return
 	if message.get("type") == NativePlayerStream.PACKET:
 		if _checkpoint_roster_valid() and checkpoints.player_stream != null and checkpoints.enemy_stream != null and checkpoints.prepared_wave == checkpoints.player_stream.checkpoint and not checkpoints.enemy_stream.epoch().empty() and message.get("epoch") == checkpoints.enemy_stream.epoch():

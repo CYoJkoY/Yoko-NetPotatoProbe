@@ -28,6 +28,12 @@ var _challenge := ""
 var _allowed := []
 var _steam_room := 0
 var _verified := false
+var succession := {}
+var _departing := false
+var _queue_peak := 0
+var _sent_packets := 0
+var _sent_bytes := 0
+var _flushed_ticks := 0
 
 
 # ══════════════════════════════════════════ Methods ══════════════════════════════════════════ #
@@ -103,6 +109,8 @@ func close() -> void:
 	description = ""
 	error = ""
 	_verified = false
+	succession = {}
+	_departing = false
 	members.clear()
 	blocked.clear()
 	_links.clear()
@@ -113,11 +121,55 @@ func close() -> void:
 func _put(link: int, bytes: PoolByteArray, reliable: bool) -> bool:
 	socket.set_target_peer(link)
 	socket.set_transfer_mode(NetworkedMultiplayerPeer.TRANSFER_MODE_RELIABLE if reliable else NetworkedMultiplayerPeer.TRANSFER_MODE_UNRELIABLE)
-	return socket.put_packet(bytes) == OK
+	if socket.put_packet(bytes) != OK:
+		return false
+	_sent_packets += 1
+	_sent_bytes += bytes.size()
+	return true
 
 
 func _control(link: int, fields: Array) -> bool:
 	return _put(link, JSON.print(fields).to_utf8(), true)
+
+
+func offer_succession() -> bool:
+	if _departing or _steam_room != 0 or owner != local_id or _links.empty() or not description.empty() or blocked.size() > 512:
+		return false
+	if members.size() != _links.size() + 1 or not members[1] in _links.values():
+		return false
+	var successor: int = members[1]
+	var nonce := RoomKey.generate()
+	if not RoomKey.valid(nonce):
+		return false
+	var exclusions := []
+	for player in blocked:
+		exclusions.append(str(player))
+	var offer := ["succeed", str(room), str(successor), nonce, exclusions]
+	var first: int = _links.keys()[_links.values().find(successor)]
+	if not _control(first, offer):
+		return false
+	_departing = true
+	for link in _links:
+		if link != first:
+			_control(link, offer)
+	return true
+
+
+func _accept_succession(fields: Array) -> void:
+	if not _verified or _steam_room != 0 or not succession.empty() or not description.empty() or members.size() < 2:
+		return
+	if fields.size() != 5 or fields[1] != str(room) or fields[2] != str(members[1]) or not RoomKey.valid(fields[3]):
+		return
+	if not fields[4] is Array or fields[4].size() > 512:
+		return
+	var exclusions := []
+	for raw in fields[4]:
+		var player := _id(raw)
+		if player <= 0 or player in members:
+			return
+		exclusions.append(player)
+	var context := "netpotato:succession:%s:%s:%s" % [room, members[1], fields[3]]
+	succession = {"owner": members[1], "key": RoomKey._tag(_key, context).substr(0, 32), "blocked": exclusions}
 
 
 func _publish() -> bool:
@@ -154,6 +206,7 @@ func poll(now: int) -> void:
 	socket.poll()
 	if not error.empty():
 		return
+	var sent_before := _sent_packets
 	_receive_budget.begin()
 	for _index in range(64):
 		if socket.get_available_packet_count() <= 0 or not error.empty() or incoming.size() >= 64:
@@ -171,6 +224,9 @@ func poll(now: int) -> void:
 			var parsed := JSON.parse(bytes.get_string_from_utf8())
 			if parsed.error == OK and parsed.result is Array and not parsed.result.empty():
 				_handshake(link, parsed.result)
+	if _sent_packets > sent_before:
+		socket.poll()
+		_flushed_ticks += 1
 	_receive_budget.finish(socket != null and socket.get_available_packet_count() > 0)
 	if _deadline > 0 and now >= _deadline and error.empty():
 		error = "局域网连接超时，请检查地址和 UDP 27462。"
@@ -182,7 +238,13 @@ func poll(now: int) -> void:
 
 
 func receive_stats() -> Dictionary:
-	return _receive_budget.snapshot()
+	var stats := _receive_budget.snapshot()
+	stats["queued"] = incoming.size()
+	stats["peak_queued"] = _queue_peak
+	stats["sent_bytes"] = _sent_bytes
+	stats["sent_packets"] = _sent_packets
+	stats["flushed_ticks"] = _flushed_ticks
+	return stats
 
 
 func _deny(link: int) -> void:
@@ -192,6 +254,8 @@ func _deny(link: int) -> void:
 
 
 func _handshake(link: int, fields: Array) -> void:
+	if _departing:
+		return
 	if owner == local_id and link in _pending:
 		var attempt: Dictionary = _pending[link]
 		if fields.size() == 4 and fields[0] == "answer" and not attempt.has("player") and RoomKey.valid(fields[2]):
@@ -215,7 +279,9 @@ func _handshake(link: int, fields: Array) -> void:
 		return
 	if link != 1 or owner == local_id:
 		return
-	if fields[0] == "hello" and fields.size() == 4 and owner == 0 and RoomKey.valid(fields[3]):
+	if fields[0] == "succeed":
+		_accept_succession(fields)
+	elif fields[0] == "hello" and fields.size() == 4 and owner == 0 and RoomKey.valid(fields[3]):
 		if not fields[1] is String or not fields[1].is_valid_integer() or int(fields[1]) <= 0 or _id(fields[2]) == 0 or _id(fields[2]) == local_id:
 			error = "局域网身份冲突或房间无效。"
 			return
@@ -288,6 +354,8 @@ func _receive(link: int, frame: PoolByteArray) -> void:
 		player = sender
 	if player != local_id:
 		incoming.append({"sender": player, "data": data, "received_at": OS.get_ticks_msec()})
+		if incoming.size() > _queue_peak:
+			_queue_peak = incoming.size()
 
 
 func _discard_incoming(player: int) -> void:
