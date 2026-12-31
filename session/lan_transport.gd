@@ -154,13 +154,6 @@ func poll(now: int) -> void:
 	socket.poll()
 	if not error.empty():
 		return
-	if _deadline > 0 and now >= _deadline:
-		error = "局域网连接超时，请检查地址和 UDP 27462。"
-		return
-	for link in _pending.keys():
-		if now >= _pending[link].until:
-			_pending.erase(link)
-			socket.disconnect_peer(link, true)
 	_receive_budget.begin()
 	for _index in range(64):
 		if socket.get_available_packet_count() <= 0 or not error.empty() or incoming.size() >= 64:
@@ -172,17 +165,30 @@ func poll(now: int) -> void:
 		_receive_budget.record(bytes.size())
 		if bytes.size() == 0 or bytes.size() > LIMIT + HEADER:
 			continue
-		if bytes[0] == 68 and bytes.size() > HEADER and (link in _links or (link == 1 and _deadline == 0)):
+		if bytes[0] == 68 and bytes.size() > HEADER and (bytes[18] == 82 or bytes[18] == 85) and (link in _links or (link == 1 and _deadline == 0)):
 			_receive(link, bytes)
 		elif bytes[0] == 91 and bytes.size() <= (20480 if link == 1 else 1024):
 			var parsed := JSON.parse(bytes.get_string_from_utf8())
 			if parsed.error == OK and parsed.result is Array and not parsed.result.empty():
 				_handshake(link, parsed.result)
 	_receive_budget.finish(socket != null and socket.get_available_packet_count() > 0)
+	if _deadline > 0 and now >= _deadline and error.empty():
+		error = "局域网连接超时，请检查地址和 UDP 27462。"
+	if not _pending.empty():
+		for link in _pending.keys():
+			if now >= _pending[link].until:
+				_pending.erase(link)
+				socket.disconnect_peer(link, true)
 
 
 func receive_stats() -> Dictionary:
 	return _receive_budget.snapshot()
+
+
+func _deny(link: int) -> void:
+	_control(link, ["denied"])
+	_pending.erase(link)
+	socket.disconnect_peer(link, false)
 
 
 func _handshake(link: int, fields: Array) -> void:
@@ -191,15 +197,17 @@ func _handshake(link: int, fields: Array) -> void:
 		if fields.size() == 4 and fields[0] == "answer" and not attempt.has("player") and RoomKey.valid(fields[2]):
 			var player := _id(fields[1])
 			if player <= 0 or player in members or player in blocked or (_steam_room > 0 and not player in _allowed):
+				_deny(link)
 				return
 			if not RoomKey.matches(RoomKey.proof(_key, room, player, owner, attempt.challenge, true), fields[3]):
-				_control(link, ["denied"])
-				_pending.erase(link)
-				socket.disconnect_peer(link, false)
+				_deny(link)
 				return
 			attempt.player = player
 			_control(link, ["proof", RoomKey.proof(_key, room, owner, player, fields[2], true), _stamp])
-		elif fields == ["ready", _stamp] and attempt.has("player") and not attempt.player in members and not attempt.player in blocked:
+		elif fields == ["ready", _stamp] and attempt.has("player"):
+			if attempt.player in members or attempt.player in blocked:
+				_deny(link)
+				return
 			_pending.erase(link)
 			_links[link] = attempt.player
 			members.append(attempt.player)
@@ -219,7 +227,7 @@ func _handshake(link: int, fields: Array) -> void:
 		_challenge = RoomKey.generate()
 		_control(1, ["answer", str(local_id), _challenge, RoomKey.proof(_key, room, local_id, owner, fields[3], true)])
 	elif fields == ["denied"] and _deadline > 0:
-		error = "局域网房间密钥错误。"
+		error = "局域网房间拒绝加入，请检查邀请口令和玩家身份。"
 	elif fields[0] == "proof" and fields.size() == 3 and not _challenge.empty():
 		if not RoomKey.matches(RoomKey.proof(_key, room, owner, local_id, _challenge, true), fields[1]):
 			error = "房主密钥校验失败。"
@@ -237,6 +245,9 @@ func _handshake(link: int, fields: Array) -> void:
 				return
 			roster.append(member)
 		if local_id in roster and owner in roster:
+			for member in members:
+				if not member in roster:
+					_discard_incoming(member)
 			members = roster
 			description = fields[2]
 			_deadline = 0
@@ -279,6 +290,14 @@ func _receive(link: int, frame: PoolByteArray) -> void:
 		incoming.append({"sender": player, "data": data, "received_at": OS.get_ticks_msec()})
 
 
+func _discard_incoming(player: int) -> void:
+	var index := incoming.size()
+	while index > 0:
+		index -= 1
+		if incoming[index].sender == player:
+			incoming.remove(index)
+
+
 # ══════════════════════════════════════════ Signals ══════════════════════════════════════════ #
 
 func on_connected(link: int) -> void:
@@ -296,6 +315,7 @@ func on_connected(link: int) -> void:
 func on_disconnected(link: int) -> void:
 	_pending.erase(link)
 	if link in _links:
+		_discard_incoming(_links[link])
 		members.erase(_links[link])
 		_links.erase(link)
 		_publish()

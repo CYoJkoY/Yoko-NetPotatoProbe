@@ -42,7 +42,7 @@ The table below distinguishes observed results from planned or unverified behavi
 
 Non-friend invitation delivery, cross-machine P2P traffic, route comparison, real Steam host migration and recovery on real Steam clients still need testing. Eight seats describe the current lobby limit, not a measured player count. Optional independent NAT traversal is experimental: a direct path is not guaranteed to work or be faster than Steam relay transport.
 
-## Mixed Steam, LAN and NAT routes (experimental)
+## Mixed Steam, LAN and NAT routes (local validation)
 
 Create a **private Steam room** and share its invitation as usual. The same room
 can contain Steam-only, LAN-direct and NAT-direct peers simultaneously. Every
@@ -55,9 +55,14 @@ the preferred route for replaceable battle motion.
 - Each row exposes independent Steam, LAN and NAT RTT readings. Pending or
   unavailable paths never display a fabricated zero. Switching paths clears
   old motion pacing and clock samples.
-- Auto compares RTT, jitter and recent probe failures for each peer pair. It
-  requires a sustained advantage before switching, and uses Steam when a
-  direct link fails. Conflicting manual preferences also use Steam.
+- **Auto** compares RTT, jitter and recent probe failures for each peer pair.
+  While the current path is healthy, a challenger must score at least 12 ms
+  better on two distinct replies. Repeated frames do not count as new readings.
+  When the path becomes unusable, Auto takes the best measured alternative
+  without waiting for two more replies. Steam carries motion if no direct
+  route qualifies or manual preferences conflict. Other peers keep their routes.
+- Direct paths retry in the background. Identical candidate lists do not
+  restart a handshake. A recovered path needs fresh measurements before use.
 - LAN candidates are private IPv4 interfaces. NAT uses bounded, asynchronous
   public STUN discovery on the same UDP socket as direct gameplay, then
   exchanges candidates and proves both endpoints through the private room.
@@ -149,7 +154,16 @@ is disabled or no room exists. Shared channels are in-memory; they are **not
 automatically part of native checkpoints**, and cannot make native mid-combat
 host migration seamless.
 
-## Private LAN mode (experimental)
+## Private LAN mode (local validation)
+
+Use a LAN invitation when **everyone** is on the same local network. For a
+group that also includes Internet players, create a **Steam room** and use
+Auto or LAN for nearby peers instead. Offline LAN rooms do not bridge to Steam.
+
+Up to seven guests can join one host. A disconnected guest can reuse a valid
+invitation once the host has removed the old connection. Duplicate identities
+and players removed by the host are rejected. Rejoining a room does not by
+itself restore an interrupted battle.
 
 New LAN codes carry a secret, not a host address. Copying a code opens the host's discovery listener. Only joining with a LAN invitation triggers a guest search: up to four limited broadcasts on UDP `27463` over three seconds. These contain a random challenge and a keyed proof, not the key, roster or room name. A matching host replies directly. Other devices on the link can still observe discovery traffic. A verified private IPv4 reply starts ENet on UDP `27462` and a separate membership and compatibility check. Steam invitations never start LAN discovery.
 

@@ -3,6 +3,7 @@ extends SceneTree
 const Router = preload("../session/link/link_router.gd")
 const Probe = preload("../session/link_probe.gd")
 const Session = preload("../session/private_lobby_session.gd")
+const SessionTests = preload("private_lobby_session_tests.gd")
 const HOST := 76561198000000001
 const GUEST := 76561198000000002
 
@@ -70,6 +71,52 @@ func test_mixed_routes(router: Reference) -> void:
 	for offset in range(3):
 		router.detach(GUEST + offset)
 	print("NetPotatoProbe: simulated mixed room, independent RTT, failover and recovery passed")
+
+
+func test_auto_switch(router: Reference) -> void:
+	router.attach(GUEST, 0)
+	var entry: Dictionary = router.peers[GUEST]
+	var steam := measured_probe(60)
+	var probes := {GUEST: steam}
+	var lan := Router.DirectLink.new()
+	lan.kind = "lan"
+	lan.state = Router.DirectLink.STATE_READY
+	lan.probe = measured_probe(49)
+	entry.links.lan = lan
+	router._select(GUEST, entry, 4400, probes)
+	assert(entry.challenger.empty())
+	lan.probe = measured_probe(48)
+	for stamp in range(4500, 6400, 20):
+		router._select(GUEST, entry, stamp, probes)
+		assert(entry.selected == "steam" and entry.challenger == "lan")
+	assert(not lan.probe.next_ping(6400).empty())
+	lan.probe.receive({"type": "pong", "stamp": "6400"}, 6448)
+	router._select(GUEST, entry, 6450, probes)
+	assert(entry.selected == "lan" and not entry.fallback)
+	var nat := Router.DirectLink.new()
+	nat.kind = "nat"
+	nat.state = Router.DirectLink.STATE_READY
+	nat.probe = measured_probe(8)
+	entry.links.nat = nat
+	router._select(GUEST, entry, 6460, probes)
+	assert(entry.selected == "lan" and entry.challenger == "nat")
+	nat.probe.timeout = true
+	router._select(GUEST, entry, 6480, probes)
+	assert(entry.selected == "lan" and entry.challenger.empty())
+	nat.probe.timeout = false
+	lan.probe.timeout = true
+	router._select(GUEST, entry, 6500, probes)
+	assert(entry.selected == "nat" and not entry.fallback)
+	nat.probe.timeout = true
+	router._select(GUEST, entry, 6520, probes)
+	assert(entry.selected == "steam" and entry.fallback)
+	entry.next_punch = 30000
+	router._probe(entry, 16000)
+	assert(entry.links.empty() and entry.next_punch == 16000 and entry.next_offer == 0)
+	router._select(GUEST, entry, 16000, probes)
+	assert(entry.selected == "steam" and entry.fallback)
+	router.detach(GUEST)
+	print("NetPotatoProbe: PASS auto route margin, distinct samples, immediate failover and retry")
 
 
 func reference_cost(probe: Reference, now: int) -> int:
@@ -221,6 +268,69 @@ func test_authenticated_probe(host: Reference, guest: Reference) -> void:
 	print("NetPotatoProbe: authenticated RTT, tamper rejection and replay rejection passed")
 
 
+func pump_pair(host: Reference, guest: Reference, start: int, until: int, drop_udp := false) -> void:
+	for now in range(start, until, 20):
+		if drop_udp:
+			host.socket.poll_into()
+		host.poll(now, [GUEST], {})
+		if drop_udp:
+			guest.socket.poll_into()
+		guest.poll(now, [HOST], {})
+		for offer in offers:
+			if offer[0] == HOST:
+				host.receive_signal(GUEST, offer[1], now)
+			else:
+				guest.receive_signal(HOST, offer[1], now)
+		offers.clear()
+		OS.delay_msec(1)
+
+
+func test_repeated_offers(host: Reference, guest: Reference) -> void:
+	var entry: Dictionary = host.peers[GUEST]
+	guest._refresh_candidates()
+	guest._offer(HOST, guest.peers[HOST], 10)
+	host.receive_signal(GUEST, offers.pop_front()[1], 10)
+	host._start_punch(GUEST, entry, 10)
+	assert(entry.pending.size() == 1)
+	var attempt = entry.pending[0]
+	guest._offer(HOST, guest.peers[HOST], 3010)
+	host.receive_signal(GUEST, offers.pop_front()[1], 3010)
+	assert(entry.pending == [attempt] and entry.next_punch == 10 + Router.RETRY_MS)
+	Router._schedule_offer(guest.peers[HOST])
+	print("NetPotatoProbe: PASS repeated candidate offers preserve in-flight handshake")
+
+
+func test_udp_recovery(host: Reference, guest: Reference) -> void:
+	var session := Session.new()
+	var steam := SessionTests.FakeSteam.new()
+	steam.local_id = HOST
+	steam.members = [HOST, GUEST]
+	session.steam = steam
+	session.lobby_id = 11
+	session._links = host
+	assert(host.set_preference(GUEST, "lan"))
+	pump_pair(host, guest, 11200, 12500)
+	assert(host.selected(GUEST) == "lan" and guest.selected(HOST) == "lan")
+	assert(session._send_bytes(GUEST, "event".to_utf8(), Session.P2P_SEND_RELIABLE))
+	assert(steam.sent_packets.size() == 1 and steam.sent_packets[0].send_type == Session.P2P_SEND_RELIABLE)
+	var old_probe = host.probe_for(GUEST)
+	pump_pair(host, guest, 12500, 21800, true)
+	assert(host.selected(GUEST) == "steam" and guest.selected(HOST) == "steam")
+	assert(host.peers[GUEST].fallback and not host.send(GUEST, "offline".to_utf8()))
+	assert(session._send_bytes(GUEST, "fallback".to_utf8(), Session.P2P_SEND_UNRELIABLE_NO_DELAY))
+	assert(steam.sent_packets.size() == 2 and steam.sent_packets[1].data.get_string_from_utf8() == "fallback")
+	assert(not host.peers[GUEST].links.has("lan"))
+	pump_pair(host, guest, 21800, 27500)
+	assert(host.selected(GUEST) == "lan" and guest.selected(HOST) == "lan")
+	assert(not host.peers[GUEST].fallback and host.probe_for(GUEST) != old_probe)
+	assert(session._send_bytes(GUEST, "recovered".to_utf8(), Session.P2P_SEND_UNRELIABLE_NO_DELAY))
+	assert(steam.sent_packets.size() == 2)
+	wait_for_datagram(guest.socket)
+	var packets: Array = guest.poll(27500, [HOST], {})
+	assert(packets.size() == 1 and packets[0].data.get_string_from_utf8() == "recovered")
+	print("NetPotatoProbe: PASS UDP interruption, Steam selection and authenticated direct link recovery")
+
+
 func run_tests() -> void:
 	get_root().get_node("CursorManager").set_process(false)
 	create_timer(15.0).connect("timeout", self, "quit", [1])
@@ -236,20 +346,17 @@ func run_tests() -> void:
 	test_probe_cache()
 	test_direct_frame_buffer()
 	test_mixed_routes(host)
+	test_auto_switch(host)
 	host.attach(GUEST, 0)
 	guest.attach(HOST, 0)
 	assert(guest.set_preference(HOST, "lan"))
-	for now in range(10, 7010, 20):
-		host.poll(now, [GUEST], {})
-		guest.poll(now, [HOST], {})
-		for offer in offers:
-			if offer[0] == HOST:
-				host.receive_signal(GUEST, offer[1], now)
-			else:
-				guest.receive_signal(HOST, offer[1], now)
-		offers.clear()
-		OS.delay_msec(1)
-	assert(host.selected(GUEST) == "lan" and guest.selected(HOST) == "lan")
+	test_repeated_offers(host, guest)
+	pump_pair(host, guest, 10, 7010)
+	if host.selected(GUEST) != "lan" or guest.selected(HOST) != "lan":
+		print("NetPotatoProbe: route warm-up failed: ", host.status(GUEST, null, 7010), guest.status(HOST, null, 7010))
+		quit(1)
+		return
+	assert(host.probe_for(GUEST).quality().misses == 0 and guest.probe_for(HOST).quality().misses == 0)
 	assert(host.send(GUEST, "motion".to_utf8()))
 	OS.delay_msec(10)
 	var packets := guest.poll(7020, [HOST], {})
@@ -269,33 +376,16 @@ func run_tests() -> void:
 	tampered = true
 	host.set_preference(GUEST, "auto")
 	guest.set_preference(HOST, "steam")
-	for now in range(7100, 9100, 20):
-		host.poll(now, [GUEST], {})
-		guest.poll(now, [HOST], {})
-		for offer in offers:
-			if offer[0] == HOST:
-				host.receive_signal(GUEST, offer[1], now)
-			else:
-				guest.receive_signal(HOST, offer[1], now)
-		offers.clear()
-		OS.delay_msec(1)
+	pump_pair(host, guest, 7100, 9100)
 	assert(host.selected(GUEST) == "lan" and not host.status(GUEST, null, 9100).fallback)
 	tampered = false
 	host.set_preference(GUEST, "nat")
 	guest.set_preference(HOST, "lan")
-	for now in range(9200, 11200, 20):
-		host.poll(now, [GUEST], {})
-		guest.poll(now, [HOST], {})
-		for offer in offers:
-			if offer[0] == HOST:
-				host.receive_signal(GUEST, offer[1], now)
-			else:
-				guest.receive_signal(HOST, offer[1], now)
-		offers.clear()
-		OS.delay_msec(1)
+	pump_pair(host, guest, 9200, 11200)
 	assert(host.selected(GUEST) == "steam" and guest.selected(HOST) == "steam")
 	assert(host.status(GUEST, null, 11200).fallback and guest.status(HOST, null, 11200).fallback)
 	print("NetPotatoProbe: route preference negotiation passed")
+	test_udp_recovery(host, guest)
 	host.close()
 	guest.close()
 	var socket := Router.DirectSocket.new()
