@@ -15,6 +15,7 @@ const MAX_COORD := 1000000
 var checkpoint := ""
 var poses := {}
 var ghosts := {}
+var defeated := {}
 var appearances := {}
 var character_names := {}
 var _next_appearance := 0
@@ -36,6 +37,16 @@ func configure(identity: String, source: Node2D, peers: Array) -> bool:
 	for peer_id in peers:
 		_sequences[peer_id] = 0
 	return true
+
+
+func remove_peer(peer_id: int) -> void:
+	poses.erase(peer_id)
+	ghosts.erase(peer_id)
+	defeated.erase(peer_id)
+	appearances.erase(peer_id)
+	character_names.erase(peer_id)
+	_sequences.erase(peer_id)
+	_timelines.erase(peer_id)
 
 
 func sample(now: int) -> Dictionary:
@@ -101,6 +112,7 @@ func receive(peer_id: int, message: Dictionary, now: int, probe: Reference = nul
 		character_names[peer_id] = message.get("character", "")
 	_sequences[peer_id] = int(message.sequence)
 	if message.alive:
+		defeated.erase(peer_id)
 		ghosts.erase(peer_id)
 		poses[peer_id] = pose
 		if timeline == null:
@@ -109,6 +121,7 @@ func receive(peer_id: int, message: Dictionary, now: int, probe: Reference = nul
 		timeline.probe = probe
 		timeline.push(int(message.sample_ms), now, {peer_id: pose})
 	else:
+		defeated[peer_id] = true
 		ghosts[peer_id] = pose
 		if not poses.erase(peer_id):
 			return true

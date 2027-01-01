@@ -5,7 +5,6 @@ const REQUEST := "netpotato_shop_query_v1"
 const RESPONSE := "netpotato_shop_reply_v1"
 const RETRY_MS := 1000
 const REPLY_MS := 10000
-const WAVE_TIMEOUT_MS := 30000
 
 var exchange: Reference
 var view: WeakRef
@@ -17,7 +16,6 @@ var confirmed := false
 var wave_id := ""
 var wave_confirmed := false
 var wave_state := {}
-var _wave_deadline := 0
 var _snapshot := {}
 var _request := ""
 var _expires := 0
@@ -50,11 +48,28 @@ func submit(snapshot: Dictionary) -> bool:
 	return true
 
 
+func roster_changed() -> void:
+	for peer_id in _votes.keys():
+		if not peer_id in exchange.peers:
+			_votes.erase(peer_id)
+	for peer_id in _receipts.keys():
+		if not peer_id in exchange.peers:
+			_receipts.erase(peer_id)
+	_request = ""
+	_retry = 0
+
+
 func poll(session: Node, now: int) -> void:
 	if confirmed and not wave_id.empty() and not wave_confirmed:
 		_poll_wave(session, now)
 		return
 	if vote.empty() or confirmed or now < _retry:
+		return
+	if exchange.peers.empty():
+		if saved.empty():
+			if not _save_ready(session, now):
+				return
+		_confirm_ready(session, now)
 		return
 	_retry = now + RETRY_MS
 	if _request.empty() or now >= _expires:
@@ -77,13 +92,9 @@ func begin_wave_check(checkpoint_id: String, state: Dictionary, now: int) -> voi
 	exchange.prepared_wave = checkpoint_id
 	exchange.invalidate_query()
 	_retry = now
-	_wave_deadline = now + WAVE_TIMEOUT_MS
 
 
 func _poll_wave(session: Node, now: int) -> void:
-	if now >= _wave_deadline:
-		session.fail_shop("NETP_ERR_RUN_TIMEOUT")
-		return
 	if view.get_ref().get_tree().paused:
 		exchange.invalidate_query()
 		return
@@ -134,19 +145,7 @@ func receive(session: Node, peer_id: int, message: Dictionary, now: int) -> void
 		_votes[peer_id] = message.vote
 		if _votes.size() != exchange.peers.size():
 			return
-		var votes := _votes.values()
-		votes.append(vote)
-		votes.sort()
-		var barrier := JSON.print([base, sequence, votes]).sha256_text()
-		var candidate: Dictionary = exchange.store.save_candidate(sequence, barrier, _snapshot, base)
-		if candidate.empty():
-			session.fail_shop("NETP_ERR_SAVE_WRITE")
-			return
-		saved = candidate.id
-		exchange.invalidate_query()
-		_snapshot.clear()
-		_request = ""
-		_retry = now
+		_save_ready(session, now)
 		return
 	if _votes.get(peer_id) != message.vote or (message.saved != "" and message.saved != saved):
 		session.fail_shop("NETP_ERR_SAVE_MISSING")
@@ -154,9 +153,26 @@ func receive(session: Node, peer_id: int, message: Dictionary, now: int) -> void
 	if message.saved == saved:
 		_receipts[peer_id] = true
 	if _receipts.size() == exchange.peers.size():
-		if exchange.store.load_local(saved).empty():
-			session.fail_shop("NETP_ERR_SHOP_LOAD")
-			return
-		confirmed = true
-		exchange.shop_receipt = _receipt()
-		view.get_ref().netp_commit_ready(saved, now)
+		_confirm_ready(session, now)
+
+
+func _save_ready(session: Node, now: int) -> bool:
+	var barrier := JSON.print([base, sequence, "shop_ready_v2"]).sha256_text()
+	var candidate: Dictionary = exchange.store.save_candidate(sequence, barrier, _snapshot, base)
+	if candidate.empty():
+		session.fail_shop("NETP_ERR_SAVE_WRITE")
+		return false
+	saved = candidate.id
+	exchange.invalidate_query()
+	_request = ""
+	_retry = now
+	return true
+
+
+func _confirm_ready(session: Node, now: int) -> void:
+	if exchange.store.load_local(saved).empty():
+		session.fail_shop("NETP_ERR_SHOP_LOAD")
+		return
+	confirmed = true
+	exchange.shop_receipt = _receipt()
+	view.get_ref().netp_commit_ready(saved, now)

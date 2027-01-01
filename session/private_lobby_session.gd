@@ -9,10 +9,15 @@ signal session_error(message)
 signal mod_state_received(channel, data)
 signal native_run_requested
 signal steam_invitation_received
+signal native_rules_changed
+signal native_authority_lost
 
 const APP_ID := 1942280
 const LOBBY_TYPE_PRIVATE := 0
 const MAX_PLAYERS := 8
+const NativeRunRules = preload("../run/native_run_rules.gd")
+var native_rules: Reference
+var native_handover_pending := false
 const P2P_SEND_UNRELIABLE_NO_DELAY := 1
 const P2P_SEND_RELIABLE := 2
 const P2P_CHANNEL := 19
@@ -249,6 +254,9 @@ func poll(now: int = -1) -> void:
 		_close_backend()
 	if shop_barrier != null and can_sync_shop():
 		shop_barrier.poll(self, now)
+	if native_rules != null and shop_barrier != null and native_rules.wave == native_rules.final_wave - 1 and local_player_id() == native_rules_authority():
+		if native_rules.advance(checkpoints.peers + [local_player_id()], now, room_owner_id()):
+			_publish_run_rules()
 	var broadcast := false
 	if live != null:
 		var accepted := compatible_peers()
@@ -711,13 +719,25 @@ func _blocked(peer_id: int) -> bool:
 
 func _forget_peer(peer_id: int) -> void:
 	mod_state.delivered.erase(peer_id)
-	_close_practice_route()
 	if _links != null:
 		_links.detach(peer_id)
-	close_enemy_stream()
-	roster_recovery = null
-	checkpoints = null
-	shop_barrier = null
+	if native_rules != null and checkpoints != null:
+		if peer_id in checkpoints.peers:
+			checkpoints.peers.erase(peer_id)
+			checkpoints.invalidate_query()
+			if shop_barrier != null:
+				shop_barrier.roster_changed()
+			if checkpoints.player_stream != null:
+				checkpoints.player_stream.remove_peer(peer_id)
+			if checkpoints.enemy_stream != null and checkpoints.enemy_stream.host == peer_id:
+				native_handover_pending = true
+				emit_signal("native_authority_lost")
+	else:
+		_close_practice_route()
+		close_enemy_stream()
+		roster_recovery = null
+		checkpoints = null
+		shop_barrier = null
 	var interrupted := is_resuming()
 	recovery = null
 	peer_states.erase(peer_id)
@@ -1040,11 +1060,82 @@ func open_checkpoints(run_id: String, folder: String = CheckpointExchange.Store.
 		return false
 	roster_recovery = null
 	checkpoints = exchange
+	native_rules = NativeRunRules.new()
+	var roster: Array = exchange.peers + [local_player_id()]
+	roster.sort()
+	native_rules.configure(exchange.store.context_id(), roster)
 	return true
 
 
+func native_rules_authority() -> int:
+	if checkpoints == null:
+		return 0
+	if checkpoints.enemy_stream != null:
+		return checkpoints.enemy_stream.host
+	var roster: Array = checkpoints.peers + [local_player_id()]
+	return roster.min()
+
+
+func vote_run_mode(choice: bool, decide: bool = false) -> bool:
+	if native_rules == null or shop_barrier == null or native_rules.wave != native_rules.final_wave - 1 or native_rules.mode_decided:
+		return false
+	if decide and not is_room_owner():
+		return false
+	var message := {"type": NativeRunRules.PACKET, "context": native_rules.context, "choice": choice, "decide": decide}
+	if native_rules_authority() == local_player_id():
+		_receive_run_rules(local_player_id(), message, OS.get_ticks_msec())
+		return true
+	return send_payload(native_rules_authority(), JSON.print(message))
+
+
+func _receive_run_rules(peer_id: int, message: Dictionary, now: int) -> void:
+	if native_rules == null or message.get("context") != native_rules.context:
+		return
+	if message.has("state"):
+		if peer_id == native_rules_authority() and peer_id != local_player_id() and message.state is Dictionary and native_rules.accept(message.state):
+			emit_signal("native_rules_changed")
+		return
+	if local_player_id() != native_rules_authority() or shop_barrier == null or native_rules.wave != native_rules.final_wave - 1:
+		return
+	if not message.get("choice") is bool or not message.get("decide") is bool or native_rules.mode_decided:
+		return
+	if message.decide:
+		if peer_id != room_owner_id():
+			return
+		native_rules.decide(message.choice)
+	elif not native_rules.vote(peer_id, message.choice, checkpoints.peers + [local_player_id()], now, room_owner_id()):
+		return
+	native_rules.revision += 1
+	_publish_run_rules()
+
+
+func _publish_run_rules() -> void:
+	if native_rules == null or local_player_id() != native_rules_authority():
+		return
+	var payload := JSON.print({"type": NativeRunRules.PACKET, "context": native_rules.context, "state": native_rules.snapshot()})
+	for peer_id in checkpoints.peers:
+		send_payload(peer_id, payload)
+	emit_signal("native_rules_changed")
+
+
+func complete_native_run() -> void:
+	native_handover_pending = false
+	close_enemy_stream()
+	checkpoints = null
+	native_source = null
+	shop_barrier = null
+	native_launch = {}
+	_attempted_run = ""
+	_description = ""
+	if is_room_owner():
+		if lan != null:
+			lan.set_wave("")
+		else:
+			_set_room_data(LiveWave.KEY, "")
+
+
 func begin_roster_recovery(now: int) -> bool:
-	if roster_recovery != null or not can_use_run_checkpoints() or shop_barrier != null:
+	if roster_recovery != null or not can_use_run_checkpoints() or shop_barrier != null or not _roster_matches(checkpoints.peers):
 		return false
 	var attempt := RosterRecovery.new()
 	if not attempt.configure(native_source, checkpoints, now):
@@ -1104,7 +1195,14 @@ func _broadcast_frame(bytes: PoolByteArray, motion: bool, now: int) -> bool:
 
 
 func _poll_enemies(now: int) -> void:
-	if not _checkpoint_roster_valid() or checkpoints.prepared_wave != checkpoints.enemy_stream.checkpoint or checkpoints.enemy_stream.expired(now):
+	if native_handover_pending:
+		return
+	if not _checkpoint_roster_valid() or checkpoints.prepared_wave != checkpoints.enemy_stream.checkpoint:
+		fail_wave(checkpoints, "NETP_ERR_ENEMY_STREAM")
+		return
+	if checkpoints.enemy_stream.finishing():
+		return
+	if checkpoints.enemy_stream.expired(now):
 		fail_wave(checkpoints, "NETP_ERR_ENEMY_STREAM")
 		return
 	var hits: Dictionary = checkpoints.enemy_stream.take_hits()
@@ -1223,7 +1321,21 @@ func _roster_matches(peers: Array) -> bool:
 
 
 func _checkpoint_roster_valid() -> bool:
-	return checkpoints != null and live == null and not is_resuming() and _roster_matches(checkpoints.peers)
+	if checkpoints == null or live != null or is_resuming():
+		return false
+	if native_rules == null:
+		return _roster_matches(checkpoints.peers)
+	if lobby_id <= 0 or not local_player_id() in native_rules.members or _blocked(local_player_id()):
+		return false
+	var room := _room_members()
+	for peer_id in checkpoints.peers.duplicate():
+		if not peer_id in room:
+			_forget_peer(peer_id)
+	var accepted := compatible_peers()
+	for peer_id in checkpoints.peers:
+		if not peer_id in native_rules.members or not peer_id in room or not peer_id in accepted or _blocked(peer_id):
+			return false
+	return true
 
 
 func can_use_run_checkpoints() -> bool:
@@ -1281,6 +1393,8 @@ func _resume_lan_lobby(now: int, loopback := false) -> void:
 
 
 func leave_room() -> void:
+	native_handover_pending = false
+	native_rules = null
 	invitations.clear()
 	_lan_join.close()
 	native_launch = {}
@@ -1481,6 +1595,10 @@ func _handle_message(peer_id: int, message: Dictionary, now: int = 0, received_a
 		return
 	if message.get("type") in ["native_vote", "native_ballots"]:
 		_receive_native_ballot(peer_id, message)
+		return
+	if message.get("type") == NativeRunRules.PACKET:
+		if state.local_accepted_remote and state.remote_accepted_local and checkpoints != null and peer_id in checkpoints.peers:
+			_receive_run_rules(peer_id, message, now)
 		return
 	if message.get("type", "") == "link_offer":
 		if _links != null and _links.active() and state.local_accepted_remote and state.remote_accepted_local:

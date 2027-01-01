@@ -149,6 +149,44 @@ func netp_bind_arena(arena: Node) -> bool:
 	return true
 
 
+func netp_retire_arena(arena: Node, previous: WeakRef) -> void:
+	var parent = previous.get_ref() if previous != null else null
+	if is_instance_valid(parent) and parent.is_inside_tree():
+		get_tree().set_current_scene(parent)
+	get_tree().paused = false
+	arena.connect("tree_exited", self, "netp_finish_retirement", [], CONNECT_ONESHOT | CONNECT_DEFERRED)
+	arena.queue_free()
+
+
+func netp_finish_retirement() -> void:
+	_netp_arena = null
+	RunData.wave_in_progress = false
+	netp_end_isolation()
+
+
+func netp_recover_wave(arena: Node, previous: WeakRef, session: Node) -> void:
+	var parent = previous.get_ref() if previous != null else null
+	if is_instance_valid(parent) and parent.is_inside_tree():
+		get_tree().set_current_scene(parent)
+	get_tree().paused = false
+	arena.connect("tree_exited", self, "netp_begin_recovery", [previous, session], CONNECT_ONESHOT | CONNECT_DEFERRED)
+	arena.queue_free()
+
+
+func netp_begin_recovery(previous: WeakRef, session: Node) -> void:
+	_netp_arena = null
+	RunData.wave_in_progress = false
+	var parent = previous.get_ref() if previous != null else null
+	if not is_instance_valid(parent) or not parent.is_inside_tree() or not is_instance_valid(session) or session.checkpoints == null:
+		netp_end_isolation()
+		return
+	session.checkpoints.cancel_transition()
+	var coordinator: Node = load("res://mods-unpacked/Yoko-NetPotatoProbe/run/native_resume.gd").new()
+	if not coordinator.begin(session):
+		coordinator.free()
+		netp_cancel_isolation()
+
+
 func netp_shop_active() -> bool:
 	var shop = _netp_shop.get_ref() if _netp_shop != null else null
 	return shop != null and shop.is_inside_tree()

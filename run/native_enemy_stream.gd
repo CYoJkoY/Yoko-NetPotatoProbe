@@ -2,6 +2,7 @@ extends Reference
 
 signal frame_received
 signal damage_requested(enemy, damage)
+signal damage_recorded(peer_id, amount)
 signal contact_confirmed(damage)
 signal wave_clock(remaining_ms, crossed_halfway)
 signal materials_received(position, base_value, spread, guaranteed)
@@ -64,6 +65,9 @@ var _consumable_serial := 0
 var _received_consumable_serials := {}
 var _seen_consumables := {}
 var _finished := false
+var finish_summary := {}
+var _damage_peer := 0
+var _damage_sources := []
 var _drop_error := false
 var _pending_contacts := {}
 var _contact_serial := 0
@@ -76,16 +80,24 @@ var refresh_requests := 0
 var refresh_responses := 0
 
 
-func configure(identity: String, authority: int, wave: Resource, spawner: Node, now: int) -> bool:
+func configure(identity: String, authority: int, wave: Resource, spawner: Node, now: int, shared_scenes: Array = []) -> bool:
 	if not checkpoint.empty() or not Store.is_digest(identity) or authority <= 0 or wave == null:
 		return false
 	var paths := []
 	var catalog := []
+	var candidates := shared_scenes.duplicate()
 	for group in wave.groups_data:
 		for unit in group.wave_units_data:
-			if unit.type in [1, 4] and unit.unit_scene != null and not unit.unit_scene.resource_path in paths:
-				paths.append(unit.unit_scene.resource_path)
-				catalog.append(unit.unit_scene)
+			if unit.type in [1, 4] and unit.unit_scene != null:
+				candidates.append(unit.unit_scene)
+	var resources := {}
+	for candidate in candidates:
+		if candidate is PackedScene and not candidate.resource_path.empty():
+			resources[candidate.resource_path] = candidate
+	paths = resources.keys()
+	paths.sort()
+	for path in paths:
+		catalog.append(resources[path])
 	if paths.empty() or "" in paths:
 		return false
 	if spawner != null:
@@ -109,6 +121,14 @@ func on_enemy_respawned(enemy: Node) -> void:
 	_serial += 1
 	_births[enemy.get_instance_id()] = _serial
 	enemy.connect("died", self, "netp_enemy_died", [_serial], CONNECT_ONESHOT)
+	if not enemy.is_connected("took_damage", self, "netp_enemy_damage"):
+		enemy.connect("took_damage", self, "netp_enemy_damage")
+		_damage_sources.append(weakref(enemy))
+
+
+func netp_enemy_damage(_enemy: Node, value: int, _direction: Vector2, _critical: bool, dodge: bool, protected: bool, _armor: bool, args, _type: int, _one_shot: bool) -> void:
+	if host > 0 and not _finished and not dodge and not protected and value > 0 and (_damage_peer > 0 or (args != null and args.player_index == 0)):
+		emit_signal("damage_recorded", _damage_peer if _damage_peer > 0 else local_peer, value)
 
 
 func netp_enemy_died(enemy: Node, args, birth: int) -> void:
@@ -223,6 +243,11 @@ func _apply_consumable_batch(consumables: Array) -> void:
 
 
 func close() -> void:
+	for source in _damage_sources:
+		var enemy = source.get_ref()
+		if is_instance_valid(enemy) and enemy.is_connected("took_damage", self, "netp_enemy_damage"):
+			enemy.disconnect("took_damage", self, "netp_enemy_damage")
+	_damage_sources.clear()
 	var spawner = _source.get_ref() if _source != null else null
 	if is_instance_valid(spawner) and spawner.is_connected("enemy_respawned", self, "on_enemy_respawned"):
 		spawner.disconnect("enemy_respawned", self, "on_enemy_respawned")
@@ -259,6 +284,10 @@ func expired(now: int) -> bool:
 	return now >= _expires
 
 
+func finishing() -> bool:
+	return _finished
+
+
 func finish_message(now: int) -> Dictionary:
 	if _source == null or host <= 0 or sequence < 1 or expired(now) or _drop_error or _finished:
 		return {}
@@ -267,6 +296,8 @@ func finish_message(now: int) -> Dictionary:
 
 
 func receive_finish(peer_id: int, message: Dictionary, now: int, path_probe: Reference = null) -> bool:
+	if message.has("run_summary") and not message.run_summary is Dictionary:
+		return false
 	if _finished or host <= 0 or peer_id != host or sequence < 1 or expired(now) or message.get("type") != FINISH_PACKET:
 		return false
 	if message.get("checkpoint") != checkpoint or message.get("epoch") != _epoch or message.get("after_event") != _last_event_frame:
@@ -287,6 +318,7 @@ func receive_finish(peer_id: int, message: Dictionary, now: int, path_probe: Ref
 	if _source == null and (not _valid_batch(message, {}) or not _valid_consumable_batch(message)):
 		return false
 	_finished = true
+	finish_summary = message.get("run_summary", {}).duplicate(true)
 	sequence = int(message.sequence)
 	if _source == null:
 		_apply_clock(0, message.halfway)
@@ -591,5 +623,7 @@ func receive_hits(peer_id: int, message: Dictionary, now: int) -> bool:
 		if not is_instance_valid(enemy) or not enemy.is_inside_tree() or enemy.is_queued_for_deletion() or enemy.dead or enemy._pending_die or enemy._is_charmed:
 			continue
 		if _births.get(enemy.get_instance_id()) == birth:
+			_damage_peer = peer_id
 			emit_signal("damage_requested", enemy, int(hit[1]))
+			_damage_peer = 0
 	return true

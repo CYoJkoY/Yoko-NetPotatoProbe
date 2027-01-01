@@ -131,6 +131,9 @@ func _process(_delta: float) -> void:
 			if not _supported(state):
 				_fail("NETP_ERR_SAVE_MISSING")
 				return
+			if not Adapter.restore_rules(_session, state):
+				_fail("NETP_ERR_SAVE_MISSING")
+				return
 			if Store.boundary_phase(state) == Store.SHOP:
 				var shop := Adapter.open_shared_shop(_session, now, get_parent())
 				if shop == null:
@@ -177,7 +180,7 @@ func _poll_branch(now: int) -> void:
 
 
 func _supported(state: Dictionary) -> bool:
-	if state.empty() or not Vanilla.valid_native_state(state) or state.is_endless_run:
+	if state.empty() or not Vanilla.valid_native_state(state):
 		return false
 	var zone = ZoneService.get_zone_data(state.current_zone)
-	return zone != null and state.current_wave <= state.nb_of_waves and state.current_wave <= zone.waves_data.size()
+	return zone != null and (state.is_endless_run or (state.current_wave <= state.nb_of_waves and state.current_wave <= zone.waves_data.size()))

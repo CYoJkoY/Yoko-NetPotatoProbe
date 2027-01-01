@@ -53,7 +53,11 @@ func _ready() -> void:
 
 func open(lobby: Node, people: Reference) -> void:
 	session = lobby
+	if profiles != null and profiles != people and profiles.is_connected("avatar_ready", self, "on_avatar_ready"):
+		profiles.disconnect("avatar_ready", self, "on_avatar_ready")
 	profiles = people
+	if not profiles.is_connected("avatar_ready", self, "on_avatar_ready"):
+		profiles.connect("avatar_ready", self, "on_avatar_ready")
 	choices.show()
 	friends.hide()
 	code.hide()
@@ -102,6 +106,12 @@ func show_friends() -> void:
 		peers.append(peer)
 		list.add_item(profiles.nickname(peer, str(peer)), profiles.avatar(peer))
 	notice.text = I18n.text("NETP_INVITE_PICK")
+
+
+func on_avatar_ready(peer_id: int) -> void:
+	var index := peers.find(peer_id)
+	if index >= 0 and index < list.get_item_count() and profiles.avatars.has(peer_id):
+		list.set_item_icon(index, profiles.avatars[peer_id])
 
 
 func send_friends() -> void:

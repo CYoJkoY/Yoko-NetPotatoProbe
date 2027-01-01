@@ -30,6 +30,7 @@ static func save_wave_boundary(session: Node, sequence: int, barrier: String, sh
 	var encoded := encode_current(ProgressData)
 	if encoded.empty():
 		return {}
+	attach_rules(session, encoded)
 	return session.checkpoints.store.save_candidate(sequence, barrier, encoded, shared_base)
 
 
@@ -56,7 +57,26 @@ static func capture_shop(session: Node, shop: Control) -> Dictionary:
 		shop._initial_free_rerolls, shop._free_rerolls, shop._item_steals)
 	if encoded.empty() or Store.boundary_phase(encoded) != Store.SHOP:
 		return {}
+	attach_rules(session, encoded)
 	return encoded
+
+
+static func attach_rules(session: Node, state: Dictionary) -> void:
+	if session.native_rules != null:
+		var rules: Dictionary = session.native_rules.snapshot()
+		rules.wave = state.current_wave
+		rules.final_wave = state.nb_of_waves
+		state["netp_rules"] = rules
+
+
+static func restore_rules(session: Node, state: Dictionary) -> bool:
+	if not state.has("netp_rules"):
+		return true
+	var rules := preload("native_run_rules.gd").new()
+	if session.native_rules == null or not rules.configure(session.native_rules.context, session.native_rules.members) or not rules.accept(state.netp_rules):
+		return false
+	session.native_rules = rules
+	return true
 
 
 static func _shop_active() -> bool:
@@ -90,6 +110,8 @@ static func stage_next_wave(session: Node, shop: Control, now: int) -> bool:
 	if snapshot.empty():
 		return false
 	snapshot.current_wave = int(snapshot.current_wave) + 1
+	if snapshot.has("netp_rules"):
+		snapshot.netp_rules.wave = snapshot.current_wave
 	snapshot.shop_items = [[], [], [], []]
 	for field in Store.SHOP_COUNTERS:
 		snapshot[field] = []
@@ -117,6 +139,8 @@ static func apply_prepared_wave(session: Node, shop: Control, checkpoint_id: Str
 		return false
 	if not Vanilla.valid_native_state(state) or Store.boundary_phase(state) != Store.WAVE:
 		return false
+	if not restore_rules(session, state):
+		return false
 	barrier.wave_state = {}
 	RunData.resume_from_state(state)
 	return true
@@ -133,26 +157,34 @@ static func can_start_wave(session: Node, checkpoint_id: String, now: int) -> bo
 	var exchange: Reference = session.checkpoints
 	if not exchange.everyone_prepared(checkpoint_id, now):
 		return false
-	if not Vanilla.at_solo_boundary(RunData) or RunData.get_tree().paused or RunData.is_endless_run:
+	if not Vanilla.at_solo_boundary(RunData) or RunData.get_tree().paused:
 		return false
 	var state: Dictionary = exchange.store.load_local(checkpoint_id)
-	if state.empty() or state.is_endless_run or Store.boundary_phase(state) != Store.WAVE or state.current_wave != RunData.current_wave or state.current_zone != RunData.current_zone or state.current_difficulty != RunData.current_difficulty:
+	if state.empty() or state.is_endless_run != RunData.is_endless_run or Store.boundary_phase(state) != Store.WAVE or state.current_wave != RunData.current_wave or state.current_zone != RunData.current_zone or state.current_difficulty != RunData.current_difficulty:
 		return false
 	var zone = ZoneService.get_zone_data(RunData.current_zone)
-	return zone != null and RunData.current_wave >= 1 and RunData.current_wave <= zone.waves_data.size()
+	return zone != null and RunData.current_wave >= 1 and (RunData.is_endless_run or RunData.current_wave <= zone.waves_data.size())
 
 
 static func open_enemy_stream(session: Node, checkpoint_id: String, now: int, spawner: Node = null) -> bool:
 	if not can_start_wave(session, checkpoint_id, now):
 		return false
 	var exchange: Reference = session.checkpoints
-	var zone = ZoneService.get_zone_data(RunData.current_zone)
 	var local_id: int = session.local_player_id()
 	var authority := enemy_authority(session)
 	if (authority == local_id) != (spawner != null) or (spawner != null and not spawner is EntitySpawner):
 		return false
 	var stream := NativeEnemyStream.new()
-	if not stream.configure(checkpoint_id, authority, zone.waves_data[RunData.current_wave - 1], spawner, now):
+	var zone = ZoneService.get_zone_data(RunData.current_zone)
+	var catalog: Array = zone.endless_enemy_scenes.duplicate()
+	catalog.append_array(zone.endless_nightmare_enemy_scenes)
+	catalog.append_array(ZoneService.extra_enemy_scenes)
+	for wave in zone.waves_data:
+		for group in wave.groups_data:
+			for unit in group.wave_units_data:
+				if unit.type in [1, 4] and unit.unit_scene != null:
+					catalog.append(unit.unit_scene)
+	if not stream.configure(checkpoint_id, authority, zone.waves_data[min(RunData.current_wave, zone.waves_data.size()) - 1], spawner, now, catalog):
 		return false
 	stream.local_peer = local_id
 	if spawner == null:
@@ -228,6 +260,8 @@ static func restore_shared_shop(session: Node, now: int) -> Dictionary:
 		return {}
 	var state := restore(session.checkpoints.store, shared.id)
 	if state.empty() or Store.boundary_phase(state) != Store.SHOP or not state.shop_effects_checked or not Vanilla.valid_native_state(state):
+		return {}
+	if not restore_rules(session, state):
 		return {}
 	RunData.resume_from_state(state)
 	var shop := {"shop_items": state.shop_items}
