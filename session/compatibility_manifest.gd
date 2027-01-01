@@ -2,7 +2,7 @@ extends Reference
 
 const I18n = preload("../translations/catalog.gd")
 
-const PROTOCOL_VERSION := 9
+const PROTOCOL_VERSION := 10
 const ModState = preload("mod_state.gd")
 const NETWORK_MOD_ID := "Yoko-NetPotatoProbe"
 

@@ -2,6 +2,7 @@ extends Node
 
 const Adapter = preload("solo_run_adapter.gd")
 const PlayerStream = preload("native_player_stream.gd")
+const MovementRecorder = preload("native_movement_recorder.gd")
 const GhostView = preload("../ui/ghost_view.gd")
 const RemotePlayers = preload("../ui/remote_players.gd")
 const RemoteTarget = preload("../ui/remote_target.gd")
@@ -423,6 +424,11 @@ func netp_bind_players(local_players: Array) -> void:
 		_session.close_enemy_stream(_stream)
 		return
 	_session.checkpoints.player_stream = stream
+	stream.enable_movement(_session.local_player_id(), _stream.host, ZoneService.get_current_zone_rect(), local_players[0].should_collide_with_borders)
+	var recorder := MovementRecorder.new()
+	recorder.name = "NetPotatoMovementRecorder"
+	recorder.stream = stream
+	local_players[0].add_child(recorder)
 	if _stream.host == _session.local_player_id():
 		_targets = EnemyTargets.new()
 		add_child(_targets)

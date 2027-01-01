@@ -254,15 +254,17 @@ func test_cadence() -> bool:
 			var stamp := 1000 + int(index * 1000.0 / rate)
 			var pose := players.sample(stamp)
 			var state := enemies.sample(stamp)
-			assert(pose.empty() == state.empty())
 			if not pose.empty():
-				assert(pose.sample_ms == stamp and state.host_ms == stamp and pose.sequence == state.sequence)
+				assert(pose.sample_ms == stamp)
+			if not state.empty():
+				assert(state.host_ms == stamp)
 		assert(enemies.sequence == 50)
+		assert(players._sequence == 100)
 		assert(enemies.sample(7210).sequence == 51 and enemies.sample(7211).empty())
-		assert(players.sample(7210).sequence == 51 and players.sample(7211).empty())
+		assert(players.sample(7210).sequence == 101 and players.sample(7211).empty())
 	player.free()
 	spawner.free()
-	print("NetPotatoProbe: PASS native enemy and player cadence at 30/60/144 FPS, no post-stall burst")
+	print("NetPotatoProbe: PASS native enemy 10Hz and player 20Hz cadence at 30/60/144 FPS, no post-stall burst")
 	return true
 
 
@@ -429,7 +431,7 @@ func test_player_timeline() -> bool:
 		assert(stream.receive(HOST, packet, 1120, probe))
 		for tick in range(int(0.04 * rate) + 1):
 			stream.render_position(HOST, 1120 + int(1000.0 * tick / rate))
-		assert(stream.render_position(HOST, 1160).is_equal_approx(Vector2(40, 0)))
+		assert(stream.render_position(HOST, 1160).is_equal_approx(Vector2(60, 0)))
 		assert(stream.poses[HOST].position == Vector2(100, 0))
 		packet.sequence = 3
 		packet.sample_ms = 51050

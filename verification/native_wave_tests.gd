@@ -191,7 +191,7 @@ func run_tests() -> void:
 		yield(self, "idle_frame")
 	var rendered: Vector2 = players.render_position(HOST, OS.get_ticks_msec())
 	assert(player_view.get_child(0).global_position.distance_to(rendered) < 1.0)
-	assert(rendered.x >= moved.x and rendered.distance_to(Vector2(moved.x, moved.y)) <= PlayerStream.Timeline.MAX_LEAD_DISTANCE)
+	assert(rendered == Vector2(moved.x, moved.y))
 	players.prune(sample_time + PlayerStream.TIMEOUT_MS)
 	yield(self, "idle_frame")
 	yield(self, "idle_frame")
@@ -392,6 +392,9 @@ func test_native_targets(arena: Node, stream: Reference, checkpoint: String) -> 
 	var player: Node2D = arena._players[0]
 	var position := enemy.global_position.round()
 	var packet := {"type": PlayerStream.PACKET, "checkpoint": checkpoint, "sequence": 1, "sample_ms": 100, "x": position.x, "y": position.y, "alive": true}
+	var movement := PlayerStream.Movement.new()
+	movement.reset(position)
+	packet["movement"] = movement.packet()
 	assert(stream.receive(GUEST, packet, 100))
 	var target: Node2D = enemy.current_target
 	assert(target != player and target.global_position == position and spawner._players.size() == 1)
