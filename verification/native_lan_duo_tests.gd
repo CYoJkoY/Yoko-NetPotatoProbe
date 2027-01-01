@@ -82,34 +82,49 @@ func run_tests() -> void:
 	var selection: Control = setup._selection
 	print("NetPotatoProbe: LAN setup original character scene, host=", host_side)
 	assert(selection.filename == get_root().get_node("MenuData").character_selection_scene)
-	selection._player_characters[0] = load(CHARACTER)
-	selection._on_selections_completed()
+	if setup._voting_stage != "character":
+		printerr("NetPotatoProbe: character ballot must be active before the local player votes")
+		quit(1)
+		return
+	if host_side:
+		selection._player_characters[0] = load(CHARACTER)
+		selection._on_selections_completed()
+		assert(session.moderate_native("character", "character", "decide"))
+		assert(session.moderate_native("character", "zone", "decide"))
 	while setup._selection == selection:
 		exchange_packets(session, GUEST if host_side else HOST)
 		yield(self, "idle_frame")
 	selection = setup._selection
 	print("NetPotatoProbe: LAN setup weapon scene, host=", host_side, " path=", selection.filename)
 	assert(selection.filename == get_root().get_node("MenuData").weapon_selection_scene)
+	assert(setup._voting_stage.empty())
+	assert(run.get_player_character(0).resource_path == CHARACTER)
+	if not host_side:
+		assert(not session.native_ballots.character.votes.has(str(session.local_player_id())))
 	selection._player_weapons[0] = [load(PISTOL if host_side else SMG)]
 	selection._on_selections_completed()
 	selection = setup._selection
 	print("NetPotatoProbe: LAN setup difficulty scene, host=", host_side, " path=", selection.filename)
 	assert(selection.filename == get_root().get_node("MenuData").difficulty_selection_scene)
+	assert(setup._voting_stage == "difficulty")
 	yield(self, "idle_frame")
-	var selected := false
-	for element in selection._inventory1.get_children():
-		if element.item.value == 0:
-			print("NetPotatoProbe: LAN setup choose difficulty, host=", host_side, " special=", element.is_special, " selected=", selection.difficulty_selected, " script=", selection.get_script().resource_path)
-			selection._on_element_pressed(element, 0)
-			print("NetPotatoProbe: LAN setup difficulty result, host=", host_side, " launch=", session.native_launch, " selected=", selection.difficulty_selected)
-			selected = true
-			break
-	assert(selected)
+	if host_side:
+		var selected := false
+		for element in selection._inventory1.get_children():
+			if element.item.value == 0:
+				selection._on_element_pressed(element, 0)
+				selected = true
+				break
+		assert(selected)
+		assert(session.moderate_native("difficulty", "difficulty", "decide"))
 	var peer_id := GUEST if host_side else HOST
 	while current_scene == previous:
 		exchange_packets(session, peer_id)
 		yield(self, "idle_frame")
 	assert(current_scene.filename == "res://main.tscn" and run.wave_in_progress and progress.netp_run_active())
+	if not host_side:
+		assert(not session.native_ballots.difficulty.votes.has(str(session.local_player_id())))
+	print("NetPotatoProbe: PASS owner decisions progress original menus without a guest vote")
 	print("NetPotatoProbe: original Main started, host=", host_side)
 	assert(not debug.disable_saving and session.live == null and not run.is_coop_run)
 	assert(run.get_player_count() == 1 and current_scene._players.size() == 1 and current_scene._players_ui.size() == 1)

@@ -8,7 +8,7 @@ Living remote teammates appear as translucent copies of their character sprites 
 
 During an online native run, **Esc opens and closes the local pause menu without pausing the shared world or disconnecting**. Use the menu's explicit exit action to leave the run. Original offline single-player and local co-op pause behavior is unchanged.
 
-Native selection menus collect votes for **character, map and difficulty**. Each player votes by choosing an original menu option. The room owner can veto the leading option or decide a field using their own vote; otherwise the majority wins after everyone has voted and a short grace period has elapsed. Ties favor the owner's vote, then a stable option order. The character ballot selects a **shared starting character**, not separate character choices; weapons, shops and player inventory remain independent. All participants need the selected content installed. If the owner vetoes every proposed option, players must select another option before proceeding.
+Native selection menus collect votes for **character, map and difficulty**. Each player votes by choosing an original menu option. The room owner can veto the leading option or decide a field using their own vote; otherwise the majority wins after everyone has voted and a short grace period has elapsed. An owner decision also advances players who have not voted yet. Ties favor the owner's vote, then a stable option order. The character ballot selects a **shared starting character**, not separate character choices; weapons, shops and player inventory remain independent. All participants need the selected content installed. If the owner vetoes every proposed option, players must select another option before proceeding.
 
 [Download the release](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/releases/latest) · [Build history](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/actions/workflows/release.yml) · [Report a problem](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/issues)
 
@@ -42,7 +42,7 @@ runs this check and includes both the CSV and all thirteen `.translation` files.
 
 Steam handles Internet routing, including direct or relay connections where available. The Mod never lists public rooms or forwards ports. **Invite Steam friends** opens the Steam overlay for the current private lobby when supported. Send the private code separately: the Steam invitation does not contain the Mod's room key. Guests join using the code, without typing a Steam ID. Steam can still require a platform invitation; non-friend admission needs a two-PC test.
 
-Online co-op remains experimental. The Steam path currently opens a private lobby and a short practice arena. It does not yet provide the complete Brotato character-selection flow, every vanilla shop path, or a real Steam validation of all eight seats. The lobby controls are currently in Chinese; the instructions below identify them by position and purpose.
+Online co-op remains experimental. Private rooms start the original character, weapon and difficulty menus followed by native Main combat; the separate practice arena is a diagnostic mode, not a substitute for normal runs. Local two-client ENet tests cover original Main waves 1–3 and independent shops, but not every vanilla shop path or real Steam validation of all eight seats. The lobby follows the game's language through the thirteen bundled translation resources.
 
 ## Scope and evidence
 

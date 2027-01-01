@@ -79,6 +79,10 @@ func change_selection(path: String) -> void:
 		remove_child(_selection)
 		_selection.queue_free()
 	_voting_stage = ""
+	if path == MenuData.character_selection_scene:
+		_voting_stage = "character"
+	elif path == MenuData.difficulty_selection_scene:
+		_voting_stage = "difficulty"
 	_selection = load(path).instance()
 	add_child(_selection)
 	_selection.set_anchors_and_margins_preset(Control.PRESET_WIDE)
@@ -96,10 +100,9 @@ func accept_difficulty(difficulty: int) -> bool:
 
 
 func submit_vote(stage: String, choice: Dictionary) -> void:
-	if _starting or _applied.has(stage):
+	if _starting or stage != _voting_stage or _applied.has(stage):
 		return
 	_session.vote_native(stage, choice)
-	_voting_stage = stage
 	if is_instance_valid(_ballot):
 		_ballot.queue_free()
 	_ballot = BallotUI.new()
