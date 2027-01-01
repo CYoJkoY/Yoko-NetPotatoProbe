@@ -471,6 +471,7 @@ func netp_run_test() -> void:
 		assert(not str(member) in report)
 	print("NetPotatoProbe: simulated arena dimensions ", panel.rect_size)
 	panel._show_arena(false)
+	panel.refresh()
 	yield(self, "idle_frame")
 	yield(self, "idle_frame")
 	assert(not arena.visible and arena.live == null and members.visible)
