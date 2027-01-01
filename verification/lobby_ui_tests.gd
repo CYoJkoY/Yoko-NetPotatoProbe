@@ -213,7 +213,12 @@ func netp_run_test() -> void:
 	netp_send_key(KEY_F7)
 	netp_send_key(KEY_F8)
 	assert(not scene.has_node("NetPotatoLobby"))
-	button.netp_open_private_lobby()
+	scene.filename = "res://invitation_startup_pending.tscn"
+	entry.netp_on_steam_invitation()
+	assert(entry._invitation_ui_pending and not scene.has_node("NetPotatoLobby"))
+	scene.filename = title_path
+	entry._present_steam_invitation()
+	assert(not entry._invitation_ui_pending)
 	yield(self, "idle_frame")
 	var panel := scene.get_node("NetPotatoLobby")
 	assert(panel.rect_scale.y < 1.0 and panel.get_node("RestoreTween").is_active())
@@ -350,13 +355,17 @@ func netp_run_test() -> void:
 	invitations.show_code()
 	invitations.minutes.value = 2
 	invitations.uses.value = 3
-	invitations.copy_code()
-	var ticket := session.InvitationCode.decode(OS.clipboard)
+	var generated_code: String = invitations.copy_code()
+	var ticket := session.InvitationCode.decode(generated_code)
 	assert(ticket.ticket and session.invitations.tickets[ticket.secret].uses == 3)
 	assert(abs(session.invitations.tickets[ticket.secret].expires - OS.get_unix_time() - 120) <= 1)
-	var copied_invitation := OS.clipboard
+	var clipboard_available: bool = OS.clipboard == generated_code
+	assert(invitations.notice.text == I18n.text("NETP_CODE_COPIED" if clipboard_available else "NETP_CLIPBOARD_FAILED"))
 	invitations.hide()
-	assert(OS.clipboard == copied_invitation)
+	if clipboard_available:
+		assert(OS.clipboard == generated_code)
+	else:
+		print("NetPotatoProbe: SKIP OS clipboard persistence; unavailable, localized failure notice verified")
 	OS.clipboard = ""
 	invitations.revoke_codes()
 	assert(session.invitations.tickets.empty())

@@ -13,6 +13,13 @@ class InviteSteam:
 	var packets := []
 	var channel_packets := []
 	var rejected_friends := []
+	var lobby_invite_ok := true
+	var grant_send_ok := true
+
+	func inviteUserToLobby(room: int, peer: int) -> bool:
+		if not lobby_invite_ok:
+			return false
+		return .inviteUserToLobby(room, peer)
 
 	func inviteUserToGame(peer: int, value: String) -> bool:
 		invites.append({"peer": peer, "code": value})
@@ -22,6 +29,8 @@ class InviteSteam:
 		return 3
 
 	func sendP2PPacket(peer: int, data: PoolByteArray, delivery: int, channel: int) -> bool:
+		if not grant_send_ok:
+			return false
 		packets.append({"peer": peer, "data": data, "delivery": delivery, "channel": channel})
 		return true
 
@@ -68,6 +77,20 @@ func run() -> void:
 	assert(not host.invitations.accept(decoded.secret, 700, guest_steam.local_id, now + 61))
 	assert(host.invitations.create(host, 0, 1).empty())
 	assert(host.invitations.create(host, 60, 8).empty())
+	var delivery := Code.decode(host.create_invitation(60, 1))
+	var failed_request := {"type": "invite_request", "room": "700", "token": delivery.secret, "nonce": Key.generate()}
+	host_steam.lobby_invite_ok = false
+	host.invitations.receive(host, guest_steam.local_id, failed_request)
+	assert(host.invitations.tickets[delivery.secret].peers.empty())
+	host_steam.lobby_invite_ok = true
+	host_steam.grant_send_ok = false
+	host.invitations.receive(host, guest_steam.local_id, failed_request)
+	assert(host.invitations.tickets[delivery.secret].peers.empty())
+	host_steam.grant_send_ok = true
+	host.invitations.receive(host, guest_steam.local_id + 1, failed_request)
+	assert(host.invitations.tickets[delivery.secret].peers == [guest_steam.local_id + 1])
+	assert(not host.invitations.accept(delivery.secret, 700, guest_steam.local_id, now))
+	host_steam.packets.clear()
 	print("NetPotatoProbe: PASS ticket expiry, room binding, recipient limits and idempotent retries")
 	guest.invitations.ready = false
 	guest.on_join_game_requested(host_steam.local_id, host.create_invitation(60, 1))

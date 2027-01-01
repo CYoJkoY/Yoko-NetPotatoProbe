@@ -40,7 +40,7 @@ func prune(now: int) -> void:
 			grants.erase(peer)
 
 
-func accept(secret: String, room: int, peer: int, now: int) -> bool:
+func accept(secret: String, room: int, peer: int, now: int, record := true) -> bool:
 	if not tickets.has(secret):
 		return false
 	var ticket: Dictionary = tickets[secret]
@@ -50,7 +50,8 @@ func accept(secret: String, room: int, peer: int, now: int) -> bool:
 		return true
 	if ticket.peers.size() >= ticket.uses:
 		return false
-	ticket.peers.append(peer)
+	if record:
+		ticket.peers.append(peer)
 	return true
 
 
@@ -115,11 +116,13 @@ func receive(session: Node, peer: int, message: Dictionary) -> void:
 			return
 		if token.empty():
 			token = grants.get(peer, "")
-		if not accept(token, session.lobby_id, peer, OS.get_unix_time()) or int(message.room) != session.lobby_id:
+		var now := OS.get_unix_time()
+		if not accept(token, session.lobby_id, peer, now, false):
 			return
 		if not session.steam.inviteUserToLobby(session.lobby_id, peer):
 			return
-		_send(session, peer, {"type": "invite_granted", "room": str(session.lobby_id), "nonce": nonce, "key": session.owner_key()})
+		if _send(session, peer, {"type": "invite_granted", "room": str(session.lobby_id), "nonce": nonce, "key": session.owner_key()}):
+			accept(token, session.lobby_id, peer, now)
 	elif message.get("type") == "invite_granted" and not pending.empty():
 		if peer != pending.owner or message.get("room") != str(pending.room) or message.get("nonce") != pending.nonce or not RoomKey.valid(message.get("key")):
 			return

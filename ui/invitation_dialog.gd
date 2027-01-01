@@ -124,13 +124,14 @@ func show_code() -> void:
 	notice.text = I18n.text("NETP_INVITE_LIMITS" if session.lan == null else "NETP_SEND_LAN_CODE")
 
 
-func copy_code() -> void:
+func copy_code() -> String:
 	var value: String = session.create_invitation(int(minutes.value) * 60, int(uses.value)) if session.lan == null else session.invitation_code()
 	if value.empty():
 		notice.text = I18n.text("NETP_CODE_NOT_READY")
-		return
+		return ""
 	OS.clipboard = value
 	notice.text = I18n.text("NETP_CODE_COPIED" if OS.clipboard == value else "NETP_CLIPBOARD_FAILED")
+	return value
 
 
 func revoke_codes() -> void:
