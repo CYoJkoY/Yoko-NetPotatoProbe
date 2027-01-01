@@ -1,5 +1,7 @@
 extends MarginContainer
 
+const I18n = preload("../translations/catalog.gd")
+
 const FONT = preload("res://resources/fonts/actual/base/font_22.tres")
 const TITLE = preload("res://resources/fonts/actual/base/font_26.tres")
 
@@ -49,14 +51,14 @@ func configure(panel: Control, index: int) -> void:
 	latency.get_node("Milliseconds").add_font_override("font", FONT)
 	stack.add_child(controls)
 	for button in [kick, block]:
-		button.text = "清退" if button == kick else "拉黑"
+		button.text = I18n.text("NETP_KICK" if button == kick else "NETP_BLOCK")
 		button.size_flags_horizontal = SIZE_EXPAND_FILL
 		button.add_font_override("font", FONT)
 		controls.add_child(button)
 		button.connect("button_down", self, "capture_peer")
 		button.connect("pressed", panel, "on_moderate", [self, button == block])
-	kick.hint_tooltip = "移出本房间"
-	block.hint_tooltip = "清退并加入本账号的黑名单"
+	kick.hint_tooltip = I18n.text("NETP_KICK_TIP")
+	block.hint_tooltip = I18n.text("NETP_BLOCK_TIP")
 	show_empty(index)
 
 
@@ -70,9 +72,9 @@ func show_empty(index: int) -> void:
 	owner_state = false
 	portrait.hide()
 	portrait.texture = null
-	nickname.text = "%02d   空席位" % index
+	nickname.text = I18n.text("NETP_EMPTY_SEAT") % index
 	nickname.modulate = Color("aaaaaa")
-	role.text = "等待加入…"
+	role.text = I18n.text("NETP_WAIT_JOIN")
 	role.modulate = Color("999999")
 	hint_tooltip = ""
 	latency.hide()
@@ -81,22 +83,26 @@ func show_empty(index: int) -> void:
 
 
 func show_player(member: Dictionary, local: bool, manage: bool, profiles: Reference, status: String) -> void:
+	kick.text = I18n.text("NETP_KICK")
+	block.text = I18n.text("NETP_BLOCK")
+	kick.hint_tooltip = I18n.text("NETP_KICK_TIP")
+	block.hint_tooltip = I18n.text("NETP_BLOCK_TIP")
 	if peer_id != member.id or not manage:
 		pressed_peer = 0
 	peer_id = member.id
 	owner_state = member.owner
-	var fallback := "玩家 %s" % peer_id
+	var fallback := I18n.text("NETP_PLAYER") % peer_id
 	nickname.text = profiles.nickname(peer_id, fallback) if profiles != null else fallback
 	nickname.modulate = Color.white
 	portrait.texture = profiles.avatar(peer_id) if profiles != null else null
 	portrait.visible = portrait.texture != null
-	role.text = ("房主" if owner_state else "成员") + (" · 你" if local else "") + " · " + status
+	role.text = I18n.text("NETP_OWNER" if owner_state else "NETP_MEMBER") + (I18n.text("NETP_YOU") if local else "") + " · " + status
 	role.modulate = Color("ffd168") if owner_state else Color("a1e9bc")
 	hint_tooltip = "%s · %s\n%s" % [nickname.text, peer_id, role.text]
 	latency.show()
 	latency.set_reading(member.rtt_ms, member.timeout, member.ready)
 	latency.set_quality(member.quality)
-	latency.hint_tooltip = ("本机，无网络往返。" if local else "本机与该成员的往返延迟。") + latency.hint_tooltip
+	latency.hint_tooltip = I18n.text("NETP_LOCAL_RTT" if local else "NETP_MEMBER_RTT") + latency.hint_tooltip
 	controls.visible = manage and not local and not owner_state
 	block.visible = profiles != null
 	update()

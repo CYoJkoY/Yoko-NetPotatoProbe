@@ -5,6 +5,7 @@ const CompatibilityHandshake = preload("../session/compatibility_handshake.gd")
 const PrivateLobbySession = preload("../session/private_lobby_session.gd")
 const ManifestScan = preload("../session/manifest_scan.gd")
 const NetPotatoApi = preload("../session/netpotato_api.gd")
+const I18n = preload("../translations/catalog.gd")
 
 
 class FakeModData:
@@ -20,6 +21,7 @@ class FakeManifest:
 # ══════════════════════════════════════════ Extensions ══════════════════════════════════════════ #
 
 func _initialize() -> void:
+	I18n.install()
 	netp_test_matching_manifests_are_accepted()
 	netp_test_game_version_mismatch_is_rejected()
 	netp_test_protocol_version_mismatch_is_rejected()
@@ -73,23 +75,23 @@ func netp_test_matching_manifests_are_accepted() -> void:
 func netp_test_game_version_mismatch_is_rejected() -> void:
 	var remote_manifest := sample_manifest()
 	remote_manifest.game_version = "1.2.0.7"
-	assert("game_version mismatch" in CompatibilityManifest.mismatches(sample_manifest(), remote_manifest))
+	assert("NETP_COMPAT_GAME" in CompatibilityManifest.mismatches(sample_manifest(), remote_manifest))
 
 
 func netp_test_protocol_version_mismatch_is_rejected() -> void:
 	var remote_manifest := sample_manifest()
 	remote_manifest.protocol_version = 2
-	assert("protocol_version mismatch" in CompatibilityManifest.mismatches(sample_manifest(), remote_manifest))
+	assert("NETP_COMPAT_PROTOCOL" in CompatibilityManifest.mismatches(sample_manifest(), remote_manifest))
 
 
 func netp_test_mod_version_mismatch_is_rejected() -> void:
 	var remote_manifest := sample_manifest()
 	remote_manifest.mods[0].version = "2.1.0"
-	assert("Yoko-Active 版本不同（1.0.0 / 2.1.0）" in CompatibilityManifest.mismatches(sample_manifest(), remote_manifest))
+	assert(I18n.message("NETP_COMPAT_VERSION", ["Yoko-Active", "1.0.0", "2.1.0"]) in CompatibilityManifest.mismatches(sample_manifest(), remote_manifest))
 	remote_manifest.mods[0].id = "Yoko-Other"
 	var reasons := CompatibilityManifest.mismatches(sample_manifest(), remote_manifest)
-	assert("仅一方启用 Yoko-Active" in reasons)
-	assert("仅一方启用 Yoko-Other" in reasons)
+	assert(I18n.message("NETP_COMPAT_ENABLED", ["Yoko-Active"]) in reasons)
+	assert(I18n.message("NETP_COMPAT_ENABLED", ["Yoko-Other"]) in reasons)
 
 
 func netp_test_content_checks() -> void:
@@ -105,8 +107,8 @@ func netp_test_content_checks() -> void:
 	other.dlcs.append("dlc")
 	var result := CompatibilityHandshake.evaluate_offer(CompatibilityHandshake.create_offer(other, PrivateLobbySession.RoomKey.generate()), local)
 	assert(not result.accepted)
-	assert("Yoko-Active 版本相同但文件不同" in result.reasons)
-	assert("可用 DLC 不同" in result.reasons and "启用的内容不同" in result.reasons)
+	assert(I18n.message("NETP_COMPAT_FILES", ["Yoko-Active"]) in result.reasons)
+	assert("NETP_COMPAT_DLC" in result.reasons and "NETP_COMPAT_UPDATES" in result.reasons)
 	var mod_data := {"Yoko-Active": {"dir_path": "res://mods-unpacked/Yoko-NetPotatoProbe"}}
 	var scan := ManifestScan.new(local, mod_data)
 	while not scan.advance():
@@ -123,17 +125,17 @@ func netp_test_content_checks() -> void:
 func netp_test_missing_or_invalid_mod_manifest_is_rejected() -> void:
 	var missing := sample_manifest()
 	missing.erase("mods")
-	assert("missing Mod manifest" in CompatibilityManifest.mismatches(sample_manifest(), missing))
+	assert("NETP_COMPAT_MISSING" in CompatibilityManifest.mismatches(sample_manifest(), missing))
 	var invalid := sample_manifest()
 	invalid.mods = "not-an-array"
-	assert("invalid Mod manifest" in CompatibilityManifest.mismatches(sample_manifest(), invalid))
+	assert("NETP_COMPAT_INVALID" in CompatibilityManifest.mismatches(sample_manifest(), invalid))
 	var duplicate := sample_manifest()
 	duplicate.mods.append(duplicate.mods[0].duplicate())
-	assert("invalid Mod manifest" in CompatibilityManifest.mismatches(sample_manifest(), duplicate))
+	assert("NETP_COMPAT_INVALID" in CompatibilityManifest.mismatches(sample_manifest(), duplicate))
 	for key in ["id", "version", "content"]:
 		var incomplete := sample_manifest()
 		incomplete.mods[0].erase(key)
-		assert("invalid Mod manifest" in CompatibilityManifest.mismatches(sample_manifest(), incomplete))
+		assert("NETP_COMPAT_INVALID" in CompatibilityManifest.mismatches(sample_manifest(), incomplete))
 
 
 func netp_test_inactive_mods_are_excluded() -> void:

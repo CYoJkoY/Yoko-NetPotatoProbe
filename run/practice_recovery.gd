@@ -1,5 +1,7 @@
 extends Reference
 
+const I18n = preload("../translations/catalog.gd")
+
 signal resume_failed(reason)
 
 const Exchange = preload("checkpoint_exchange.gd")
@@ -63,7 +65,7 @@ func begin(session: Node, now: int, resume: bool) -> bool:
 	_retry_at = now + 1000
 	var packet := {"type": PACKET, "epoch": _epoch, "body": query}
 	if not _broadcast(session, packet):
-		_cancel("检查点请求未送达")
+		_cancel("NETP_ERR_LAUNCH_SEND")
 		return false
 	return true
 
@@ -72,12 +74,12 @@ func _track_write(wave: Reference, request: String, checkpoint: String, tick: in
 	_saved_tick = tick
 	_next_tick = _saved_tick + INTERVAL
 	_pending = {"request": request, "id": checkpoint, "epoch": wave.epoch, "deadline": now + Exchange.TIMEOUT_MS, "waiting": exchange.peers.duplicate()}
-	notice = "本机已保存 %d 秒" % int(_saved_tick / float(PracticeStore.Wave.HZ))
+	notice = I18n.message("NETP_SAVED_LOCAL", [int(_saved_tick / float(PracticeStore.Wave.HZ))])
 
 
 func _unconfirmed() -> void:
 	_pending.clear()
-	notice = "仅确认本机保存，续局可能回退"
+	notice = "NETP_SAVED_UNCONFIRMED"
 
 
 func _receipt(kind: String, request: String, checkpoint: String, term: int) -> Dictionary:
@@ -105,7 +107,7 @@ func _confirm(session: Node, sender: int, body: Dictionary, now: int) -> void:
 	elif str(sender) != wave.host or body.type != "shared":
 		return
 	_pending.clear()
-	notice = "全员已确认 %d 秒" % int(_saved_tick / float(PracticeStore.Wave.HZ))
+	notice = I18n.message("NETP_SAVED_ALL", [int(_saved_tick / float(PracticeStore.Wave.HZ))])
 
 
 func receive(session: Node, sender: int, packet: Dictionary, now: int) -> void:
@@ -145,7 +147,7 @@ func receive(session: Node, sender: int, packet: Dictionary, now: int) -> void:
 		if saved == body.id:
 			_track_write(wave, body.request, saved, int(body.frame.tick), now)
 		else:
-			notice = "本机保存失败"
+			notice = "NETP_ERR_SAVE_WRITE"
 		session.send_payload(sender, JSON.print(_receipt("saved" if saved == body.id else "failed", body.request, body.id, term)))
 
 
@@ -159,20 +161,20 @@ func poll(session: Node, now: int, broadcast: bool) -> void:
 		_unconfirmed()
 	if resuming:
 		if wave != null or not session.is_room_owner() or not session._roster_matches(exchange.peers):
-			_cancel("成员或权限已变更，请重新核对进度。")
+			_cancel("NETP_ERR_RUN_CHANGED")
 		elif now >= _deadline:
-			_cancel("核对超时，请全员确认连接后重试。")
+			_cancel("NETP_ERR_RUN_TIMEOUT")
 		elif exchange.ready(now):
 			_resume(session, now)
 		return
 	if wave == null or wave.player != wave.host or not wave.phase in ["running", "finished"]:
 		return
 	if not _request.empty() and (_epoch != wave.epoch or now >= _deadline):
-		_cancel("检查点核对中断")
+		_cancel("NETP_ERR_RUN_CHANGED")
 	if not broadcast or not needs_snapshot(wave):
 		return
 	if wave.team != disk.team or not session._roster_matches(exchange.peers):
-		notice = "等待原班成员到齐再保存"
+		notice = "NETP_ROSTER_VERIFY"
 		return
 	if _request.empty():
 		if now >= _retry_at:
@@ -187,28 +189,28 @@ func poll(session: Node, now: int, broadcast: bool) -> void:
 	_pending.clear()
 	var saved := disk.write_frame(sequence, base, wave.run_id, wave.frame)
 	if saved.empty():
-		notice = "本机保存失败"
+		notice = "NETP_ERR_SAVE_WRITE"
 		return
 	var write := {"type": "write", "request": request, "id": saved, "context": disk.context_id(), "sequence": sequence,
 		"base": base, "run": wave.run_id, "frame": wave.frame}
 	_track_write(wave, request, saved, wave.frame.tick, now)
 	if not _broadcast(session, {"type": PACKET, "epoch": wave.epoch, "body": write}):
 		_pending.clear()
-		notice = "部分保存请求未送达"
+		notice = "NETP_ERR_LAUNCH_SEND"
 
 
 func _resume(session: Node, now: int) -> void:
 	var common := exchange.common_candidate(now)
 	var state := disk.load_local(common.get("id", ""))
 	if state.empty():
-		_cancel("没有共同存档，请核对原成员、游戏版本和 Mod。")
+		_cancel("NETP_ERR_SAVE_MISSING")
 	elif disk.rules.finished(state.frame):
-		_cancel("上一局已结束，请开始新练习。")
+		_cancel("NETP_PRACTICE_ENDED")
 	elif not session._launch_wave(state.run, disk.team, state.frame):
-		_cancel("恢复失败，未开始新练习。")
+		_cancel("NETP_ERR_SAVE_MISSING")
 	else:
 		resuming = false
 		_request = ""
 		_saved_tick = state.frame.tick
 		_next_tick = _saved_tick + INTERVAL
-		notice = "已恢复至 %d 秒" % int(_saved_tick / float(PracticeStore.Wave.HZ))
+		notice = I18n.message("NETP_SAVED_RESTORED", [int(_saved_tick / float(PracticeStore.Wave.HZ))])

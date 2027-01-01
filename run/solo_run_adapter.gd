@@ -65,12 +65,12 @@ static func _shop_active() -> bool:
 
 static func wave_blocker(player: Reference, locked: Array, wave: int, limit: int, endless: bool, zone_id: int) -> String:
 	if not endless and (wave >= limit or wave >= ZoneService.get_zone_data(zone_id).waves_data.size()):
-		return "已到最后一波，不能继续普通波次。"
+		return "NETP_ERR_LAST_WAVE"
 	for key in [Keys.item_hourglass_hash, Keys.item_lifeform_scanner_hash, Keys.extra_elite_next_wave_chance_hash, Keys.effect_mixing_up_wave_hash]:
 		if player.effects.get(key, 0) > 0:
-			return "暂不支持改变波次或精英生成的道具。"
+			return "NETP_ERR_WAVE_ITEMS"
 	if not locked.empty() and (player.effects.get(Keys.curse_locked_items_hash, 0) > 0 or player.curse_locked_shop_items_pity > 0):
-		return "暂不支持锁定商品的诅咒结算，请先解除锁定。"
+		return "NETP_ERR_CURSED_LOCK"
 	return ""
 
 

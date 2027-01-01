@@ -131,18 +131,18 @@ func _process(_delta: float) -> void:
 	var now := OS.get_ticks_msec()
 	var previous = _previous.get_ref()
 	if not _valid_boundary() or not is_instance_valid(previous) or not previous.is_inside_tree() or previous.is_queued_for_deletion():
-		_abort("结算会话已失效，请重新核对共同进度。")
+		_abort("NETP_ERR_RUN_CHANGED")
 		return
 	if _deadline == 0:
 		return
 	if now >= _deadline:
-		_abort("波次结束核对超时，请重新载入共同进度。")
+		_abort("NETP_ERR_RUN_TIMEOUT")
 		return
 	if _exchange.ready(now):
 		set_process(false)
 		var shop := Adapter.open_finished_shop(_session, now, previous, _checkpoint)
 		if shop == null:
-			_abort("无法从本波共同进度进入个人商店。")
+			_abort("NETP_ERR_SHOP_LOAD")
 			return
 		shop.connect("netp_wave_ready", ProgressData, "netp_on_wave_ready", [shop, _previous], CONNECT_ONESHOT)
 		get_parent().queue_free()
@@ -173,17 +173,17 @@ func _exit_tree() -> void:
 
 func netp_finish_authority() -> void:
 	if not active() or not is_instance_valid(_session) or _session.checkpoints != _exchange or not _session._checkpoint_roster_valid():
-		_abort("波次结束时成员已变化。")
+		_abort("NETP_ERR_RUN_CHANGED")
 		return
 	var now := OS.get_ticks_msec()
 	var message: Dictionary = _stream.finish_message(now)
 	_exchange.player_stream.prune(now)
 	if message.empty() or (get_parent()._players[0].dead and _exchange.player_stream.poses.empty()):
-		_abort("未确认存活玩家或同步已过期，不能进入商店。")
+		_abort("NETP_ERR_SETTLEMENT")
 		return
 	for peer_id in _exchange.peers:
 		if not _session.send_payload(peer_id, JSON.print(message)):
-			_abort("无法通知队友结束波次。")
+			_abort("NETP_ERR_LAUNCH_SEND")
 			return
 	_stream.receive_finish(_session.local_player_id(), message, now)
 
@@ -202,14 +202,14 @@ func netp_finish_wave(epoch: String) -> void:
 	arena.get_node("EntitySpawner").set_physics_process(false)
 	yield(get_tree(), "idle_frame")
 	if not _valid_boundary():
-		_abort("清场前会话已变化，请重新核对共同进度。")
+		_abort("NETP_ERR_RUN_CHANGED")
 		return
 	arena._on_WaveTimer_timeout()
 
 
 func netp_process_rewards() -> void:
 	if _ending_epoch.empty() or not _valid_boundary() or not RunData.wave_in_progress:
-		_abort("结算中断，已保留上一份共同进度。")
+		_abort("NETP_ERR_SETTLEMENT")
 		return
 	var arena := get_parent()
 	InputService.set_gamepad_echo_processing(true)
@@ -226,7 +226,7 @@ func netp_process_rewards() -> void:
 
 func netp_rewards_done() -> void:
 	if not _valid_boundary() or _ending_epoch.empty() or RunData.wave_in_progress:
-		_abort("个人奖励处理已中断。")
+		_abort("NETP_ERR_SETTLEMENT")
 		return
 	get_parent()._upgrades_ui.hide()
 	_exchange.invalidate_query()
@@ -314,7 +314,7 @@ func netp_drop_consumable(position: Vector2, consumable_id: int) -> void:
 		return
 	var data: ConsumableData = ItemService.get_element(ItemService.consumables, consumable_id)
 	if data == null:
-		_abort("收到未安装的消耗品资源，已停止本波同步。")
+		_abort("NETP_ERR_UNKNOWN_RESOURCE")
 		return
 	data = data.duplicate()
 	if RunData.current_background != null:

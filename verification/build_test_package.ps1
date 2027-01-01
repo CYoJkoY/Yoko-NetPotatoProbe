@@ -42,9 +42,9 @@ $paths = @('manifest.json', 'mod_main.gd', 'README.md', 'steam_api_inventory.gd'
     'verification/private_lobby_spike.gd', 'verification/room_evidence.gd',
     'verification/steam_client_probe.gd', 'verification/steam_tree_smoke.gd',
     'ui/icons/signal_states.png')
-foreach ($folder in 'extensions', 'run', 'session', 'ui') {
+foreach ($folder in 'extensions', 'run', 'session', 'ui', 'translations') {
     $paths += Get-ChildItem -LiteralPath (Join-Path $root $folder) -File -Recurse | Where-Object {
-        $_.Extension -in '.gd', '.tscn' -and $_.Name -notlike '*_tests.gd'
+        $_.Extension -in '.gd', '.tscn', '.csv', '.translation' -and $_.Name -notlike '*_tests.gd'
     } | ForEach-Object { $_.FullName.Substring($root.Length + 1).Replace('\', '/') }
 }
 foreach ($required in 'ui/private_lobby.tscn', 'ui/latency_indicator.gd', 'ui/icons/signal_states.png', 'session/private_lobby_session.gd', 'run/live_wave.gd',

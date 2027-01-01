@@ -380,7 +380,7 @@ func run_tests() -> void:
 		online.on_paused()
 		online.on_unpaused()
 		online.update_next_wave_ui()
-		assert(online._get_go_button(0).text in ["准备", "Ready"])
+		assert(online._get_go_button(0).text == preload("../translations/catalog.gd").text("NETP_READY"))
 		online.connect("netp_ready_requested", self, "netp_on_ready")
 		online.connect("netp_shop_saved", self, "netp_on_saved")
 		online.connect("netp_wave_ready", self, "netp_on_wave")

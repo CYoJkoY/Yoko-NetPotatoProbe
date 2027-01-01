@@ -37,6 +37,7 @@ func _init() -> void:
 
 
 func _ready() -> void:
+	preload("translations/catalog.gd").install()
 	add_to_group("NetPotatoSyncV1")
 	call_deferred("netp_probe_report_steam_api")
 
@@ -231,9 +232,9 @@ func _finish_manifest_scan() -> void:
 	_manifest_scan.manifest.channels = _channels.duplicate()
 	if _manifest_error.empty():
 		if is_instance_valid(_lobby_session) and not _lobby_session.update_manifest(_manifest_scan.manifest):
-			_manifest_error = "无法应用启动时缓存的 Mod 清单。"
+			_manifest_error = "NETP_ERR_MANIFEST_CACHE"
 		if is_instance_valid(_lan_session) and _lan_session != _lobby_session and not _lan_session.update_manifest(_manifest_scan.manifest):
-			_manifest_error = "无法应用启动时缓存的 Mod 清单。"
+			_manifest_error = "NETP_ERR_MANIFEST_CACHE"
 	_manifest_scan = null
 	emit_signal("netp_manifest_ready", _manifest_error)
 

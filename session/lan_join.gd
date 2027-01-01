@@ -49,7 +49,7 @@ func poll(now: int) -> Reference:
 			_connection = null
 	if now >= _deadline:
 		close()
-		error = "无法连接局域网房主。请确认处于同一网络，允许游戏通过防火墙，并关闭路由器的访客/无线隔离后重试。"
+		error = "NETP_ERR_LAN_CONNECTION"
 		return null
 	if _connection == null and not _addresses.empty():
 		var address: String = _addresses.pop_front()

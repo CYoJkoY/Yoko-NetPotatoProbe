@@ -161,6 +161,7 @@ class FakeSteam:
 # ══════════════════════════════════════════ Extensions ══════════════════════════════════════════ #
 
 func _initialize() -> void:
+	preload("../translations/catalog.gd").install()
 	netp_test_platform_identity()
 	netp_test_private_room_is_required()
 	netp_test_room_key()
@@ -420,7 +421,7 @@ func netp_test_invitation_codes() -> void:
 	steam.owner_id = 76561198000000001
 	var session := PrivateLobbySession.new()
 	assert(session.initialize(steam, sample_manifest()))
-	assert(session.join_invitation_code(lan_code) == "这是 LAN 口令，请切换到 LAN 模式。")
+	assert(session.join_invitation_code(lan_code) == "NETP_ERR_MODE_LAN")
 	var direct := PrivateLobbySession.InvitationCode.steam(700, steam.owner_id, RoomKey.generate())
 	var direct_fields: Dictionary = PrivateLobbySession.InvitationCode.decode(direct)
 	steam.metadata[session.STAMP_KEY] = session.CompatibilityManifest.lobby_stamp(sample_manifest())
@@ -624,14 +625,14 @@ func netp_test_lobby_panel() -> void:
 	var seats := layout.get_node("Members")
 	assert(seats.get_child_count() == 8 and seats.get_child(7).peer_id == 0)
 	assert(seats.get_child(0).nickname.text == "Local player" and not seats.get_child(0).controls.visible)
-	assert("校验中" in seats.get_child(1).role.text)
+	assert(preload("../translations/catalog.gd").text("NETP_VERIFYING") in seats.get_child(1).role.text)
 	session._handle_payload(peer_id, netp_decision(session, peer_id))
-	assert("Steam 中继" in seats.get_child(1).role.text)
+	assert(preload("../translations/catalog.gd").text("NETP_ROUTE_RELAY") in seats.get_child(1).role.text)
 	assert(seats.get_child(1).portrait.texture != null and seats.get_child(1).controls.visible)
 	steam.connection.using_relay = 0
 	steam.owner_id = peer_id
 	panel.refresh()
-	assert("直连" in seats.get_child(0).role.text and seats.get_child(0).peer_id == peer_id)
+	assert(preload("../translations/catalog.gd").text("NETP_ROUTE_DIRECT") in seats.get_child(0).role.text and seats.get_child(0).peer_id == peer_id)
 	assert(not seats.get_child(0).controls.visible and not seats.get_child(1).controls.visible)
 	assert(not session.open_friend_invites() and not session.block_player(peer_id, "peer"))
 	panel.on_moderate(seats.get_child(0), false)

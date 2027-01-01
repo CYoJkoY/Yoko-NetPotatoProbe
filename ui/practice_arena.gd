@@ -1,5 +1,7 @@
 extends Control
 
+const I18n = preload("../translations/catalog.gd")
+
 const Wave = preload("../run/practice_wave.gd")
 const Spectator = preload("spectator.gd")
 const WORLD := Rect2(0, 0, Wave.WIDTH, Wave.HEIGHT)
@@ -121,18 +123,18 @@ func _icon(texture: Texture, center: Vector2, size: float, tint: Color) -> void:
 
 func hud(now: int) -> String:
 	if live == null or live.phase == "waiting":
-		return "等待房间确认接替主机"
+		return I18n.text("NETP_PRACTICE_HOST")
 	if live.phase == "conflict":
-		return "副本不一致，已暂停练习"
+		return I18n.text("NETP_PRACTICE_CONFLICT")
 	if live.phase in ["reattaching", "collecting", "confirming"]:
-		return "正在同步战场，等待成员确认"
+		return I18n.text("NETP_PRACTICE_SYNC")
 	if live.stalled(now):
-		return "正在等待主机响应，暂不切换主机"
+		return I18n.text("NETP_PRACTICE_STALLED")
 	var player: Array = live.frame.players[live.player]
 	var remaining: int = ceil((live.rules.duration - live.frame.tick) / float(Wave.HZ))
-	var phase := "第 1 波   %d 秒" % remaining
+	var phase := I18n.text("NETP_PRACTICE_WAVE") % remaining
 	if live.phase == "finished":
-		phase = "全员倒下" if live.frame.lost else "练习完成"
+		phase = I18n.text("NETP_PRACTICE_LOST" if live.frame.lost else "NETP_PRACTICE_DONE")
 	elif ghost != null:
-		return "%s    %d 秒" % [ghost.caption(), remaining]
-	return "%s     生命 %d / %d     材料 %d" % [phase, player[Wave.HP], Wave.MAX_HP, player[Wave.MATERIALS]]
+		return I18n.text("NETP_PRACTICE_GHOST") % [ghost.caption(), remaining]
+	return I18n.text("NETP_PRACTICE_HUD") % [phase, player[Wave.HP], Wave.MAX_HP, player[Wave.MATERIALS]]

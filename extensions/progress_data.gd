@@ -171,18 +171,18 @@ func netp_start_wave(session: Node, exchange: Reference, previous: WeakRef, chec
 	if netp_run_active() or exchange.enemy_stream != null:
 		return
 	if previous.get_ref() != get_tree().current_scene or not netp_progress_isolated():
-		session.fail_wave(exchange, "当前场景已变化，请重新核对共同进度。")
+		session.fail_wave(exchange, "NETP_ERR_RUN_CHANGED")
 		return
 	var binding = load("res://mods-unpacked/Yoko-NetPotatoProbe/run/native_wave_binding.gd").new()
 	var arena: Node = load("res://main.tscn").instance()
 	if not binding.prepare(arena, session, checkpoint):
 		binding.free()
 		arena.free()
-		session.fail_wave(exchange, "下一波检查点不匹配，请重新核对共同进度。")
+		session.fail_wave(exchange, "NETP_ERR_SAVE_MISSING")
 		return
 	get_tree().root.add_child(arena)
 	if arena.is_queued_for_deletion() or not binding.active():
-		session.fail_wave(exchange, "下一波同步初始化失败，请重新核对共同进度。")
+		session.fail_wave(exchange, "NETP_ERR_ENEMY_STREAM")
 
 
 func save_run_state(shop_items := [], reroll_count := [], paid_reroll_count := [], initial_free_rerolls := [], free_rerolls := [], item_steals := []) -> void:

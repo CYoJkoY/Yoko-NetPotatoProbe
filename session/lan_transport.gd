@@ -238,7 +238,7 @@ func poll(now: int) -> void:
 		_flushed_ticks += 1
 	_receive_budget.finish(socket != null and socket.get_available_packet_count() > 0)
 	if _deadline > 0 and now >= _deadline and error.empty():
-		error = "局域网连接超时，请检查地址和 UDP 27462。"
+		error = "NETP_ERR_LAN_CONNECTION"
 	if not _pending.empty():
 		for link in _pending.keys():
 			if now >= _pending[link].until:
@@ -292,22 +292,22 @@ func _handshake(link: int, fields: Array) -> void:
 		_accept_succession(fields)
 	elif fields[0] == "hello" and fields.size() == 4 and owner == 0 and RoomKey.valid(fields[3]):
 		if not fields[1] is String or not fields[1].is_valid_integer() or int(fields[1]) <= 0 or _id(fields[2]) == 0 or _id(fields[2]) == local_id:
-			error = "局域网身份冲突或房间无效。"
+			error = "NETP_ERR_ROOM_IDENTITY"
 			return
 		room = int(fields[1])
 		owner = _id(fields[2])
 		if _steam_room > 0 and (room != _steam_room or not owner in _allowed):
-			error = "不是当前 Steam 房主。"
+			error = "NETP_ERR_ROOM_IDENTITY"
 			return
 		_challenge = RoomKey.generate()
 		_control(1, ["answer", str(local_id), _challenge, RoomKey.proof(_key, room, local_id, owner, fields[3], true)])
 	elif fields == ["denied"] and _deadline > 0:
-		error = "局域网房间拒绝加入，请检查邀请口令和玩家身份。"
+		error = "NETP_ERR_LAN_REJECTED"
 	elif fields[0] == "proof" and fields.size() == 3 and not _challenge.empty():
 		if not RoomKey.matches(RoomKey.proof(_key, room, owner, local_id, _challenge, true), fields[1]):
-			error = "房主密钥校验失败。"
+			error = "NETP_ERR_KEY"
 		elif fields[2] != _stamp:
-			error = "游戏版本、Mod 清单、文件或 DLC 不一致。"
+			error = "NETP_ERR_COMPAT"
 		else:
 			_challenge = ""
 			_verified = true
@@ -327,7 +327,7 @@ func _handshake(link: int, fields: Array) -> void:
 			description = fields[2]
 			_deadline = 0
 		elif _deadline == 0:
-			error = "你已被移出 LAN 房间。"
+			error = "NETP_ERR_REMOVED"
 
 
 func send(player: int, bytes: PoolByteArray, reliable: bool) -> bool:
@@ -400,4 +400,4 @@ func on_disconnected(link: int) -> void:
 
 func on_lost() -> void:
 	if error.empty():
-		error = "局域网房主连接已断开。"
+			error = "NETP_ERR_LAN_DISCONNECTED"

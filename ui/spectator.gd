@@ -1,5 +1,7 @@
 extends Reference
 
+const I18n = preload("../translations/catalog.gd")
+
 const TINT := Color("abecffab")
 const SPEED := 580.0
 
@@ -40,5 +42,5 @@ func move(input: Vector2, delta: float, bounds: Rect2) -> void:
 
 
 func caption() -> String:
-	var mode := "自由游走" if target == null else "跟随 · %s" % target
-	return "%s    Q / E 切换队友    F 切换模式" % mode
+	var mode := I18n.text("NETP_SPECTATE_FREE") if target == null else I18n.text("NETP_SPECTATE_FOLLOW") % target
+	return I18n.text("NETP_SPECTATE_KEYS") % mode

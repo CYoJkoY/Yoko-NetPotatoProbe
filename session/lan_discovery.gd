@@ -78,7 +78,7 @@ func poll(secret: String, now: int) -> String:
 		if Crypto.new().constant_time_compare(proof(secret, QUERY, nonce).to_ascii(), packet) and socket.set_dest_address(address, port) == OK:
 			socket.put_packet(proof(secret, REPLY, nonce).to_ascii())
 	if searching and now >= _deadline:
-		error = "未找到局域网房主。请确认同一网络、口令及防火墙设置，或请房主另建 Steam 房间。" if _sent else "无法发送局域网请求，请检查网络和防火墙。"
+		error = "NETP_ERR_LAN_NOT_FOUND" if _sent else "NETP_ERR_DISCOVERY"
 	elif searching and _remaining > 0 and now >= _deadline - TIMEOUT_MS + (ATTEMPTS - _remaining) * RETRY_MS:
 		_remaining -= 1
 		if socket.put_packet(_query) == OK:

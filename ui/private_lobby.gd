@@ -1,5 +1,7 @@
 extends PopupPanel
 
+const I18n = preload("../translations/catalog.gd")
+
 const LatencyIndicator = preload("latency_indicator.gd")
 const MemberRow = preload("member_row.gd")
 const InvitationCode = preload("../session/invitation_code.gd")
@@ -10,13 +12,13 @@ const COLLAPSE_TIME := 0.23
 const POWER_OFF_TIME := 0.32
 
 const PHASES := {
-	"idle": "未连接 · 私人在线合作，不影响原版存档",
-	"waiting": "正在等待指定房主的邀请",
-	"creating": "正在创建私人房间",
-	"discovering": "正在同一局域网内查找受邀房间…",
-	"checking": "收到邀请，正在入房前核对版本和 Mod 清单",
-	"joining": "预检通过，正在加入 Steam 大厅",
-	"cancelling": "正在取消上次请求，请等待 Steam 返回",
+	"idle": "NETP_PHASE_IDLE",
+	"waiting": "NETP_PHASE_WAITING",
+	"creating": "NETP_PHASE_CREATING",
+	"discovering": "NETP_PHASE_DISCOVERING",
+	"checking": "NETP_PHASE_CHECKING",
+	"joining": "NETP_PHASE_JOINING",
+	"cancelling": "NETP_PHASE_CANCELLING",
 }
 
 var session: Node
@@ -35,7 +37,7 @@ var copied_digest := ""
 var clipboard_api = OS
 var _exiting := false
 var _disconnecting := false
-const ROUTE_NAMES := {"auto": "自动择优", "lan": "局域网直连", "steam": "Steam P2P", "nat": "NAT 打洞"}
+const ROUTE_NAMES := {"auto": "NETP_ROUTE_AUTO", "lan": "NETP_ROUTE_LAN", "steam": "NETP_ROUTE_STEAM", "nat": "NETP_ROUTE_PUNCH"}
 
 
 # ══════════════════════════════════════════ Extensions ══════════════════════════════════════════ #
@@ -72,6 +74,24 @@ func _ready() -> void:
 	call_deferred("fit_layout")
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_TRANSLATION_CHANGED and is_inside_tree() and session != null:
+		call_deferred("refresh_language")
+
+
+func refresh_language() -> void:
+	var mode := $Frame/Body/Layout/Mode
+	for index in range(sessions.size()):
+		mode.set_item_text(index, I18n.text("NETP_MODE_LAN" if sessions[index].lan != null else "NETP_MODE_STEAM"))
+	var choice := $Frame/Body/Layout/RouteChoice
+	for index in range(choice.get_item_count()):
+		var route: String = session.LinkRouter.PREFERENCES[index]
+		choice.set_item_text(index, I18n.text("NETP_BATTLE_ROUTE") % I18n.text(ROUTE_NAMES[route]))
+	refresh()
+	if $BlockList.visible:
+		_refresh_block_list()
+
+
 func _exit_tree() -> void:
 	_clear_copied_invitation()
 	if is_instance_valid(session) and session.initialized:
@@ -91,15 +111,15 @@ func bind_session(lobby: Node, manifest_scan: Reference = null, lan_lobby: Node 
 		profiles.connect("avatar_ready", self, "on_avatar_ready", [], CONNECT_DEFERRED)
 	var mode := $Frame/Body/Layout/Mode
 	mode.clear()
-	mode.add_item("LAN · 私人局域网" if lobby.lan != null else "Steam · 私人邀请")
+	mode.add_item(I18n.text("NETP_MODE_LAN" if lobby.lan != null else "NETP_MODE_STEAM"))
 	if is_instance_valid(lan_lobby) and lan_lobby != lobby and lan_lobby.initialized:
 		sessions.append(lan_lobby)
-		mode.add_item("LAN · 私人局域网")
+		mode.add_item(I18n.text("NETP_MODE_LAN"))
 	mode.select(0)
 	var choice := $Frame/Body/Layout/RouteChoice
 	choice.clear()
 	for route in session.LinkRouter.PREFERENCES:
-		choice.add_item("战斗线路 · " + ROUTE_NAMES[route])
+		choice.add_item(I18n.text("NETP_BATTLE_ROUTE") % I18n.text(ROUTE_NAMES[route]))
 	if not choice.is_connected("item_selected", self, "on_route_selected"):
 		choice.connect("item_selected", self, "on_route_selected")
 	scan = manifest_scan
@@ -123,7 +143,7 @@ func refresh() -> void:
 	var state: Dictionary = session.room_status()
 	$Frame/Footer/Leave.visible = state.phase == "lobby"
 	$Frame/Footer/Close.disabled = native_pending
-	$Frame/Footer/Close.text = "收起房间" if state.phase == "lobby" else ("关闭" if state.phase == "idle" else "取消并关闭")
+	$Frame/Footer/Close.text = I18n.text("NETP_COLLAPSE" if state.phase == "lobby" else ("NETP_CLOSE" if state.phase == "idle" else "NETP_CANCEL_CLOSE"))
 	call_deferred("fit_layout")
 	$Frame/Body/Layout/HostLatency.refresh_host()
 	if Engine.has_singleton("Steam"):
@@ -141,8 +161,8 @@ func refresh() -> void:
 	if active_wave != session.live:
 		active_wave = session.live
 		_show_arena(active_wave != null)
-	$Frame/Header/Heading.text = "在线合作" if in_arena else "私人房间"
-	$Frame/Header/Intro.text = "绿色光圈是你的角色 · 个人视角" if in_arena else "在线合作 · 私人邀请与局域网"
+	$Frame/Header/Heading.text = I18n.text("NETP_COOP" if in_arena else "NETP_PRIVATE_ROOM")
+	$Frame/Header/Intro.text = I18n.text("NETP_ARENA_INTRO" if in_arena else "NETP_ROOM_INTRO")
 	layout.get_node("RoomSection").visible = not in_arena
 	layout.get_node("PlayersSection").visible = not in_arena
 	layout.get_node("InviteSection").visible = not in_arena and (idle or state.owner)
@@ -158,41 +178,41 @@ func refresh() -> void:
 	layout.get_node("Actions/Resume").disabled = session.is_resuming()
 	layout.get_node("Native").visible = _can_open_native()
 	layout.get_node("Native/Reduced").visible = session.RosterRecovery.eligible(session.native_source, session.compatible_peers())
-	layout.get_node("Actions/Practice").text = "开始对局" if session.native_launch.empty() else "等待队友选角"
-	var identity_text: String = ("LAN · 本机身份 %s" % state.local_id) if session.lan != null else ("Steam · 我的 SteamID64 %s" % state.local_id)
+	layout.get_node("Actions/Practice").text = I18n.text("NETP_START" if session.native_launch.empty() else "NETP_WAIT_SELECTION")
+	var identity_text: String = I18n.text("NETP_ID_LAN" if session.lan != null else "NETP_ID_STEAM") % state.local_id
 	layout.get_node("Identity").text = identity_text
 	layout.get_node("Actions/Create").visible = idle
 	layout.get_node("Actions/JoinInvitation").visible = idle
-	layout.get_node("Actions/JoinInvitation").text = "从剪贴板加入" if layout.get_node("InvitationCode").text.empty() else "使用口令加入"
+	layout.get_node("Actions/JoinInvitation").text = I18n.text("NETP_JOIN_CLIPBOARD" if layout.get_node("InvitationCode").text.empty() else "NETP_JOIN_CODE")
 	layout.get_node("InvitationCode").visible = idle
-	layout.get_node("InvitationCode").placeholder_text = "可粘贴到此处，也可点“从剪贴板加入”"
+	layout.get_node("InvitationCode").placeholder_text = I18n.text("NETP_CODE_PLACEHOLDER")
 	layout.get_node("OwnerKey/CopyInvitation").disabled = session.lan == null and session.invitation_code().empty()
 	layout.get_node("Actions/Invite").visible = state.owner and not in_arena and session.lan == null
 	layout.get_node("Actions/Blocked").visible = not in_arena and session.lan == null
-	layout.get_node("Actions/Create").text = "创建 LAN 房间" if session.lan != null else "创建私人房间"
+	layout.get_node("Actions/Create").text = I18n.text("NETP_CREATE_LAN" if session.lan != null else "NETP_CREATE")
 	layout.get_node("OwnerKey").visible = state.owner and not in_arena
 	layout.get_node("OwnerKey/Rotate").disabled = not state.owner or not session.can_rotate_invitation()
 	if in_arena:
-		var save_status: String = session.recovery.notice if session.recovery != null else ""
+		var save_status: String = I18n.resolve(session.recovery.notice) if session.recovery != null else ""
 		if active_wave.team != active_wave.present:
-			save_status = "缺员，暂停保存"
-		layout.get_node("Identity").text = "主机 %s  ·  第 %d 任  ·  %s" % [active_wave.host, active_wave.epoch, save_status if not save_status.empty() else "自动射击"]
+			save_status = I18n.text("NETP_SAVE_PAUSED")
+		layout.get_node("Identity").text = I18n.text("NETP_HOST_EPOCH") % [active_wave.host, active_wave.epoch, save_status if not save_status.empty() else I18n.text("NETP_AUTO_FIRE")]
 		layout.get_node("Phase").text = layout.get_node("Arena").hud(OS.get_ticks_msec())
 		return
 	if scan != null or not scan_error.empty():
-		layout.get_node("Phase").text = "正在加载启动时的 Mod 清单：%d / %d" % [scan.index, scan.manifest.mods.size()] if scan != null else scan_error
+		layout.get_node("Phase").text = I18n.text("NETP_MANIFEST_PROGRESS") % [scan.index, scan.manifest.mods.size()] if scan != null else I18n.resolve(scan_error)
 		set_member_notice("")
 		return
 	if state.phase != "lobby":
-		layout.get_node("Phase").text = PHASES[state.phase]
+		layout.get_node("Phase").text = I18n.text(PHASES[state.phase])
 		if session.reconnecting_lan():
-			layout.get_node("Phase").text = "房主已离开，正在重连局域网房间…"
-			set_member_notice("正在查找新房主并重新校验房间，无需再次输入口令。")
+			layout.get_node("Phase").text = I18n.text("NETP_LAN_RECONNECT")
+			set_member_notice(I18n.text("NETP_LAN_RECHECK"))
 		elif session.lan != null:
-			layout.get_node("Phase").text = "正在连接并校验 LAN 房间" if state.phase == "joining" else PHASES[state.phase]
-			set_member_notice("局域网房主：建房并复制口令。\n来宾：粘贴口令即可自动查找同一局域网内的房主。")
+			layout.get_node("Phase").text = I18n.text("NETP_LAN_JOINING" if state.phase == "joining" else PHASES[state.phase])
+			set_member_notice(I18n.text("NETP_LAN_HELP"))
 		else:
-			set_member_notice("混合房间选 Steam，纯局域网选 LAN。来宾直接粘贴口令加入。\n直连测速会与已验证成员交换网络地址，NAT 探测会访问外部 STUN 服务。")
+			set_member_notice(I18n.text("NETP_MIXED_HELP"))
 		return
 	var rows := layout.get_node("Members")
 	layout.get_node("MemberNotice").text = ""
@@ -203,19 +223,19 @@ func refresh() -> void:
 		seat.configure(self, rows.get_child_count())
 	var source: Reference = profiles if session.lan == null else null
 	var local_seat := 0 if state.owner else 1
-	rows.get_child(local_seat).show_player({"id": state.local_id, "owner": state.owner, "ready": true, "rtt_ms": 0, "quality": {}, "timeout": false}, true, false, source, "本机")
+	rows.get_child(local_seat).show_player({"id": state.local_id, "owner": state.owner, "ready": true, "rtt_ms": 0, "quality": {}, "timeout": false}, true, false, source, I18n.text("NETP_LOCAL"))
 	if not state.owner:
 		rows.get_child(0).show_empty(1)
 	var index := local_seat + 1
 	for member in state.members:
-		var result: String = LatencyIndicator.ROUTES[member.route] if member.ready else "校验中"
+		var result: String = I18n.text(LatencyIndicator.ROUTES[member.route] if member.ready else "NETP_VERIFYING")
 		if member.ready and session.lan == null:
 			if member.fallback or not session.link_error.empty():
-				result += " · 回退 Steam"
+				result += " · " + I18n.text("NETP_FALLBACK_STEAM")
 		if member.ready and member.timeout:
-			result += " · 超时重试"
+			result += " · " + I18n.text("NETP_RETRY_TIMEOUT")
 		elif member.ready and member.rtt_ms < 0:
-			result += " · 换线测速" if member.quality.switching else " · 测速中"
+			result += " · " + I18n.text("NETP_SWITCH_PROBE" if member.quality.switching else "NETP_PROBING")
 		var position := 0 if member.owner else index
 		if position >= rows.get_child_count():
 			continue
@@ -227,13 +247,13 @@ func refresh() -> void:
 			index += 1
 	for remaining in range(index, rows.get_child_count()):
 		rows.get_child(remaining).show_empty(remaining + 1)
-	var local_role := "房主" if state.owner else "成员"
-	layout.get_node("PlayersSection").text = "队伍席位    %d / %d" % [1 + state.members.size(), session.MAX_PLAYERS]
-	layout.get_node("Phase").text = "私人房间 · 你是%s · %d / %d" % [local_role, 1 + state.members.size(), session.MAX_PLAYERS]
+	var local_role := I18n.text("NETP_OWNER" if state.owner else "NETP_MEMBER")
+	layout.get_node("PlayersSection").text = I18n.text("NETP_SEATS_COUNT") % [1 + state.members.size(), session.MAX_PLAYERS]
+	layout.get_node("Phase").text = I18n.text("NETP_ROOM_ROLE") % [local_role, 1 + state.members.size(), session.MAX_PLAYERS]
 	if session.is_resuming():
-		layout.get_node("Phase").text = "正在核对所有成员的本地进度…"
+		layout.get_node("Phase").text = I18n.text("NETP_CHECK_SAVES")
 	if state.members.empty():
-		set_member_notice("等待来宾加入")
+		set_member_notice(I18n.text("NETP_WAIT_JOIN"))
 
 
 func on_route_selected(index: int) -> void:
@@ -247,7 +267,7 @@ static func route_readings(paths: Array) -> String:
 		if not path is Dictionary or not values.has(path.get("mode", "")):
 			continue
 		values[path.mode] = str(path.rtt_ms) if path.get("ready", false) and not path.get("timeout", false) and int(path.get("rtt_ms", -1)) >= 0 else "—"
-	return "LAN %s  Steam %s  NAT %s ms" % [values.lan, values.steam, values.nat]
+	return I18n.text("NETP_ROUTE_READINGS") % [values.lan, values.steam, values.nat]
 
 
 func fit_layout() -> void:
@@ -474,23 +494,23 @@ func on_mode_selected(index: int) -> void:
 	refresh()
 
 func on_create_pressed() -> void:
-	$Frame/Body/Layout/Notice.text = "" if session.create_private_room() else "暂时无法创建房间。"
+	$Frame/Body/Layout/Notice.text = "" if session.create_private_room() else I18n.text("NETP_CREATE_FAILED")
 	if session.lan != null and session.is_room_owner():
-		$Frame/Body/Layout/Notice.text = "请复制口令，私发给同一局域网内的玩家。"
+		$Frame/Body/Layout/Notice.text = I18n.text("NETP_SEND_LAN_CODE")
 	refresh()
 
 
 func on_copy_invitation_pressed() -> void:
 	var code: String = session.invitation_code()
 	if code.empty():
-		$Frame/Body/Layout/Notice.text = "房间尚未就绪，或局域网发现端口 UDP 27463 不可用。"
+		$Frame/Body/Layout/Notice.text = I18n.text("NETP_CODE_NOT_READY")
 		return
 	clipboard_api.clipboard = code
 	if clipboard_api.clipboard != code:
-		$Frame/Body/Layout/Notice.text = "剪贴板不可用，请稍后再试。"
+		$Frame/Body/Layout/Notice.text = I18n.text("NETP_CLIPBOARD_FAILED")
 		return
 	copied_digest = code.sha256_text()
-	$Frame/Body/Layout/Notice.text = "私人邀请口令已复制。口令是可转发的入房凭证，请只发送给受邀玩家。"
+	$Frame/Body/Layout/Notice.text = I18n.text("NETP_CODE_COPIED")
 
 
 func on_startup_manifest_ready(error: String) -> void:
@@ -508,9 +528,9 @@ func _clear_copied_invitation() -> void:
 func on_rotate_invitation_pressed() -> void:
 	if session.rotate_invitation():
 		_clear_copied_invitation()
-		$Frame/Body/Layout/Notice.text = "旧口令已作废。请重新复制私人邀请口令。"
+		$Frame/Body/Layout/Notice.text = I18n.text("NETP_CODE_ROTATED")
 	else:
-		$Frame/Body/Layout/Notice.text = "未能更换口令。请确认只有你在房间内且未开局。"
+		$Frame/Body/Layout/Notice.text = I18n.text("NETP_ROTATE_FAILED")
 	refresh()
 
 
@@ -521,7 +541,7 @@ func on_join_invitation_pressed() -> void:
 		code = clipboard_api.clipboard.strip_edges()
 	var reason := _join_code(code)
 	$Frame/Body/Layout/InvitationCode.clear()
-	$Frame/Body/Layout/Notice.text = "" if reason.empty() else reason
+	$Frame/Body/Layout/Notice.text = I18n.resolve(reason)
 	if reason.empty() and from_clipboard and clipboard_api.clipboard.strip_edges() == code:
 		clipboard_api.clipboard = ""
 	refresh()
@@ -529,10 +549,10 @@ func on_join_invitation_pressed() -> void:
 
 func _join_code(code: String) -> String:
 	if scan != null or not scan_error.empty() or not session._idle_session():
-		return "请先完成 Mod 检查并退出当前房间。"
+		return I18n.text("NETP_JOIN_BUSY")
 	var invitation := InvitationCode.decode(code)
 	if invitation.empty():
-		return "口令无效或已过期，请房主重新复制。"
+		return I18n.text("NETP_CODE_INVALID")
 	var local: bool = invitation.transport == InvitationCode.LAN
 	for index in range(sessions.size()):
 		if (sessions[index].lan != null) == local:
@@ -540,12 +560,12 @@ func _join_code(code: String) -> String:
 				on_mode_selected(index)
 				$Frame/Body/Layout/Mode.select(index)
 			return session.join_invitation_code(code)
-	return "局域网功能不可用。" if local else "请登录 Steam 并重新启动游戏后加入。"
+	return I18n.text("NETP_LAN_UNAVAILABLE" if local else "NETP_STEAM_LOGIN")
 
 
 func on_practice_pressed() -> void:
 	if not session.start_native_run():
-		$Frame/Body/Layout/Notice.text = "仅房主可开始对局，请确认至少一位队友已经通过双向校验。"
+		$Frame/Body/Layout/Notice.text = I18n.text("NETP_START_DENIED")
 	refresh()
 
 
@@ -558,7 +578,7 @@ func on_native_run_requested(source: Node) -> void:
 	if not reason.empty():
 		setup.free()
 		session.cancel_native_run()
-		$Frame/Body/Layout/Notice.text = reason
+		$Frame/Body/Layout/Notice.text = I18n.resolve(reason)
 		return
 	native_pending = true
 	native_hidden = true
@@ -566,7 +586,7 @@ func on_native_run_requested(source: Node) -> void:
 
 
 func on_resume_pressed() -> void:
-	$Frame/Body/Layout/Notice.text = "" if session.resume_practice(OS.get_ticks_msec()) else "请原班成员全部通过校验后重试。"
+	$Frame/Body/Layout/Notice.text = "" if session.resume_practice(OS.get_ticks_msec()) else I18n.text("NETP_ROSTER_VERIFY")
 	refresh()
 
 
@@ -578,17 +598,17 @@ func on_native_pressed(create: bool, reduced: bool = false) -> void:
 	var reason: String = resume.open_slot(session, slot, create, native_folder, reduced)
 	if not reason.empty():
 		resume.free()
-		$Frame/Body/Layout/Notice.text = reason
+		$Frame/Body/Layout/Notice.text = I18n.resolve(reason)
 		return
 	native_pending = true
 	$Frame/Footer/Close.disabled = true
 	$Frame/Body/Layout/Actions.hide()
 	$Frame/Body/Layout/Native.hide()
-	$Frame/Body/Layout/Notice.text = "正在核对共同进度，请所有队友选择存档槽 %d 并确认。" % slot
+	$Frame/Body/Layout/Notice.text = I18n.text("NETP_CONFIRM_SLOT") % slot
 
 
 func on_invite_pressed() -> void:
-	$Frame/Body/Layout/Notice.text = "请同时私发邀请口令，好友收到 Steam 邀请后用口令加入。" if session.open_friend_invites() else "Steam 好友邀请窗口不可用，请检查游戏内覆盖界面或私发邀请口令。"
+	$Frame/Body/Layout/Notice.text = I18n.text("NETP_SEND_FRIEND_CODE" if session.open_friend_invites() else "NETP_OVERLAY_FAILED")
 	refresh()
 
 
@@ -598,9 +618,9 @@ func on_moderate(row: Control, permanent: bool) -> void:
 	row.pressed_peer = 0
 	var notice := $Frame/Body/Layout/Notice
 	if permanent:
-		notice.text = "已拉黑。你主持的 Steam 房间将拒绝该玩家。" if session.block_player(row.peer_id, row.nickname.text) else "拉黑失败，请检查成员状态和本地存储。"
+		notice.text = I18n.text("NETP_BLOCKED_OK" if session.block_player(row.peer_id, row.nickname.text) else "NETP_BLOCK_FAILED")
 	else:
-		notice.text = "已清退该成员。" if session.remove_player(row.peer_id) else "无法清退，请确认成员和房主权限。"
+		notice.text = I18n.text("NETP_KICKED_OK" if session.remove_player(row.peer_id) else "NETP_KICK_FAILED")
 	refresh()
 
 
@@ -618,10 +638,10 @@ func _refresh_block_list() -> void:
 		child.free()
 	var hint := $BlockList/Content/Hint
 	if not session.block_list.readable:
-		hint.text = "无法读取本账号的黑名单。"
+		hint.text = I18n.text("NETP_BLOCK_READ_FAILED")
 		return
 	var names: Dictionary = session.block_list.names
-	hint.text = "本机当前 Steam 账号暂无拉黑记录。" if names.empty() else "仅在本机当前 Steam 账号下生效。解除拉黑不会撤销当前房间的清退。"
+	hint.text = I18n.text("NETP_BLOCK_EMPTY" if names.empty() else "NETP_BLOCK_SCOPE")
 	for key in names:
 		var peer_id := int(key)
 		var row := HBoxContainer.new()
@@ -638,7 +658,7 @@ func _refresh_block_list() -> void:
 		var details := VBoxContainer.new()
 		details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(details)
-		for value in [profiles.nickname(peer_id, names[key]), "Steam ID  " + key]:
+		for value in [profiles.nickname(peer_id, names[key]), I18n.text("NETP_STEAM_ID") % key]:
 			var label := Label.new()
 			label.text = value
 			label.clip_text = true
@@ -646,7 +666,7 @@ func _refresh_block_list() -> void:
 			label.add_font_override("font", MEMBER_FONT)
 			details.add_child(label)
 		var remove := Button.new()
-		remove.text = "解除拉黑"
+		remove.text = I18n.text("NETP_UNBLOCK")
 		remove.add_font_override("font", MEMBER_FONT)
 		remove.connect("pressed", self, "on_unblock", [peer_id])
 		row.add_child(remove)
@@ -656,7 +676,7 @@ func on_unblock(peer_id: int) -> void:
 	if session.unblock_player(peer_id):
 		call_deferred("_refresh_block_list")
 	else:
-		$BlockList/Content/Hint.text = "无法保存黑名单，请检查本地存储。"
+		$BlockList/Content/Hint.text = I18n.text("NETP_BLOCK_SAVE_FAILED")
 
 
 func on_avatar_ready(peer_id: int) -> void:
@@ -667,14 +687,17 @@ func on_avatar_ready(peer_id: int) -> void:
 
 func on_peer_compatibility_changed(_peer_id: int, accepted: bool, reasons: PoolStringArray) -> void:
 	if not reasons.empty():
-		$Frame/Body/Layout/Notice.text = "兼容检查失败：%s" % reasons.join("；").substr(0, 150)
+		var localized := PoolStringArray()
+		for reason in reasons:
+			localized.append(I18n.resolve(reason))
+		$Frame/Body/Layout/Notice.text = I18n.text("NETP_COMPAT_FAILED") % localized.join("; ").substr(0, 300)
 	elif accepted:
-		$Frame/Body/Layout/Notice.text = "双向校验通过。房主可开始对局，各自选择角色与武器。"
+		$Frame/Body/Layout/Notice.text = I18n.text("NETP_VERIFIED")
 	refresh()
 
 
 func on_session_error(message: String) -> void:
-	$Frame/Body/Layout/Notice.text = message
+	$Frame/Body/Layout/Notice.text = I18n.resolve(message)
 	refresh()
 
 

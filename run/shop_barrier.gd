@@ -82,7 +82,7 @@ func begin_wave_check(checkpoint_id: String, state: Dictionary, now: int) -> voi
 
 func _poll_wave(session: Node, now: int) -> void:
 	if now >= _wave_deadline:
-		session.fail_shop("下一波进度核对超时，请重新载入共同进度。")
+		session.fail_shop("NETP_ERR_RUN_TIMEOUT")
 		return
 	if view.get_ref().get_tree().paused:
 		exchange.invalidate_query()
@@ -140,7 +140,7 @@ func receive(session: Node, peer_id: int, message: Dictionary, now: int) -> void
 		var barrier := JSON.print([base, sequence, votes]).sha256_text()
 		var candidate: Dictionary = exchange.store.save_candidate(sequence, barrier, _snapshot, base)
 		if candidate.empty():
-			session.fail_shop("本地商店保存失败，已保留原共同进度。")
+			session.fail_shop("NETP_ERR_SAVE_WRITE")
 			return
 		saved = candidate.id
 		exchange.invalidate_query()
@@ -149,13 +149,13 @@ func receive(session: Node, peer_id: int, message: Dictionary, now: int) -> void
 		_retry = now
 		return
 	if _votes.get(peer_id) != message.vote or (message.saved != "" and message.saved != saved):
-		session.fail_shop("商店进度不一致，请重新协商共同存档。")
+		session.fail_shop("NETP_ERR_SAVE_MISSING")
 		return
 	if message.saved == saved:
 		_receipts[peer_id] = true
 	if _receipts.size() == exchange.peers.size():
 		if exchange.store.load_local(saved).empty():
-			session.fail_shop("本地商店存档无法读取，请重新协商共同存档。")
+			session.fail_shop("NETP_ERR_SHOP_LOAD")
 			return
 		confirmed = true
 		exchange.shop_receipt = _receipt()
