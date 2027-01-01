@@ -552,6 +552,8 @@ func netp_test_lobby_panel() -> void:
 	assert(session.initialize(steam, sample_manifest()))
 	var panel := LobbyPanel.instance()
 	panel.clipboard_api = {"clipboard": ""}
+	var detached_seats := panel.get_node("Frame/Body/Layout/Members")
+	detached_seats.add_child(detached_seats.invite)
 	var local := PrivateLobbySession.new()
 	assert(local.initialize_lan(sample_manifest(), peer_id))
 	panel.bind_session(session, null, local)
@@ -623,7 +625,10 @@ func netp_test_lobby_panel() -> void:
 	steam.connection = {"connection_active": 1, "using_relay": 1}
 	netp_offer(session, peer_id)
 	var seats := layout.get_node("Members")
+	seats.resize_seats(1600.0)
+	seats._arrange()
 	assert(seats.get_child_count() == 9 and seats.get_child(7).peer_id == 0 and seats.get_child(7).invite.visible)
+	seats.get_child(0)._fit_nickname()
 	assert(seats.get_child(0).nickname.text == "Local player" and not seats.get_child(0).controls.visible)
 	assert(preload("../translations/catalog.gd").text("NETP_VERIFYING") == seats.get_child(1).status.text)
 	session._handle_payload(peer_id, netp_decision(session, peer_id))

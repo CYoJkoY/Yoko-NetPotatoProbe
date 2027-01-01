@@ -48,6 +48,11 @@ static func network_diagnostics() -> Dictionary:
 	return node.netp_network_diagnostics() if node != null and node.has_method("netp_network_diagnostics") else {}
 
 
+static func mark_appearance_dirty() -> bool:
+	var node := entry()
+	return node != null and node.has_method("netp_mark_appearance_dirty") and node.netp_mark_appearance_dirty()
+
+
 static func is_online() -> bool:
 	var node := entry()
 	return node != null and node.netp_is_online()

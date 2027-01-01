@@ -148,6 +148,8 @@ func netp_run_test() -> void:
 	var session := PrivateLobbySession.new()
 	session.practice_folder = ""
 	session.block_list.folder = "user://netp-ui-block-%s-%s" % [OS.get_process_id(), OS.get_ticks_usec()]
+	if not OS.get_environment("NETPOTATO_TEST_BLOCK_DIR").empty():
+		session.block_list.folder = OS.get_environment("NETPOTATO_TEST_BLOCK_DIR")
 	assert(session.initialize_for_game(steam, str(steam.local_id), lan_session.local_manifest))
 	session.set_process(false)
 	assert(session._direct_enabled)
@@ -560,6 +562,34 @@ func netp_run_test() -> void:
 	panel.fit_layout()
 	for iteration in range(4):
 		yield(self, "idle_frame")
+	panel.fit_layout()
+	var layout_updates: int = panel.layout_updates
+	var row = seats.get_child(0)
+	var row_updates: int = row.refresh_count
+	for iteration in range(100):
+		panel.refresh()
+		panel.fit_layout()
+	assert(panel.layout_updates == layout_updates and row.refresh_count == row_updates)
+	var cached_member := {"id": steam.local_id, "owner": true, "ready": true, "player_ready": false, "rtt_ms": 0, "timeout": false, "quality": {}}
+	row.show_player(cached_member, true, false, panel.profiles, I18n.text("NETP_LOCAL"))
+	row_updates = row.refresh_count
+	for iteration in range(100):
+		row.show_player(cached_member.duplicate(true), true, false, panel.profiles, I18n.text("NETP_LOCAL"))
+	assert(row.refresh_count == row_updates)
+	cached_member.player_ready = true
+	row.show_player(cached_member, true, false, panel.profiles, I18n.text("NETP_LOCAL"))
+	assert(row.refresh_count == row_updates + 1 and row.border == row.GREEN)
+	cached_member.offline = true
+	row.show_player(cached_member, true, false, panel.profiles, I18n.text("NETP_LOCAL"))
+	assert(row.refresh_count == row_updates + 2 and row.border == row.RED)
+	cached_member.offline = false
+	cached_member.rtt_ms = 110
+	row.show_player(cached_member, false, false, panel.profiles, I18n.text("NETP_LOCAL"))
+	assert(row.refresh_count == row_updates + 3 and row.latency.get_node("Milliseconds").text == "110 ms")
+	panel.refresh()
+	assert(SyncApi.contract().appearance_change_notification)
+	assert(not SyncApi.mark_appearance_dirty())
+	print("NetPotatoProbe: PASS 100 unchanged lobby refreshes avoid seat mutation and layout; copied reports suppressed; ready, offline and RTT changes invalidate caches")
 	if not capture.empty():
 		yield(netp_capture(capture), "completed")
 	assert(layout.get_node("Actions/Practice").text == I18n.text("NETP_START"))

@@ -1,5 +1,13 @@
 # NetPotatoProbe
 
+## Changes in v0.4.73
+
+- Unchanged outfits no longer generate a reliable appearance publication every second. A five-second fallback scan preserves support for mods without notifications; changed appearances, newly observed peers, expired peers and battle epoch changes invalidate delivery tracking. Failed sends remain pending. Dependent mods can call `NetPotato.mark_appearance_dirty()` after changing the local character or outfit; feature-detect `appearance_change_notification` in `NetPotato.contract()`.
+- Accepted player poses reuse their collision shape while the radius is unchanged. A radius change creates a new shape instead of mutating a shape retained by an older pose.
+- Contact collection skips the projectile pool when no remote target can be hit, and uses conservative circular-projectile bounds before native shape collision checks. Unsupported shapes retain the native intersection path. Off-region circular projectiles no longer call damage getters.
+- Lobby refreshes leave unchanged seats and layouts alone while still reacting to profiles, readiness, disconnections, latency, language and window changes. No new timers, native dependencies or wire formats are introduced.
+- Local regression evidence: a one-minute unchanged-outfit fixture produces one reliable publication instead of 61; 1,001 accepted constant-radius poses share one collision shape. A synthetic 512-projectile/seven-target off-region fixture measured 2,845/3,452 microseconds median/p95 before versus 978/1,041 after on this machine. These are component measurements, not whole-game frame times, internet latency or cross-device validation. See [Testing](docs/testing.md).
+
 ## Changes in v0.4.72
 
 - Invitation duration and recipient limits now use compact native-theme minus/value/plus controls instead of the default vertical spinner arrows. The centered number remains directly editable; Up/Down keys step the focused number, and unavailable minus/plus actions are visibly disabled at the limits.

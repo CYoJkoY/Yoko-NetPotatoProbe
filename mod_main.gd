@@ -64,6 +64,14 @@ func netp_api_version() -> int:
 	return NETP_API_VERSION
 
 
+func netp_mark_appearance_dirty() -> bool:
+	for session in [_lobby_session, _lan_session]:
+		if session != null and session.checkpoints != null and session.checkpoints.player_stream != null:
+			session.checkpoints.player_stream.mark_appearance_dirty()
+			return true
+	return false
+
+
 func netp_api_contract() -> Dictionary:
 	return {
 		"api_version": NETP_API_VERSION,
@@ -75,6 +83,7 @@ func netp_api_contract() -> Dictionary:
 		"optional_channels": true,
 		"event_driven_bindings": true,
 		"network_diagnostics": true,
+		"appearance_change_notification": true,
 		"callbacks": ["netp_session_changed", "netp_manifest_ready", "netp_state_received", "netp_binding_error"]
 	}
 
