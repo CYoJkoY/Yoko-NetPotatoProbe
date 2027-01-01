@@ -8,6 +8,27 @@ After defeat, move with the usual controls to explore as a ghost. **Q / E** cycl
 
 [Download the release](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/releases/latest) · [Build history](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/actions/workflows/release.yml) · [Report a problem](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/issues)
 
+## Localization
+
+All player-facing Mod text uses translation keys. `translations/NetPotatoProbe.csv`
+is the single editable catalog: one `key` column followed by exactly thirteen
+language columns: English (`en`), Simplified Chinese (`zh`), Traditional Chinese
+(`zh_TW`), French (`fr`), German (`de`), Spanish (`es`), Italian (`it`), Portuguese
+(`pt`), Russian (`ru`), Polish (`pl`), Turkish (`tr`), Japanese (`ja`) and Korean (`ko`).
+
+At startup the Mod registers the thirteen bundled `NetPotatoProbe.<locale>.translation`
+resources with Godot's `TranslationServer`; it never parses the CSV at runtime.
+Menus follow the game's language. Network compatibility reasons carry keys and
+formatting arguments, so the receiver displays them in its own language. Steam
+names, IDs and Mod identifiers remain user or technical data, not translations.
+
+After editing the CSV, run `verification/build_translations.gd` through the project's
+locked Godot 3 runner. Commit the regenerated resources and
+`verification/translation_resources.json` together. Run
+`python verification/check_translations.py` to check locale columns, missing keys,
+format placeholders, inline scene text and resource checksums. The release build
+runs this check and includes both the CSV and all thirteen `.translation` files.
+
 ## Start a private game
 
 1. **Everyone:** Install the same trusted `NetPotatoProbe-<version>-bundled.zip` in Mod Loader's `mods` folder and enable it. Keep the ZIP intact, with only one version installed. Use matching game builds, DLC and enabled Mods. Restore your normal launch options if you previously used the isolated test script. No NetPotato launch options or separate EXE download are needed.

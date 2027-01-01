@@ -1,5 +1,16 @@
 # Testing and cross-device readiness
 
+## v0.4.60 localization contract
+
+- `translations/NetPotatoProbe.csv` owns all player-facing Mod translations: one key and thirteen non-empty language values per row. Runtime scripts and scenes use keys rather than inline translations.
+- Run `verification/build_translations.gd` through the project-locked Godot 3 runner to regenerate the thirteen `.translation` resources and their CSV-bound checksum inventory.
+- Run `python verification/check_translations.py` from the repository. CI checks complete locale columns, unique keys, matching format placeholders, runtime key coverage, inline scene text and resource hashes.
+- Run `verification/localization_tests.gd` with Mods disabled. It compares every generated resource message with every CSV cell, switches all thirteen locales, and tests deferred compatibility-message formatting and malformed arguments.
+- Run `compatibility_manifest_tests.gd`, `private_lobby_session_tests.gd` and `lan_transport_tests.gd` with Mods disabled. Run `lobby_ui_tests.gd` with Mod Loader enabled. These remain local/simulated checks, not proof of cross-device Steam connectivity or professional translation review.
+- The lobby regression switches all thirteen locales at 800×600 and 1280×900, verifies translated headings and actions, checks containment, and keeps the invitation buttons equal-width. Long invitation labels are clipped within the button; their full meaning remains available through localized tooltips.
+- Local validation also passes `latency_indicator_tests.gd`, `live_wave_tests.gd` and `practice_recovery_tests.gd`. `checkpoint_tests.gd` was exercised in dry-run mode only; its on-disk shop round trip was not revalidated in this localization change. The two-process native LAN harness did not complete: it accesses a missing `DifficultyData.item` property at line 91. This is not evidence of a successful native multiplayer session.
+- Inspect the release ZIP for `translations/catalog.gd`, the CSV and exactly thirteen `.translation` resources. No CSV parsing occurs during gameplay.
+
 ## Native run start and LAN address fallback (Issue #81)
 
 - `native_lan_duo_tests.gd` runs two independent development clients through real ENet on loopback. Both enter the original character, weapon and difficulty menus, load original Main waves 1–3, retain separate weapons and shop balances, and restore personal progress and saved-run data with saving enabled. Both clients must print `PASS real ENet LAN original Main waves 1-3` and exit successfully.

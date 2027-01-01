@@ -66,7 +66,7 @@ func netp_test_receipts(coordinator: Node, count: int) -> bool:
 		if coordinator.recovery != null and not coordinator.recovery._pending.empty():
 			break
 	var recovery: Reference = coordinator.recovery
-	assert(recovery.notice.begins_with("本机已保存"))
+	assert(JSON.parse(recovery.notice).result[0] == "NETP_SAVED_LOCAL")
 	var pending: Dictionary = recovery._pending.duplicate(true)
 	var last := FIRST + count - 1
 	var guest: Node = clients[last]
@@ -118,11 +118,11 @@ func netp_test_receipts(coordinator: Node, count: int) -> bool:
 	recovery.receive(coordinator, last, receipt, pending.deadline)
 	assert(recovery._pending.waiting == [last])
 	for client in clients.values():
-		assert(client.recovery.notice.begins_with("本机已保存"))
+		assert(JSON.parse(client.recovery.notice).result[0] == "NETP_SAVED_LOCAL")
 	queue.append(delayed[0])
 	netp_pump(2)
 	for client in clients.values():
-		assert(client.recovery.notice.begins_with("全员已确认"))
+		assert(JSON.parse(client.recovery.notice).result[0] == "NETP_SAVED_ALL")
 		assert(not client.recovery.disk.load_local(pending.id).empty())
 	print("NetPotatoProbe: lost and late frame, corrupt write and delayed receipts checked, seats=", count)
 	return true
@@ -142,7 +142,7 @@ func netp_test_recovery(count: int) -> void:
 		clients[other].live.movement = Vector2.LEFT
 		netp_pump(85)
 		for client in clients.values():
-			assert(client.recovery.notice.begins_with("全员已确认"))
+			assert(JSON.parse(client.recovery.notice).result[0] == "NETP_SAVED_ALL")
 			var entries: Array = client.recovery.disk.candidates()
 			assert(entries.size() == 2 and entries[0].sequence == 1 and entries[1].sequence == 2)
 			assert(client.recovery.disk.load_local(entries[1].id).frame.tick > 60)
@@ -205,7 +205,7 @@ func netp_test_recovery(count: int) -> void:
 	for client in clients.values():
 		var saved: Array = client.recovery.disk.candidates()
 		assert(saved.size() == 2 and max(saved[0].sequence, saved[1].sequence) >= 3)
-		assert(client.recovery.notice.begins_with("全员已确认"))
+		assert(JSON.parse(client.recovery.notice).result[0] == "NETP_SAVED_ALL")
 	netp_pump(450)
 	assert(clients[FIRST].live.phase == "finished")
 	netp_new_room(count, FIRST)

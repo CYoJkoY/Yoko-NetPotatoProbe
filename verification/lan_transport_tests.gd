@@ -231,7 +231,7 @@ func run() -> void:
 	var mismatch_deadline := OS.get_ticks_msec() + 1000
 	while guest.error.empty() and OS.get_ticks_msec() < mismatch_deadline:
 		poll_room([host, guest])
-	assert("Mod" in guest.error and host.members == [host.local_id] and guest.members.empty())
+	assert(guest.error == "NETP_ERR_COMPAT" and host.members == [host.local_id] and guest.members.empty())
 	guest.close()
 	assert(guest.open(address, 10000000000000002, secret, manifest))
 	var deadline := OS.get_ticks_msec() + 5000

@@ -6,6 +6,7 @@ signal netp_wave_ready(checkpoint_id)
 signal netp_session_lost
 
 const SoloRunAdapter = preload("../run/solo_run_adapter.gd")
+const I18n = preload("../translations/catalog.gd")
 
 var netp_exchange: Reference
 var netp_session: Node
@@ -58,14 +59,13 @@ func _ready() -> void:
 
 
 func update_go_next_button_text() -> void:
-	var chinese := TranslationServer.get_locale().begins_with("zh")
-	var label := "准备" if chinese else "Ready"
+	var label := I18n.text("NETP_READY")
 	if not netp_wave.empty():
-		label = "下一波已就绪" if chinese else "Next wave ready"
+		label = I18n.text("NETP_NEXT_READY")
 	elif not netp_saved.empty():
-		label = "核对下一波" if chinese else "Checking next wave"
+		label = I18n.text("NETP_NEXT_CHECK")
 	elif netp_ready:
-		label = "等待队友" if chinese else "Waiting for team"
+		label = I18n.text("NETP_WAIT_TEAM")
 	_get_go_button(0).text = label
 
 
@@ -98,12 +98,12 @@ func _on_GoButton_pressed(player_index: int) -> void:
 		return
 	var reason := SoloRunAdapter.wave_blocker(RunData.players_data[0], RunData.locked_shop_items[0], RunData.current_wave, RunData.nb_of_waves, RunData.is_endless_run, RunData.current_zone)
 	if not reason.empty():
-		_get_go_button(0).hint_tooltip = reason
-		_get_go_button(0).text = reason
+		_get_go_button(0).hint_tooltip = I18n.resolve(reason)
+		_get_go_button(0).text = I18n.resolve(reason)
 		return
 	var snapshot := SoloRunAdapter.capture_shop(netp_session, self)
 	if not netp_session.submit_shop_ready(self, snapshot, OS.get_ticks_msec()):
-		netp_session.fail_shop("无法准备：未能采集本地商店状态。")
+		netp_session.fail_shop("NETP_ERR_SHOP_LOAD")
 		return
 	netp_ready = true
 	_get_go_button(0).disabled = true
@@ -120,7 +120,7 @@ func netp_commit_ready(checkpoint_id: String, now: int) -> void:
 		update_go_next_button_text()
 		emit_signal("netp_shop_saved", checkpoint_id)
 		if netp_connected() and not SoloRunAdapter.stage_next_wave(netp_session, self, now):
-			netp_session.fail_shop("下一波存档生成失败，已保留共同商店进度。")
+			netp_session.fail_shop("NETP_ERR_SAVE_WRITE")
 
 
 func netp_commit_wave(checkpoint_id: String) -> void:
@@ -129,7 +129,7 @@ func netp_commit_wave(checkpoint_id: String) -> void:
 	if netp_session.shop_barrier.wave_id != checkpoint_id:
 		return
 	if not SoloRunAdapter.apply_prepared_wave(netp_session, self, checkpoint_id):
-		netp_session.fail_shop("无法加载下一波，请重新载入共同进度。")
+		netp_session.fail_shop("NETP_ERR_SAVE_MISSING")
 		return
 	netp_wave = checkpoint_id
 	hide()

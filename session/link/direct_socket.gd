@@ -32,7 +32,7 @@ func open() -> bool:
 			error = ""
 			return true
 		udp.close()
-	error = "无法绑定本地 UDP 端口"
+	error = "NETP_ERR_UDP_BIND"
 	return false
 
 

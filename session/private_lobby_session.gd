@@ -1,5 +1,7 @@
 extends Node
 
+const I18n = preload("../translations/catalog.gd")
+
 signal room_created(lobby_id)
 signal room_joined(lobby_id)
 signal peer_compatibility_changed(peer_id, accepted, reasons)
@@ -188,13 +190,13 @@ func poll(now: int = -1) -> void:
 			elif not address.empty():
 				_discovery.close()
 				if not lan.open(address, lan.local_id, _room_key, local_manifest):
-					lan.error = "找到房主，但无法建立局域网连接。"
+					lan.error = "NETP_ERR_LAN_CONNECTION"
 		lan.poll(now)
 		if not lan.succession.empty():
 			_resume_lan_lobby(now)
 			return
 		if _expected_lan_owner > 0 and lan.owner > 0 and lan.owner != _expected_lan_owner:
-			lan.error = "局域网接任房主不匹配，请重新邀请。"
+			lan.error = "NETP_ERR_ROOM_IDENTITY"
 		if not lan.error.empty():
 			var reason: String = lan.error
 			leave_room()
@@ -209,7 +211,7 @@ func poll(now: int = -1) -> void:
 				if not peer_id in lan.members:
 					_forget_peer(peer_id)
 	if checking_lobby_id > 0 and now >= check_deadline:
-		_fail_preflight("读取房间兼容信息超时，请重新等待邀请。")
+		_fail_preflight("NETP_ERR_VERIFY_TIMEOUT")
 	if lobby_id <= 0:
 		return
 	if now >= next_refresh:
@@ -325,13 +327,13 @@ func _poll_practice_route(accepted: Array, now: int) -> void:
 
 func initialize_for_game(steam_binding: Object, platform_user: String, compatibility_manifest: Dictionary) -> bool:
 	if not platform_user.is_valid_integer() or int(platform_user) <= 0:
-		emit_signal("session_error", "Brotato did not initialize a Steam identity")
+		emit_signal("session_error", "NETP_STEAM_LOGIN")
 		return false
 	if not steam_binding.has_method("loggedOn") or not steam_binding.loggedOn():
-		emit_signal("session_error", "Steam is offline")
+		emit_signal("session_error", "NETP_STEAM_LOGIN")
 		return false
 	if not steam_binding.has_method("getSteamID") or str(steam_binding.getSteamID()) != platform_user:
-		emit_signal("session_error", "Steam identity does not match Brotato")
+		emit_signal("session_error", "NETP_ERR_ROOM_IDENTITY")
 		return false
 	if not initialize(steam_binding, compatibility_manifest):
 		return false
@@ -346,16 +348,16 @@ func initialize(steam_binding: Object, compatibility_manifest: Dictionary) -> bo
 	local_manifest = compatibility_manifest.duplicate(true)
 	for method_name in STEAM_METHODS:
 		if not steam.has_method(method_name):
-			emit_signal("session_error", "Steam method unavailable: %s" % method_name)
+			emit_signal("session_error", I18n.message("NETP_ERR_STEAM_API", [method_name]))
 			return false
 	for signal_name in STEAM_SIGNALS:
 		if not steam.has_signal(signal_name):
-			emit_signal("session_error", "Steam signal unavailable: %s" % signal_name)
+			emit_signal("session_error", I18n.message("NETP_ERR_STEAM_API", [signal_name]))
 			return false
 	for signal_name in STEAM_SIGNALS:
 		var handler = "on_%s" % signal_name
 		if steam.connect(signal_name, self, handler) != OK:
-			emit_signal("session_error", "Could not connect Steam signal: %s" % signal_name)
+			emit_signal("session_error", I18n.message("NETP_ERR_STEAM_API", [signal_name]))
 			_disconnect_steam_signals()
 			return false
 	block_list.select_account(local_player_id())
@@ -547,33 +549,33 @@ func invitation_code() -> String:
 func join_invitation_code(value: String) -> String:
 	var invitation := InvitationCode.decode(value.strip_edges())
 	if invitation.empty():
-		return "邀请口令无效或已损坏。"
+		return "NETP_CODE_INVALID"
 	if invitation.transport == InvitationCode.LAN:
 		if lan == null:
-			return "这是 LAN 口令，请切换到 LAN 模式。"
+			return "NETP_ERR_MODE_LAN"
 		if invitation.address.empty():
 			if not _idle_session() or CompatibilityManifest.lobby_stamp(local_manifest).empty():
-				return "无法启动局域网查找。请检查网络连接或退出当前房间。"
+				return "NETP_ERR_DISCOVERY"
 			var now := OS.get_ticks_msec()
 			var discovering := _discovery.open(invitation.secret, true, now)
 			var addresses: Array = invitation.get("addresses", [])
 			if not discovering and addresses.empty():
-				return "无法启动局域网查找，请允许游戏通过防火墙，并请房主重新复制邀请口令。"
+				return "NETP_ERR_DISCOVERY"
 			_room_key = invitation.secret
 			_lan_join.open(addresses, lan.local_id, _room_key, local_manifest, now)
 			return ""
-		return "" if join_lan(invitation.address, invitation.secret) else "无法连接 LAN 房间，请确认房主在线且口令未失效。"
+		return "" if join_lan(invitation.address, invitation.secret) else "NETP_ERR_LAN_CONNECTION"
 	if lan != null:
-		return "这是 Steam 口令，请切换到 Steam 模式。"
+		return "NETP_ERR_MODE_STEAM"
 	if not _idle_session() or invitation.owner == local_player_id():
-		return "当前无法加入该 Steam 房间。"
+		return "NETP_ERR_JOIN"
 	_room_key = invitation.secret
 	invited_by = invitation.owner
 	checking_lobby_id = invitation.room
 	check_deadline = OS.get_ticks_msec() + PREFLIGHT_MS
 	if not steam.requestLobbyData(invitation.room):
-		_fail_preflight("Steam 无法读取该私人房间，请重新复制口令。")
-		return "Steam 无法读取该私人房间，请重新复制口令。"
+		_fail_preflight("NETP_ERR_ROOM_READ")
+		return "NETP_ERR_ROOM_READ"
 	return ""
 
 
@@ -625,7 +627,7 @@ func remove_player(peer_id: int) -> bool:
 		_forget_peer(peer_id)
 		return true
 	if not steam.setLobbyData(lobby_id, BLOCK_PREFIX + str(peer_id), "1"):
-		emit_signal("session_error", "Could not publish removal to Steam lobby")
+		emit_signal("session_error", "NETP_KICK_FAILED")
 		return false
 	_forget_peer(peer_id)
 	return true
@@ -656,7 +658,7 @@ func _forget_peer(peer_id: int) -> void:
 	if lan == null:
 		steam.closeP2PChannelWithUser(peer_id, P2P_CHANNEL)
 	if interrupted:
-		emit_signal("session_error", "成员断开，已取消恢复。")
+		emit_signal("session_error", "NETP_ERR_RECOVERY_MEMBER")
 
 
 func _peer_state(peer_id: int) -> Dictionary:
@@ -668,7 +670,7 @@ func _peer_state(peer_id: int) -> Dictionary:
 func _refresh_members(now: int) -> void:
 	if _blocked(local_player_id()) or not _is_lobby_member(local_player_id()):
 		leave_room()
-		emit_signal("session_error", "No longer a member of this private room")
+		emit_signal("session_error", "NETP_ERR_REMOVED")
 		return
 	for peer_id in peer_states.keys():
 		if not _is_lobby_member(peer_id) or _blocked(peer_id):
@@ -691,7 +693,7 @@ func _refresh_members(now: int) -> void:
 	if lan == null and is_room_owner() and creator_id in compatible_peers() and now >= next_owner_attempt:
 		next_owner_attempt = now + 3000
 		if not steam.setLobbyOwner(lobby_id, creator_id):
-			emit_signal("session_error", "Could not restore room ownership")
+			emit_signal("session_error", "NETP_ERR_MIGRATION")
 	_refresh_wave(now)
 
 
@@ -963,21 +965,21 @@ func _broadcast_frame(bytes: PoolByteArray, motion: bool, now: int) -> bool:
 		if motion:
 			probe.motion_result(sent, now)
 		elif not sent:
-			fail_wave(checkpoints, "敌人和材料同步失败，请重新核对共同进度。")
+			fail_wave(checkpoints, "NETP_ERR_ENEMY_STREAM")
 			return false
 	return true
 
 
 func _poll_enemies(now: int) -> void:
 	if not _checkpoint_roster_valid() or checkpoints.prepared_wave != checkpoints.enemy_stream.checkpoint or checkpoints.enemy_stream.expired(now):
-		fail_wave(checkpoints, "敌人同步中断，请重新核对共同进度。")
+		fail_wave(checkpoints, "NETP_ERR_ENEMY_STREAM")
 		return
 	var hits: Dictionary = checkpoints.enemy_stream.take_hits()
 	var refresh: Dictionary = checkpoints.enemy_stream.take_refresh(now)
 	if not refresh.empty():
 		send_payload(checkpoints.enemy_stream.host, JSON.print(refresh))
 	if not hits.empty() and not send_payload(checkpoints.enemy_stream.host, JSON.print(hits)):
-		fail_wave(checkpoints, "命中同步失败，请重新核对共同进度。")
+		fail_wave(checkpoints, "NETP_ERR_HIT_STREAM")
 		return
 	var players: Reference = checkpoints.player_stream
 	if players != null:
@@ -1142,7 +1144,7 @@ func _resume_lan_lobby(now: int, loopback := false) -> void:
 			_expected_lan_owner = offer.owner
 			return
 	leave_room()
-	emit_signal("session_error", "局域网房间交接失败，请由新房主重新邀请。")
+	emit_signal("session_error", "NETP_ERR_MIGRATION")
 
 
 func leave_room() -> void:
@@ -1451,7 +1453,7 @@ func _send_bytes(peer_id: int, bytes: PoolByteArray, send_type: int) -> bool:
 	if not _is_lobby_member(peer_id) or _blocked(peer_id) or peer_id == local_player_id():
 		return false
 	if bytes.size() > P2P_PACKET_LIMIT:
-		emit_signal("session_error", "P2P message exceeds packet limit")
+		emit_signal("session_error", "NETP_ERR_PACKET_SIZE")
 		return false
 	if send_type == P2P_SEND_UNRELIABLE_NO_DELAY and bytes.size() > P2P_UNRELIABLE_LIMIT:
 		send_type = P2P_SEND_RELIABLE
@@ -1507,7 +1509,7 @@ func _ensure_links(now: int) -> void:
 	_retry_links_at = now + LinkRouter.RETRY_MS
 	var router := LinkRouter.new()
 	if not router.configure(self, local_player_id(), lobby_id, _room_key):
-		link_error = "无法初始化直连线路层。"
+		link_error = "NETP_ERR_DIRECT"
 		return
 	if not router.open(now):
 		link_error = router.error
@@ -1575,23 +1577,23 @@ func on_lobby_created(result: int, created_lobby_id: int) -> void:
 			steam.leaveLobby(created_lobby_id)
 		return
 	if result != 1 or created_lobby_id <= 0:
-		emit_signal("session_error", "Private room creation failed (%d)" % result)
+		emit_signal("session_error", I18n.message("NETP_ERR_STEAM_RESULT", [str(result)]))
 		return
 	lobby_id = created_lobby_id
 	creator_id = steam.getSteamID()
 	if not is_room_owner() or steam.getLobbyMemberLimit(lobby_id) != MAX_PLAYERS or not steam.setLobbyType(lobby_id, LOBBY_TYPE_PRIVATE) or not steam.setLobbyData(lobby_id, CREATOR_KEY, str(creator_id)):
-		emit_signal("session_error", "Steam returned unexpected private room state")
+		emit_signal("session_error", "NETP_ERR_ROOM_IDENTITY")
 		leave_room()
 		return
 	if not steam.setLobbyData(lobby_id, STAMP_KEY, CompatibilityManifest.lobby_stamp(local_manifest)):
 		leave_room()
-		emit_signal("session_error", "无法发布房间兼容信息，已退出房间。")
+		emit_signal("session_error", "NETP_ERR_PUBLISH")
 		return
 	_room_key = RoomKey.generate()
 	var stamp := RoomKey.stamp(_room_key, lobby_id)
 	if stamp.length() != 64 or not steam.setLobbyData(lobby_id, RoomKey.METADATA, stamp):
 		leave_room()
-		emit_signal("session_error", "无法启用房间密钥，已退出房间。")
+		emit_signal("session_error", "NETP_ERR_KEY")
 		return
 	emit_signal("room_created", lobby_id)
 
@@ -1610,20 +1612,20 @@ func on_lobby_joined(joined_lobby_id: int, _permissions: int, _locked: bool, res
 			steam.leaveLobby(joined_lobby_id)
 		return
 	if result != 1 or joined_lobby_id <= 0:
-		emit_signal("session_error", "Could not join private room (%d)" % result)
+		emit_signal("session_error", I18n.message("NETP_ERR_STEAM_RESULT", [str(result)]))
 		return
 	var creator: String = steam.getLobbyData(joined_lobby_id, CREATOR_KEY)
 	if not creator.is_valid_integer() or int(creator) <= 0 or steam.getLobbyMemberLimit(joined_lobby_id) != MAX_PLAYERS:
 		steam.leaveLobby(joined_lobby_id)
-		emit_signal("session_error", "Missing private NetPotato room metadata")
+		emit_signal("session_error", "NETP_COMPAT_MISSING")
 		return
 	if expected_owner != steam.getLobbyOwner(joined_lobby_id):
 		steam.leaveLobby(joined_lobby_id)
-		emit_signal("session_error", "Invite sender is not the private room owner")
+		emit_signal("session_error", "NETP_ERR_ROOM_IDENTITY")
 		return
 	var mismatch := CompatibilityManifest.lobby_mismatch(local_manifest, steam.getLobbyData(joined_lobby_id, STAMP_KEY))
 	if not RoomKey.matches(RoomKey.stamp(key, joined_lobby_id), steam.getLobbyData(joined_lobby_id, RoomKey.METADATA)):
-		mismatch = "房间密钥已变更，请重新获取邀请。"
+		mismatch = "NETP_CODE_INVALID"
 	if not mismatch.empty():
 		steam.leaveLobby(joined_lobby_id)
 		emit_signal("session_error", mismatch)
@@ -1633,7 +1635,7 @@ func on_lobby_joined(joined_lobby_id: int, _permissions: int, _locked: bool, res
 	creator_id = int(creator)
 	if _blocked(steam.getSteamID()):
 		leave_room()
-		emit_signal("session_error", "Removed from this room")
+		emit_signal("session_error", "NETP_ERR_REMOVED")
 		return
 	emit_signal("room_joined", lobby_id)
 
@@ -1644,7 +1646,7 @@ func on_lobby_invite(inviter_id: int, invited_lobby_id: int, game_id: int) -> vo
 	checking_lobby_id = invited_lobby_id
 	check_deadline = OS.get_ticks_msec() + PREFLIGHT_MS
 	if not steam.requestLobbyData(invited_lobby_id):
-		_fail_preflight("Steam 无法请求房间兼容信息。")
+		_fail_preflight("NETP_ERR_ROOM_READ")
 
 
 func _fail_preflight(reason: String) -> void:
@@ -1659,17 +1661,17 @@ func on_lobby_data_update(success: int, room: int, member: int) -> void:
 	if checking_lobby_id <= 0 or room != checking_lobby_id or member != room:
 		return
 	if success != 1 or OS.get_ticks_msec() >= check_deadline:
-		_fail_preflight("无法读取私人房间信息，请重新复制口令或等待房主邀请。")
+		_fail_preflight("NETP_ERR_ROOM_READ")
 		return
 	var mismatch := CompatibilityManifest.lobby_mismatch(local_manifest, steam.getLobbyData(room, STAMP_KEY))
 	if not mismatch.empty():
 		_fail_preflight(mismatch)
 		return
 	if steam.getLobbyData(room, BLOCK_PREFIX + str(steam.getSteamID())) == "1":
-		_fail_preflight("你已被清退出此房间。")
+		_fail_preflight("NETP_ERR_REMOVED")
 		return
 	if not RoomKey.matches(RoomKey.stamp(_room_key, room), steam.getLobbyData(room, RoomKey.METADATA)):
-		_fail_preflight("邀请口令已失效或房间不匹配，请向房主索取新口令。")
+		_fail_preflight("NETP_CODE_INVALID")
 		return
 	checking_lobby_id = 0
 	check_deadline = 0
@@ -1685,7 +1687,7 @@ func on_p2p_session_request(peer_id: int) -> void:
 func on_p2p_session_connect_fail(peer_id: int, error: int) -> void:
 	if peer_states.has(peer_id):
 		_forget_peer(peer_id)
-		emit_signal("session_error", "Steam P2P connection failed (%d)" % error)
+		emit_signal("session_error", I18n.message("NETP_ERR_STEAM_RESULT", [str(error)]))
 
 
 func _notify_mod_state(channel: String, data: Dictionary) -> void:

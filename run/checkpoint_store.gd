@@ -206,7 +206,7 @@ func load_local(checkpoint_id: String) -> Dictionary:
 
 
 func save_candidate(sequence: int, barrier: String, state: Dictionary, shared_base: String) -> Dictionary:
-	error = "Invalid checkpoint"
+	error = "NETP_ERR_SAVE_INVALID"
 	var snapshot := {"format": FORMAT, "player": _player, "context": _context, "sequence": sequence, "barrier": barrier, "state": state}
 	if _context.empty() or not _valid(snapshot):
 		return {}
@@ -214,7 +214,7 @@ func save_candidate(sequence: int, barrier: String, state: Dictionary, shared_ba
 	var digest := payload.sha256_text()
 	var bytes := (digest + "\n" + payload).to_utf8()
 	if bytes.size() > MAX_BYTES:
-		error = "Checkpoint exceeds size limit"
+		error = "NETP_ERR_SAVE_SIZE"
 		return {}
 	var target := 0 if shared_base.empty() else -1
 	for slot in range(2):
@@ -225,15 +225,15 @@ func save_candidate(sequence: int, barrier: String, state: Dictionary, shared_ba
 			error = ""
 			return _summary(existing)
 		if shared_base.empty() or sequence <= existing.sequence or barrier == existing.barrier:
-			error = "Conflicting or stale checkpoint"
+			error = "NETP_ERR_SAVE_MISSING"
 			return {}
 		if _summary(existing).id == shared_base:
 			target = 1 - slot
 	if target == -1:
-		error = "Shared base unavailable"
+		error = "NETP_ERR_SAVE_MISSING"
 		return {}
 	var directory := Directory.new()
-	error = "Checkpoint write failed"
+	error = "NETP_ERR_SAVE_WRITE"
 	if not directory.dir_exists(_folder) and directory.make_dir_recursive(_folder) != OK:
 		return {}
 	var path := _path(target)

@@ -1,5 +1,7 @@
 extends "res://ui/menus/global/my_menu_button.gd"
 
+const I18n = preload("../translations/catalog.gd")
+
 var _netp_entry: Node
 var _netp_open_pending := false
 
@@ -28,12 +30,11 @@ func _notification(what: int) -> void:
 
 
 func netp_update_label() -> void:
-	var chinese := TranslationServer.get_locale().begins_with("zh")
-	text = "在线联机" if chinese else "Online Co-op"
+	text = I18n.text("NETP_ONLINE")
 	if active:
-		hint_tooltip = "打开私人 Steam 房间或局域网房间" if chinese else "Open a private Steam or LAN room"
+		hint_tooltip = I18n.text("NETP_ONLINE_TIP")
 	else:
-		hint_tooltip = "联机功能暂不可用。" if chinese else "Online networking is unavailable."
+		hint_tooltip = I18n.text("NETP_UNAVAILABLE")
 
 
 func netp_open_private_lobby() -> void:

@@ -1,7 +1,9 @@
 extends HBoxContainer
 
+const I18n = preload("../translations/catalog.gd")
+
 const ATLAS_PATH := "res://mods-unpacked/Yoko-NetPotatoProbe/ui/icons/signal_states.png"
-const ROUTES := {"unknown": "线路未知", "relay": "Steam 中继", "direct": "直连", "lan": "局域网直连", "nat": "NAT 直连"}
+const ROUTES := {"unknown": "NETP_ROUTE_UNKNOWN", "relay": "NETP_ROUTE_RELAY", "direct": "NETP_ROUTE_DIRECT", "lan": "NETP_ROUTE_LAN", "nat": "NETP_ROUTE_NAT"}
 const COLORS := [Color("5bda80"), Color("f6ca4f"), Color("f25c63"), Color("f25c63"), Color("a8abb2")]
 const PENDING := 4
 
@@ -85,25 +87,25 @@ func set_reading(rtt_ms: int, timed_out: bool = false, ready: bool = true) -> vo
 	_icon.texture = _textures[state]
 	_target.text = target
 	_target.visible = not compact and not target.empty()
-	_value.text = "-- ms" if timed_out or not ready or rtt_ms < 0 else "%d ms" % rtt_ms
+	_value.text = I18n.text("NETP_MS_UNKNOWN") if timed_out or not ready or rtt_ms < 0 else I18n.text("NETP_MS") % rtt_ms
 	_value.add_color_override("font_color", COLORS[state])
-	hint_tooltip = "主机响应超时" if timed_out else ("等待有效往返测量" if state == PENDING else "往返延迟：%d 毫秒" % rtt_ms)
+	hint_tooltip = I18n.text("NETP_RTT_TIMEOUT") if timed_out else (I18n.text("NETP_RTT_PENDING") if state == PENDING else I18n.text("NETP_RTT_VALUE") % rtt_ms)
 
 
 func set_quality(quality: Dictionary) -> void:
 	if quality.empty():
 		return
 	if quality.switching:
-		hint_tooltip += "\n线路已变化，正在重新测速。"
+		hint_tooltip += "\n" + I18n.text("NETP_RTT_SWITCH")
 	if quality.samples > 0:
-		hint_tooltip += "\n最近 %d 次探测，%d 次超时。" % [quality.samples, quality.misses]
+		hint_tooltip += "\n" + I18n.text("NETP_RTT_SAMPLES") % [quality.samples, quality.misses]
 	if quality.jitter >= 0:
-		hint_tooltip += "\n往返延迟平均波动：%d ms" % quality.jitter
+		hint_tooltip += "\n" + I18n.text("NETP_RTT_JITTER") % quality.jitter
 
 
 func bind_session(lobby: Node) -> void:
 	session = lobby
-	target = "主机"
+	target = I18n.text("NETP_HOST")
 	_refresh_at = OS.get_ticks_msec() + 250
 	refresh_host()
 
@@ -113,11 +115,11 @@ func refresh_host() -> void:
 		hide()
 		return
 	var host := 0
-	target = "主机"
+	target = I18n.text("NETP_HOST")
 	if session.reconnecting_lan():
 		show()
 		set_reading(-1)
-		hint_tooltip = "房主已离开，正在重连局域网房间…"
+		hint_tooltip = I18n.text("NETP_LAN_RECONNECT")
 		return
 	if session.live != null:
 		host = int(session.live.host)
@@ -135,12 +137,12 @@ func refresh_host() -> void:
 		return
 	if host == status.local_id:
 		set_reading(0)
-		hint_tooltip = "当前主机在本机运行，无网络往返。0 ms 不包含本地处理耗时。"
+		hint_tooltip = I18n.text("NETP_RTT_LOCAL_HOST")
 		return
 	for member in status.members:
 		if member.id == host:
 			if member.ready:
-				target += " · " + ROUTES[member.get("route", "unknown")]
+				target += " · " + I18n.text(ROUTES[member.get("route", "unknown")])
 			set_reading(member.rtt_ms, member.timeout, member.ready)
 			set_quality(member.get("quality", {}))
 			return

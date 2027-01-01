@@ -42,6 +42,9 @@ jobs:
           ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
           persist-credentials: false
 
+      - name: Verify thirteen-language catalog and resources
+        run: python3 verification/check_translations.py
+
       - name: Match tag to manifest
         id: version
         run: |
@@ -91,7 +94,7 @@ jobs:
           unzip -Z1 "$ZIP" | sort > "$RUNNER_TEMP/packaged"
           {
             git -C .. ls-files manifest.json mod_main.gd steam_api_inventory.gd README.md docs/testing.md docs/testing.zh-CN.md docs/multi-link-plan.md \
-              extensions run session ui verification/{native_motion_interest_tests,private_lobby_spike,room_evidence,steam_client_probe,steam_tree_smoke}.gd
+              extensions run session ui translations verification/{native_motion_interest_tests,private_lobby_spike,room_evidence,steam_client_probe,steam_tree_smoke}.gd
             printf '%s\n' worker/NetPotato.Battle.exe worker/NetPotato.Battle.exe.sha256
           } | sed "s|^|$prefix/|" | sort | diff -u - "$RUNNER_TEMP/packaged"
 

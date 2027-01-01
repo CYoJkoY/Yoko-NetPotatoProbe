@@ -4,6 +4,7 @@ const SessionTests = preload("private_lobby_session_tests.gd")
 const PrivateLobbySession = preload("../session/private_lobby_session.gd")
 const CompatibilityManifest = preload("../session/compatibility_manifest.gd")
 const SyncApi = preload("../session/netpotato_api.gd")
+const I18n = preload("../translations/catalog.gd")
 
 var received_state := {}
 var sampled_states := 0
@@ -227,11 +228,11 @@ func netp_run_test() -> void:
 	assert(panel.scan_error.empty() and panel.get_node("Frame/Body/Layout/Actions/Create").visible)
 	var layout := panel.get_node("Frame/Body/Layout")
 	assert(panel.get_node("Frame/Header/Heading").align == Label.ALIGN_LEFT)
-	assert(panel.get_node("Frame/Header/Heading").text == "私人房间")
+	assert(panel.get_node("Frame/Header/Heading").text == I18n.text("NETP_PRIVATE_ROOM"))
 	assert(layout.get_node("RoomSection").get_index() < layout.get_node("PlayersSection").get_index())
 	assert(layout.get_node("PlayersSection").get_index() < layout.get_node("InviteSection").get_index())
 	assert(layout.get_node("InviteSection").get_index() < layout.get_node("RoomActionsSection").get_index())
-	assert(panel.get_node("Frame/Header/Intro").text.find("在线合作") >= 0)
+	assert(panel.get_node("Frame/Header/Intro").text == I18n.text("NETP_ROOM_INTRO"))
 	var popup_bounds: Rect2 = panel.get_global_rect()
 	var scroll_bounds: Rect2 = panel.get_node("Frame/Body").get_global_rect()
 	assert(popup_bounds.position.x >= 16 and popup_bounds.position.y >= 16)
@@ -359,8 +360,8 @@ func netp_run_test() -> void:
 	for index in [3, 1, 2, 0]:
 		panel.on_route_selected(index)
 		assert(session.link_preference() == PrivateLobbySession.LinkRouter.PREFERENCES[index])
-	assert("LAN —  Steam " in members.get_child(1).latency.hint_tooltip)
-	assert("NAT — ms" in members.get_child(1).latency.hint_tooltip)
+	var route_summary := I18n.text("NETP_ROUTE_READINGS") % ["—", str(readings[0]), "—"]
+	assert(route_summary in members.get_child(1).latency.hint_tooltip)
 	print("NetPotatoProbe: route choices and pending measurements passed")
 	var original_rows := members.get_children()
 	for _iteration in range(20):
@@ -413,12 +414,28 @@ func netp_run_test() -> void:
 			assert(netp_rect_contains(layout.get_global_rect(), row.get_global_rect()))
 		assert(panel.get_node("Frame/Header/Intro").get_line_count() <= 2)
 		print("NetPotatoProbe: tested viewport containment passed ", viewport_size)
+	var previous_locale := TranslationServer.get_locale()
+	for locale in I18n.LOCALES:
+		TranslationServer.set_locale(locale)
+		for viewport_size in [Vector2(800, 600), Vector2(1280, 900)]:
+			panel.fit_layout_for_size(viewport_size)
+			for iteration in range(4):
+				yield(self, "idle_frame")
+			panel.fit_layout_for_size(viewport_size)
+			yield(self, "idle_frame")
+			assert(panel.get_node("Frame/Header/Heading").text == I18n.text("NETP_PRIVATE_ROOM"))
+			assert(layout.get_node("Actions/Practice").text == I18n.text("NETP_START"))
+			assert(panel.get_node("Frame/Body").get_h_scrollbar().max_value <= panel.get_node("Frame/Body").rect_size.x)
+			assert(netp_buttons_fit(panel, panel))
+			assert(abs(copy_invitation.rect_size.x - rotate.rect_size.x) <= 1.0)
+		print("NetPotatoProbe: localized lobby containment passed ", locale)
+	TranslationServer.set_locale(previous_locale)
 	panel.fit_layout()
 	for iteration in range(4):
 		yield(self, "idle_frame")
 	if not capture.empty():
 		yield(netp_capture(capture), "completed")
-	assert(layout.get_node("Actions/Practice").text == "开始对局")
+	assert(layout.get_node("Actions/Practice").text == I18n.text("NETP_START"))
 	assert(not layout.get_node("Actions/Resume").visible)
 	assert(session.start_practice())
 	panel.refresh()
@@ -439,7 +456,7 @@ func netp_run_test() -> void:
 	yield(self, "idle_frame")
 	assert(panel.get_node("Frame/Footer/Close").has_focus())
 	assert(netp_rect_contains(panel.get_global_rect(), panel.get_node("Frame/Footer").get_global_rect()))
-	assert("等待成员确认" in arena.hud(OS.get_ticks_msec()))
+	assert(arena.hud(OS.get_ticks_msec()) == I18n.text("NETP_PRACTICE_SYNC"))
 	assert(session.live.frame.players.size() == 8)
 	var local: Array = session.live.frame.players[session.live.player]
 	var health: int = local[arena.Wave.HP]
@@ -560,10 +577,10 @@ func netp_run_test() -> void:
 	yield(self, "idle_frame")
 	assert(not reopened.is_queued_for_deletion() and reopened.get_node("Dock/Return").visible)
 	var pending := reopened.get_node("Dock/Return/Latency")
-	assert(pending.visible and pending._value.text == "-- ms" and "重连" in pending.hint_tooltip)
+	assert(pending.visible and pending._value.text == "-- ms" and I18n.text("NETP_LAN_RECONNECT") in pending.hint_tooltip)
 	reopened.restore_room()
 	yield(self, "idle_frame")
-	assert(reopened.visible and "重连" in reopened.get_node("Frame/Body/Layout/Phase").text)
+	assert(reopened.visible and reopened.get_node("Frame/Body/Layout/Phase").text == I18n.text("NETP_LAN_RECONNECT"))
 	lan_session.leave_room()
 	reopened.hide()
 	yield(self, "idle_frame")

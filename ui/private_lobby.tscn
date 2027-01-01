@@ -95,12 +95,12 @@ custom_constants/separation = 12
 custom_constants/separation = 4
 
 [node name="Heading" type="Label" parent="Frame/Header"]
-text = "在线合作"
+text = "NETP_COOP"
 align = 0
 custom_fonts/font = ExtResource( 6 )
 
 [node name="Intro" type="Label" parent="Frame/Header"]
-text = "私人房间 · 仅邀请的玩家可以加入"
+text = "NETP_INVITE_ONLY"
 size_flags_horizontal = 3
 align = 0
 custom_fonts/font = ExtResource( 4 )
@@ -117,7 +117,7 @@ size_flags_horizontal = 3
 custom_constants/separation = 10
 
 [node name="RoomSection" type="Label" parent="Frame/Body/Layout"]
-text = "房间与连接"
+text = "NETP_CONNECTION"
 custom_styles/normal = SubResource( 2 )
 custom_fonts/font = ExtResource( 4 )
 custom_colors/font_color = Color( 1, 1, 1, 1 )
@@ -147,7 +147,7 @@ custom_colors/font_color = Color( 0.62, 0.92, 0.76, 1 )
 autowrap = true
 
 [node name="PlayersSection" type="Label" parent="Frame/Body/Layout"]
-text = "队伍席位"
+text = "NETP_SEATS"
 custom_styles/normal = SubResource( 2 )
 custom_fonts/font = ExtResource( 4 )
 custom_colors/font_color = Color( 1, 1, 1, 1 )
@@ -166,7 +166,7 @@ custom_styles/normal = ExtResource( 7 )
 custom_colors/font_color_hover = Color( 0, 0, 0, 1 )
 custom_colors/font_color_pressed = Color( 0, 0, 0, 1 )
 custom_colors/font_color_focus = Color( 0, 0, 0, 1 )
-hint_tooltip = "每位玩家可独立选择战斗线路。直连不可用时回退至 Steam。"
+hint_tooltip = "NETP_ROUTE_TIP"
 
 [node name="Members" type="GridContainer" parent="Frame/Body/Layout"]
 columns = 2
@@ -182,7 +182,7 @@ custom_colors/font_color = Color( 0.81, 0.79, 0.74, 1 )
 autowrap = true
 
 [node name="InviteSection" type="Label" parent="Frame/Body/Layout"]
-text = "邀请玩家"
+text = "NETP_INVITE_PLAYERS"
 custom_styles/normal = SubResource( 2 )
 custom_fonts/font = ExtResource( 4 )
 custom_colors/font_color = Color( 1, 1, 1, 1 )
@@ -199,7 +199,7 @@ script = ExtResource( 2 )
 custom_fonts/font = ExtResource( 4 )
 placeholder_alpha = 0.75
 rect_min_size = Vector2( 0, 54 )
-placeholder_text = "粘贴私人邀请口令，然后点击一键加入"
+placeholder_text = "NETP_CODE_PLACEHOLDER"
 custom_styles/normal = SubResource( 4 )
 
 [node name="OwnerKey" type="HBoxContainer" parent="Frame/Body/Layout"]
@@ -210,18 +210,21 @@ custom_constants/separation = 12
 custom_fonts/font = ExtResource( 4 )
 rect_min_size = Vector2( 0, 54 )
 size_flags_horizontal = 3
-text = "复制私人邀请口令"
+text = "NETP_COPY_CODE"
+clip_text = true
+hint_tooltip = "NETP_COPY_CODE"
 
 [node name="Rotate" type="Button" parent="Frame/Body/Layout/OwnerKey"]
 custom_fonts/font = ExtResource( 4 )
 custom_colors/font_color_disabled = Color( 0.64, 0.62, 0.59, 1 )
 rect_min_size = Vector2( 0, 54 )
 size_flags_horizontal = 3
-text = "作废旧口令"
-hint_tooltip = "仅房主独处且未开局时可更换密钥。旧口令将无法通过验证。"
+text = "NETP_ROTATE_CODE"
+clip_text = true
+hint_tooltip = "NETP_ROTATE_TIP"
 
 [node name="RoomActionsSection" type="Label" parent="Frame/Body/Layout"]
-text = "房间管理"
+text = "NETP_MANAGEMENT"
 custom_styles/normal = SubResource( 2 )
 custom_fonts/font = ExtResource( 4 )
 custom_colors/font_color = Color( 1, 1, 1, 1 )
@@ -237,40 +240,40 @@ custom_constants/vseparation = 10
 custom_fonts/font = ExtResource( 4 )
 rect_min_size = Vector2( 0, 54 )
 size_flags_horizontal = 3
-text = "创建私人房间"
+text = "NETP_CREATE"
 
 [node name="JoinInvitation" type="Button" parent="Frame/Body/Layout/Actions"]
 custom_fonts/font = ExtResource( 4 )
 rect_min_size = Vector2( 0, 54 )
 size_flags_horizontal = 3
-text = "从剪贴板加入"
+text = "NETP_JOIN_CLIPBOARD"
 
 [node name="Invite" type="Button" parent="Frame/Body/Layout/Actions"]
 custom_fonts/font = ExtResource( 4 )
 rect_min_size = Vector2( 0, 54 )
 size_flags_horizontal = 3
-text = "邀请 Steam 好友"
-hint_tooltip = "打开 Steam 好友邀请窗口。请另行私发房间口令。"
+text = "NETP_INVITE_FRIENDS"
+hint_tooltip = "NETP_FRIEND_TIP"
 
 [node name="Blocked" type="Button" parent="Frame/Body/Layout/Actions"]
 custom_fonts/font = ExtResource( 4 )
 rect_min_size = Vector2( 0, 54 )
 size_flags_horizontal = 3
-text = "黑名单"
+text = "NETP_BLOCKLIST"
 
 [node name="Practice" type="Button" parent="Frame/Body/Layout/Actions"]
 custom_fonts/font = ExtResource( 4 )
 rect_min_size = Vector2( 0, 54 )
 visible = false
 size_flags_horizontal = 3
-text = "开始对局"
+text = "NETP_START"
 
 [node name="Resume" type="Button" parent="Frame/Body/Layout/Actions"]
 custom_fonts/font = ExtResource( 4 )
 rect_min_size = Vector2( 0, 54 )
 visible = false
 size_flags_horizontal = 3
-text = "继续练习"
+text = "NETP_RESUME_PRACTICE"
 
 [node name="Native" type="GridContainer" parent="Frame/Body/Layout"]
 visible = false
@@ -280,7 +283,7 @@ custom_constants/vseparation = 10
 
 [node name="Label" type="Label" parent="Frame/Body/Layout/Native"]
 custom_fonts/font = ExtResource( 4 )
-text = "开发测试 · 存档槽"
+text = "NETP_DEV_SLOT"
 
 [node name="Slot" type="SpinBox" parent="Frame/Body/Layout/Native"]
 min_value = 1.0
@@ -290,18 +293,18 @@ value = 1.0
 [node name="Start" type="Button" parent="Frame/Body/Layout/Native"]
 custom_fonts/font = ExtResource( 4 )
 size_flags_horizontal = 3
-text = "新建原版对局"
+text = "NETP_NATIVE_NEW"
 
 [node name="Resume" type="Button" parent="Frame/Body/Layout/Native"]
 custom_fonts/font = ExtResource( 4 )
 size_flags_horizontal = 3
-text = "继续原版对局"
+text = "NETP_NATIVE_RESUME"
 
 [node name="Reduced" type="Button" parent="Frame/Body/Layout/Native"]
 custom_fonts/font = ExtResource( 4 )
 visible = false
 size_flags_horizontal = 3
-text = "减员续局至空槽"
+text = "NETP_REDUCED"
 
 [node name="Notice" type="Label" parent="Frame/Body/Layout"]
 custom_fonts/font = ExtResource( 4 )
@@ -316,13 +319,13 @@ visible = false
 size_flags_horizontal = 3
 custom_fonts/font = ExtResource( 4 )
 rect_min_size = Vector2( 0, 54 )
-text = "离开房间"
+text = "NETP_LEAVE"
 
 [node name="Close" type="Button" parent="Frame/Footer"]
 size_flags_horizontal = 3
 custom_fonts/font = ExtResource( 4 )
 rect_min_size = Vector2( 0, 54 )
-text = "关闭"
+text = "NETP_CLOSE"
 
 [node name="BlockList" type="PopupPanel" parent="."]
 custom_styles/panel = SubResource( 5 )
@@ -333,7 +336,7 @@ custom_constants/separation = 14
 
 [node name="Title" type="Label" parent="BlockList/Content"]
 custom_fonts/font = ExtResource( 6 )
-text = "黑名单"
+text = "NETP_BLOCKLIST"
 
 [node name="Hint" type="Label" parent="BlockList/Content"]
 custom_fonts/font = ExtResource( 4 )
@@ -350,7 +353,7 @@ custom_constants/separation = 12
 
 [node name="Back" type="Button" parent="BlockList/Content"]
 custom_fonts/font = ExtResource( 4 )
-text = "返回房间"
+text = "NETP_BACK_ROOM"
 
 [node name="RestoreTween" type="Tween" parent="."]
 
@@ -386,7 +389,7 @@ margin_right = -18.0
 margin_top = 18.0
 margin_bottom = 76.0
 custom_styles/normal = SubResource( 1 )
-hint_tooltip = "返回私人房间"
+hint_tooltip = "NETP_DOCK_TIP"
 
 [node name="Latency" type="HBoxContainer" parent="Dock/Return"]
 anchor_right = 1.0

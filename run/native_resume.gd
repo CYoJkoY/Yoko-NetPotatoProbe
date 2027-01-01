@@ -17,29 +17,29 @@ var _committed := false
 
 func open_slot(session: Node, slot: int, create: bool, folder: String, reduced: bool = false, selected_run: String = "") -> String:
 	if slot < 1 or slot > 99 or not ProgressData.has_method("netp_start_wave"):
-		return "原版联机实验未启用。"
+		return "NETP_ERR_RUN_DISABLED"
 	if selected_run.empty() and (not OS.has_feature("editor") or not DebugService.disable_saving):
-		return "请从房间的开始对局按钮选择角色和武器。"
+		return "NETP_ERR_START_MENU"
 	if not selected_run.empty() and (not ProgressData.netp_progress_isolated() or session.native_launch.get("id") != selected_run or session.native_launch.get("action") != "configure"):
-		return "房间的对局设置已失效，请重新开始。"
+		return "NETP_ERR_RUN_CHANGED"
 	var previous := RunData.get_tree().current_scene
 	if previous == null or previous is Main or previous.has_node("NetPotatoResume") or previous.is_queued_for_deletion() or not _safe_boundary():
-		return "当前场景无法开始原版对局。"
+		return "NETP_ERR_RUN_CHANGED"
 	var identity := (("native-dev-v1:" + str(slot)) if selected_run.empty() else ("native-run-v1:" + selected_run)).sha256_text()
 	if not session.open_checkpoints(identity, folder):
-		return "请确认所有成员均已通过校验。"
+		return "NETP_ROSTER_VERIFY"
 	if selected_run.empty() and not ProgressData.netp_begin_isolation(previous):
-		return "无法安全隔离原版进度，请先退出正在运行的联机局。"
+		return "NETP_ERR_PROGRESS_ISOLATE"
 	var store: Reference = session.checkpoints.store
 	if reduced:
 		if create or not session.begin_roster_recovery(OS.get_ticks_msec()):
 			ProgressData.netp_end_isolation()
-			return "减员续局需要原队伍中的至少两人和空白目标槽。"
+			return "NETP_ERR_REDUCED"
 		_branch = session.roster_recovery
 	elif create:
 		if store.has_local_files():
 			ProgressData.netp_end_isolation()
-			return "此槽已有本地进度，请继续对局或更换槽位。"
+			return "NETP_ERR_SLOT_NOT_EMPTY"
 		if selected_run.empty():
 			RunData.reset()
 			RunData.current_wave = 1
@@ -49,17 +49,17 @@ func open_slot(session: Node, slot: int, create: bool, folder: String, reduced: 
 			RunData.current_background = ItemService.backgrounds[0]
 		if Adapter.save_wave_boundary(session, 1, identity, "").empty():
 			ProgressData.netp_end_isolation()
-			return "无法写入首波进度，请检查本地存档。"
+			return "NETP_ERR_SAVE_WRITE"
 	elif store.candidates().empty():
 		ProgressData.netp_end_isolation()
-		return "此槽没有可用进度，请核对成员、版本与槽位。"
+		return "NETP_ERR_SAVE_MISSING"
 	if begin(session):
 		if not selected_run.empty():
 			_deadline = OS.get_ticks_msec() + 180000
 		return ""
 	session.roster_recovery = null
 	ProgressData.netp_end_isolation()
-	return "当前场景无法继续原版对局。"
+	return "NETP_ERR_RUN_CHANGED"
 
 
 func begin(session: Node) -> bool:
@@ -107,10 +107,10 @@ func _fail(reason: String) -> void:
 func _process(_delta: float) -> void:
 	var now := OS.get_ticks_msec()
 	if not _available(_session) or _session.checkpoints != _exchange or get_parent() != get_tree().current_scene or get_parent().is_queued_for_deletion():
-		_fail("续局已中断，房间成员或游戏场景发生变化。")
+		_fail("NETP_ERR_RUN_CHANGED")
 		return
 	if now >= _deadline or (_branch != null and now >= _branch.deadline):
-		_fail("核对共同进度超时，请确认所有队友都在续局。")
+		_fail("NETP_ERR_RUN_TIMEOUT")
 		return
 	if _branch != null and _branch.saved.empty():
 		_poll_branch(now)
@@ -121,20 +121,20 @@ func _process(_delta: float) -> void:
 			_exchange.invalidate_query()
 			return
 		if _branch != null and shared.get("id") != _branch.saved:
-			_fail("减员续局的目标进度已变化。")
+			_fail("NETP_ERR_RUN_CHANGED")
 			return
 		if shared.empty() or (not _checkpoint.empty() and shared.id != _checkpoint):
-			_fail("未找到一致的共同进度，请检查队伍和存档。")
+			_fail("NETP_ERR_SAVE_MISSING")
 			return
 		if _checkpoint.empty():
 			var state := Adapter.restore(_exchange.store, shared.id)
 			if not _supported(state):
-				_fail("本地进度不可用或不支持此波次。")
+				_fail("NETP_ERR_SAVE_MISSING")
 				return
 			if Store.boundary_phase(state) == Store.SHOP:
 				var shop := Adapter.open_shared_shop(_session, now, get_parent())
 				if shop == null:
-					_fail("无法恢复共同商店进度。")
+					_fail("NETP_ERR_SHOP_LOAD")
 					return
 				shop.connect("netp_wave_ready", ProgressData, "netp_on_wave_ready", [shop, weakref(get_parent())], CONNECT_ONESHOT)
 				_session.native_source = _exchange
@@ -146,7 +146,7 @@ func _process(_delta: float) -> void:
 			_retry = now
 		elif _exchange.everyone_prepared(_checkpoint, now):
 			if not Adapter.restore_shared_boundary(_session, now):
-				_fail("无法加载本地波次进度。")
+				_fail("NETP_ERR_SAVE_MISSING")
 				return
 			_session.native_source = _exchange
 			_committed = true
@@ -161,12 +161,12 @@ func _process(_delta: float) -> void:
 
 func _poll_branch(now: int) -> void:
 	if _branch != _session.roster_recovery or _branch.target != _exchange:
-		_fail("减员续局已取消。")
+		_fail("NETP_ERR_RUN_CHANGED")
 		return
 	if _branch.source.ready(now):
 		var shared: Dictionary = _branch.source.common_candidate(now)
 		if shared.empty() or not _supported(Adapter.restore(_branch.source.store, shared.id)) or not _branch.confirm(shared.id, now):
-			_fail("无法核对或另存共同进度，请检查原存档和目标槽。")
+			_fail("NETP_ERR_SAVE_WRITE")
 			return
 		if not _branch.saved.empty():
 			_retry = now

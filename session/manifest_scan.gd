@@ -1,5 +1,7 @@
 extends Reference
 
+const I18n = preload("../translations/catalog.gd")
+
 const EXTENSIONS := ["gd", "gdc", "cs", "dll", "tres", "res", "tscn", "scn", "json", "cfg"]
 
 var manifest: Dictionary
@@ -30,7 +32,7 @@ func advance() -> bool:
 			started = true
 		if pending.empty():
 			if not hashes.has("mod_main.gd") or not hashes.has("manifest.json"):
-				error = "缺少必要文件：%s" % entry.id
+				error = I18n.message("NETP_ERR_MOD_MISSING", [entry.id])
 				return true
 			entry.content = JSON.print(hashes, "", true).sha256_text()
 			hashes.clear()
@@ -43,11 +45,11 @@ func advance() -> bool:
 			var path: String = roots[entry.id].plus_file(relative)
 			if relative.empty() or relative.ends_with("/"):
 				if not _list_files(path, relative):
-					error = "无法读取目录：%s" % entry.id
+					error = I18n.message("NETP_ERR_MOD_READ", [entry.id])
 			else:
 				var digest := File.new().get_sha256(path)
 				if digest.empty():
-					error = "无法读取文件：%s/%s" % [entry.id, relative]
+					error = I18n.message("NETP_ERR_MOD_READ", [entry.id + "/" + relative])
 				hashes[relative] = digest
 		if OS.get_ticks_usec() >= deadline:
 			break

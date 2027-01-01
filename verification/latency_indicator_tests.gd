@@ -1,6 +1,7 @@
 extends SceneTree
 
 const Indicator = preload("../ui/latency_indicator.gd")
+const I18n = preload("../translations/catalog.gd")
 
 
 class HostState:
@@ -30,10 +31,14 @@ class Lobby:
 	func room_owner_id() -> int:
 		return owner_id
 
+	func reconnecting_lan() -> bool:
+		return false
+
 
 # ══════════════════════════════════════════ Extensions ══════════════════════════════════════════ #
 
 func _init() -> void:
+	I18n.install()
 	call_deferred("run_tests")
 
 
@@ -54,7 +59,9 @@ func run_tests() -> void:
 	widget.set_reading(50, true)
 	assert(widget.state == 3 and widget.get_node("Milliseconds").text == "-- ms")
 	widget.set_quality({"switching": true, "samples": 4, "misses": 1, "jitter": 17})
-	assert("17 ms" in widget.hint_tooltip and "1 次超时" in widget.hint_tooltip and "线路已变化" in widget.hint_tooltip)
+	assert(I18n.text("NETP_RTT_JITTER") % 17 in widget.hint_tooltip)
+	assert(I18n.text("NETP_RTT_SAMPLES") % [4, 1] in widget.hint_tooltip)
+	assert(I18n.text("NETP_RTT_SWITCH") in widget.hint_tooltip)
 	widget.set_reading(0, false, false)
 	assert(not "17 ms" in widget.hint_tooltip)
 	assert(widget.state == 4 and widget.get_node("Milliseconds").text == "-- ms")
@@ -67,18 +74,18 @@ func run_tests() -> void:
 	assert(widget.state == 0 and widget.get_node("Milliseconds").text == "0 ms")
 	assert(widget.get_node("Signal").texture.region.position.x == 0)
 	assert(widget.get_node("Milliseconds").get_color("font_color") == Indicator.COLORS[0])
-	assert("无网络往返" in widget.hint_tooltip)
+	assert(widget.hint_tooltip == I18n.text("NETP_RTT_LOCAL_HOST"))
 	lobby.live = HostState.new()
 	lobby.live.host = "3"
 	widget.refresh_host()
 	assert(widget.state == 2 and widget.get_node("Milliseconds").text == "101 ms")
-	assert(widget.target == "主机 · Steam 中继")
-	assert(not "无网络往返" in widget.hint_tooltip)
+	assert(widget.target == I18n.text("NETP_HOST") + " · " + I18n.text("NETP_ROUTE_RELAY"))
+	assert(widget.hint_tooltip != I18n.text("NETP_RTT_LOCAL_HOST"))
 	lobby.owner_id = 2
 	lobby.live.host = "1"
 	widget.refresh_host()
 	assert(widget.state == 0 and widget.get_node("Milliseconds").text == "0 ms")
-	assert(widget.target == "主机")
+	assert(widget.target == I18n.text("NETP_HOST"))
 	lobby.live.host = "999"
 	widget.refresh_host()
 	assert(widget.state == 3 and widget.get_node("Milliseconds").text == "-- ms")
@@ -120,7 +127,7 @@ func run_tests() -> void:
 		panel.add_child(rows)
 		for latency in [50, 100, 200, 201, -1]:
 			var indicator := Indicator.new()
-			indicator.target = "主机"
+			indicator.target = I18n.text("NETP_HOST")
 			rows.add_child(indicator)
 			indicator.set_reading(latency)
 		yield(self, "idle_frame")

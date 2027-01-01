@@ -51,7 +51,7 @@ func begin(socket: PacketPeerUDP, now: int, servers := []) -> void:
 		_servers.append([host, port])
 	if _servers.empty():
 		done = true
-		error = "未配置 STUN 服务器"
+		error = "NETP_ERR_STUN_CONFIG"
 		return
 	for server in _servers:
 		var queue_id: int = IP.resolve_hostname_queue_item(server[0], IP.TYPE_IPV4)
@@ -59,7 +59,7 @@ func begin(socket: PacketPeerUDP, now: int, servers := []) -> void:
 			_resolve[queue_id] = server
 	if _resolve.empty():
 		done = true
-		error = "无法解析 STUN 服务器"
+		error = "NETP_ERR_STUN_DNS"
 
 
 func poll(now: int) -> bool:
@@ -80,12 +80,12 @@ func poll(now: int) -> bool:
 	if _resolve.empty() and _queries.empty():
 		done = true
 		if endpoints.empty():
-			error = "STUN 未返回公网地址"
+			error = "NETP_ERR_STUN_ADDRESS"
 		return true
 	if now - _started_at >= TIMEOUT_MS:
 		close()
 		if endpoints.empty():
-			error = "STUN 请求超时"
+			error = "NETP_ERR_STUN_TIMEOUT"
 	return done
 
 
