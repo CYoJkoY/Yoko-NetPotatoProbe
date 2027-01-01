@@ -1,5 +1,13 @@
 # Testing and cross-device readiness
 
+## v0.4.71 — Native invitation dialogs (Issue #106)
+
+- Both invitation pages share Brotato's native theme and panel style, 26-point heading, 22-point controls and 17-point wrapped instructions immediately below the heading. The friend list uses native button backgrounds and selection styles, constrained names and full-name tooltips.
+- Content changes resize and recenter the dialog within the viewport; a vertically scrollable body keeps the close button outside the scroll area, beneath the primary action and inside the panel. Opening the dialog refreshes existing CSV-backed labels for the selected language; no translations are embedded in scripts.
+- `lobby_ui_tests.gd` covers both pages in all thirteen locales at 800×600, 1024×720, 1280×900 and 1920×1080, asserting panel/notice/close containment, field separation, native resources and compact font sizes. Existing real pointer-close, multi-friend selection, expiring-code and retained-room assertions remain enabled. Set `NETPOTATO_INVITATION_CAPTURE` to an absolute capture prefix to inspect Chinese friend/code screenshots.
+- Run `invitation_ticket_tests.gd` and `private_lobby_session_tests.gd` alongside the UI suite. These are local simulated regressions, not proof of cross-device Steam delivery or physical LAN operation.
+- Verification outcome: the UI, invitation-ticket and thirteen-language localization suites pass. The unchanged `private_lobby_session_tests.gd` fails its detached-seat full-nickname assertion in `netp_test_lobby_panel`: the current seat clips its visible name to the available width, while that fixture has not entered a scene tree or received a layout pass. Its preceding invitation/preflight assertions pass, but the entire session suite must not be reported as passing. Existing loader `duplicate` diagnostics and exit resource warnings are also retained separately from assertion failures.
+
 ## v0.4.70 — Portrait seats and independent readiness (Issue #104)
 
 - `lobby_presence_tests.gd` checks owner-only readiness changes, no-change suppression, retry after failed sends, malformed/duplicate presence rejection, readiness reset on reconnect, the 60-second detection-relative grace boundary, timed-out member removal and ownership changes. The retained state is bounded to eight seats; client updates must come from the current owner.

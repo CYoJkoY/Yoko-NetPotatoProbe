@@ -1,5 +1,11 @@
 # NetPotatoProbe
 
+## Changes in v0.4.71
+
+- Steam-friend and invitation-code dialogs now use Brotato's native theme, panel, buttons and font resources instead of custom teal styling. Instructions appear immediately below the heading in a smaller wrapped font; friend names, field labels and numeric inputs use a consistent compact control font.
+- The close button stays inside the background beneath the main action, outside the scrollable body. Content changes and window resizing recenter and fit the dialog; constrained friend names retain full-name tooltips and native selection feedback.
+- Opening the dialog refreshes CSV-backed labels for the selected language. Local UI regressions cover both pages in all thirteen languages at four viewport sizes, actual pointer-close behavior, friend selection and configurable private codes. This UI fix does not claim new cross-device networking validation; see [Testing](docs/testing.md).
+
 ## Changes in v0.4.70
 
 - The lobby follows the supplied portrait-card sketch: four columns and two rows, native game fonts and restrained dark panels. Every vacant portrait contains a small SVG invitation cross that rotates on hover or keyboard focus; the existing Steam-friend and invitation-code dialog remains the entry point. Smaller windows scroll vertically instead of squeezing text or controls outside their cards.

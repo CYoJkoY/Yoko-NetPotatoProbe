@@ -392,6 +392,7 @@ func netp_run_test() -> void:
 	var clipboard_available: bool = OS.clipboard == generated_code
 	assert(invitations.notice.text in [I18n.text("NETP_CODE_COPIED"), I18n.text("NETP_CLIPBOARD_FAILED")])
 	var invite_close: Button = invitations.get_child(0).get_child(0).get_children().back()
+	yield(netp_invitation_layout(invitations), "completed")
 	yield(self, "idle_frame")
 	yield(netp_click(invite_close), "completed")
 	assert(not invitations.visible)
@@ -720,6 +721,56 @@ func netp_run_test() -> void:
 	session.free()
 	print("NetPotatoProbe: simulated menu input, eight-seat layout and exit passed")
 	quit(0)
+
+
+func netp_invitation_layout(dialog: Control):
+	var previous_locale := TranslationServer.get_locale()
+	var previous_size := get_root().get_visible_rect().size
+	for size in [Vector2(800, 600), Vector2(1024, 720), Vector2(1280, 900), Vector2(1920, 1080)]:
+		get_root().size = size
+		for locale in I18n.LOCALES:
+			TranslationServer.set_locale(locale)
+			dialog.open(dialog.session, dialog.profiles)
+			for mode in ["show_friends", "show_code"]:
+				dialog.call(mode)
+				for iteration in range(8):
+					yield(self, "idle_frame")
+				var bounds: Rect2 = dialog.get_global_rect()
+				assert(netp_rect_contains(get_root().get_visible_rect(), bounds))
+				assert(netp_rect_contains(bounds, dialog.close_button.get_global_rect()))
+				assert(netp_rect_contains(bounds, dialog.notice.get_global_rect()))
+				assert(dialog.notice.rect_global_position.y >= dialog.heading.get_global_rect().end.y)
+				assert(dialog.notice.get_global_rect().end.y <= dialog.body.rect_global_position.y)
+				assert(dialog.close_button.rect_global_position.y >= dialog.body.get_global_rect().end.y)
+				assert(dialog.notice.get_font("font").size == 17)
+				assert(dialog.list.get_font("font").size == 22)
+				assert(dialog.list.get_stylebox("bg") == dialog.THEME.get_stylebox("normal", "Button"))
+				assert(dialog.list.get_stylebox("selected") == dialog.THEME.get_stylebox("hover", "Button"))
+				assert(dialog.minutes.get_line_edit().get_font("font").size == 22)
+				assert(dialog.get_stylebox("panel") == dialog.PANEL)
+				assert(dialog.close_button.get_stylebox("normal") == dialog.THEME.get_stylebox("normal", "Button"))
+				assert(dialog.body.scroll_horizontal_enabled == false)
+				assert(dialog.body_content.rect_size.x <= dialog.body.rect_size.x)
+				for row in dialog.code.get_children():
+					if row is HBoxContainer and row.is_visible_in_tree():
+						assert(row.get_child(0).get_global_rect().end.x <= row.get_child(1).rect_global_position.x)
+		print("NetPotatoProbe: PASS native invitation bounds and compact hints across thirteen locales ", size)
+	var capture := OS.get_environment("NETPOTATO_INVITATION_CAPTURE")
+	if not capture.empty():
+		get_root().size = Vector2(1280, 900)
+		TranslationServer.set_locale("zh")
+		dialog.open(dialog.session, dialog.profiles)
+		for mode in ["show_friends", "show_code"]:
+			dialog.call(mode)
+			for iteration in range(8):
+				yield(self, "idle_frame")
+			yield(netp_capture(capture + "-" + mode + ".png"), "completed")
+	TranslationServer.set_locale(previous_locale)
+	get_root().size = previous_size
+	dialog.open(dialog.session, dialog.profiles)
+	dialog.show_code()
+	for iteration in range(8):
+		yield(self, "idle_frame")
 
 
 func netp_buttons_fit(panel: Control, parent: Node) -> bool:
