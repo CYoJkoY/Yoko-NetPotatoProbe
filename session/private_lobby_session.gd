@@ -62,6 +62,7 @@ const CREATOR_KEY := "netpotato_creator_v1"
 const BLOCK_PREFIX := "netpotato_removed_"
 const ShopBarrier = preload("../run/shop_barrier.gd")
 const NativeEnemyStream = preload("../run/native_enemy_stream.gd")
+const FinishDelivery = preload("../run/finish_delivery.gd")
 const NativePlayerStream = preload("../run/native_player_stream.gd")
 const LinkRouter = preload("link/link_router.gd")
 
@@ -116,6 +117,7 @@ var _backend_epoch := -1
 var _discovery := LanDiscovery.new()
 var _expected_lan_owner := 0
 var _motion_interest := NativeMotionInterest.new()
+var _finish_delivery := FinishDelivery.new()
 var _links: Reference
 var _direct_enabled := false
 var _links_room := 0
@@ -231,6 +233,8 @@ func poll(now: int = -1) -> void:
 		next_refresh = now + 250
 		_refresh_members(now)
 	_read_packets(now, realtime)
+	if not _finish_delivery.pending.empty():
+		_finish_delivery.poll(self, now)
 	mod_state.flush(self, now)
 	if _direct_enabled and lan == null and not compatible_peers().empty():
 		_ensure_links(now)
@@ -1118,6 +1122,21 @@ func _publish_run_rules() -> void:
 	emit_signal("native_rules_changed")
 
 
+func finish_native_wave(message: Dictionary, now: int) -> bool:
+	if not _checkpoint_roster_valid() or checkpoints.enemy_stream == null or checkpoints.enemy_stream.host != local_player_id():
+		return false
+	var stream: Reference = checkpoints.enemy_stream
+	var bytes := _pack_payload(JSON.print(message))
+	if stream.finishing() or bytes.size() > P2P_PACKET_LIMIT:
+		return false
+	_finish_delivery.stage(checkpoints.peers, message, bytes, now)
+	if not stream.receive_finish(local_player_id(), message, now):
+		_finish_delivery.cancel(message)
+		return false
+	_finish_delivery.poll(self, now)
+	return true
+
+
 func complete_native_run() -> void:
 	native_handover_pending = false
 	close_enemy_stream()
@@ -1393,6 +1412,7 @@ func _resume_lan_lobby(now: int, loopback := false) -> void:
 
 
 func leave_room() -> void:
+	_finish_delivery.clear()
 	native_handover_pending = false
 	native_rules = null
 	invitations.clear()
@@ -1541,6 +1561,16 @@ func _handle_message(peer_id: int, message: Dictionary, now: int = 0, received_a
 		return
 	if path_probe == null:
 		path_probe = state.probe
+	if message.get("type") == FinishDelivery.PACKET:
+		if state.local_accepted_remote and state.remote_accepted_local and _is_lobby_member(peer_id) and not _blocked(peer_id):
+			_finish_delivery.acknowledge(peer_id, message)
+		return
+	if message.get("type") == NativeEnemyStream.FINISH_PACKET:
+		if not state.local_accepted_remote or not state.remote_accepted_local or not _is_lobby_member(peer_id) or _blocked(peer_id):
+			return
+		if _finish_delivery.recorded(peer_id, message):
+			send_payload(peer_id, _finish_delivery.accept(peer_id, message))
+			return
 	if message.get("type") == RosterRecovery.PACKET:
 		if roster_recovery != null and roster_recovery.target == checkpoints and _checkpoint_roster_valid():
 			var reply: String = roster_recovery.receive(peer_id, message, now)
@@ -1554,7 +1584,8 @@ func _handle_message(peer_id: int, message: Dictionary, now: int = 0, received_a
 			elif message.type == NativeEnemyStream.HIT_PACKET:
 				checkpoints.enemy_stream.receive_hits(peer_id, message, now)
 			elif message.type == NativeEnemyStream.FINISH_PACKET:
-				checkpoints.enemy_stream.receive_finish(peer_id, message, now, path_probe)
+				if checkpoints.enemy_stream.receive_finish(peer_id, message, now, path_probe):
+					send_payload(peer_id, _finish_delivery.accept(peer_id, message))
 			else:
 				checkpoints.enemy_stream.receive(peer_id, message, now, path_probe)
 		return
