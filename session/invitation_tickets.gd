@@ -117,7 +117,7 @@ func receive(session: Node, peer: int, message: Dictionary) -> void:
 		if token.empty():
 			token = grants.get(peer, "")
 		var now := OS.get_unix_time()
-		if not accept(token, session.lobby_id, peer, now, false):
+		if int(room) != session.lobby_id or not accept(token, session.lobby_id, peer, now, false):
 			return
 		if not session.steam.inviteUserToLobby(session.lobby_id, peer):
 			return

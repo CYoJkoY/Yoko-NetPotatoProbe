@@ -79,6 +79,10 @@ func run() -> void:
 	assert(host.invitations.create(host, 60, 8).empty())
 	var delivery := Code.decode(host.create_invitation(60, 1))
 	var failed_request := {"type": "invite_request", "room": "700", "token": delivery.secret, "nonce": Key.generate()}
+	failed_request.room = "701"
+	host.invitations.receive(host, guest_steam.local_id, failed_request)
+	assert(host.invitations.tickets[delivery.secret].peers.empty() and host_steam.packets.empty())
+	failed_request.room = "700"
 	host_steam.lobby_invite_ok = false
 	host.invitations.receive(host, guest_steam.local_id, failed_request)
 	assert(host.invitations.tickets[delivery.secret].peers.empty())
