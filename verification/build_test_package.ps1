@@ -44,10 +44,10 @@ $paths = @('manifest.json', 'mod_main.gd', 'README.md', 'steam_api_inventory.gd'
     'ui/icons/signal_states.png')
 foreach ($folder in 'extensions', 'run', 'session', 'ui', 'translations') {
     $paths += Get-ChildItem -LiteralPath (Join-Path $root $folder) -File -Recurse | Where-Object {
-        $_.Extension -in '.gd', '.tscn', '.csv', '.translation', '.svg' -and $_.Name -notlike '*_tests.gd'
+        $_.Extension -in '.gd', '.tscn', '.csv', '.translation', '.svg', '.shader' -and $_.Name -notlike '*_tests.gd'
     } | ForEach-Object { $_.FullName.Substring($root.Length + 1).Replace('\', '/') }
 }
-foreach ($required in 'ui/private_lobby.tscn', 'ui/latency_indicator.gd', 'ui/icons/signal_states.png', 'ui/assets/invite_plus.svg', 'session/private_lobby_session.gd', 'run/live_wave.gd',
+foreach ($required in 'ui/private_lobby.tscn', 'ui/latency_indicator.gd', 'ui/icons/signal_states.png', 'ui/assets/invite_plus.svg', 'ui/assets/unknown_avatar.svg', 'ui/assets/seat_flow.shader', 'session/private_lobby_session.gd', 'run/live_wave.gd',
     'extensions/progress_data.gd', 'extensions/run_data.gd', 'extensions/challenge_service.gd') {
     if ($required -cnotin $paths) { throw "Missing runtime file: $required" }
 }
