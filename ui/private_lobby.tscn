@@ -1,4 +1,4 @@
-[gd_scene load_steps=14 format=2]
+[gd_scene load_steps=15 format=2]
 
 [ext_resource path="res://mods-unpacked/Yoko-NetPotatoProbe/ui/private_lobby.gd" type="Script" id=1]
 [ext_resource path="res://mods-unpacked/Yoko-NetPotatoProbe/ui/practice_arena.gd" type="Script" id=2]
@@ -7,6 +7,7 @@
 [ext_resource path="res://resources/themes/base_theme.tres" type="Theme" id=5]
 [ext_resource path="res://resources/fonts/actual/base/font_40_outline.tres" type="DynamicFont" id=6]
 [ext_resource path="res://resources/themes/button_styles/button_normal.tres" type="StyleBox" id=7]
+[ext_resource path="res://mods-unpacked/Yoko-NetPotatoProbe/ui/room_seats.gd" type="Script" id=8]
 
 [sub_resource type="StyleBoxFlat" id=1]
 content_margin_left = 28.0
@@ -168,8 +169,8 @@ custom_colors/font_color_pressed = Color( 0, 0, 0, 1 )
 custom_colors/font_color_focus = Color( 0, 0, 0, 1 )
 hint_tooltip = "NETP_ROUTE_TIP"
 
-[node name="Members" type="GridContainer" parent="Frame/Body/Layout"]
-columns = 2
+[node name="Members" type="Container" parent="Frame/Body/Layout"]
+script = ExtResource( 8 )
 size_flags_horizontal = 3
 custom_constants/hseparation = 12
 custom_constants/vseparation = 10
@@ -247,13 +248,6 @@ custom_fonts/font = ExtResource( 4 )
 rect_min_size = Vector2( 0, 54 )
 size_flags_horizontal = 3
 text = "NETP_JOIN_CLIPBOARD"
-
-[node name="Invite" type="Button" parent="Frame/Body/Layout/Actions"]
-custom_fonts/font = ExtResource( 4 )
-rect_min_size = Vector2( 0, 54 )
-size_flags_horizontal = 3
-text = "NETP_INVITE_FRIENDS"
-hint_tooltip = "NETP_FRIEND_TIP"
 
 [node name="Blocked" type="Button" parent="Frame/Body/Layout/Actions"]
 custom_fonts/font = ExtResource( 4 )
@@ -404,7 +398,6 @@ script = ExtResource( 3 )
 [connection signal="pressed" from="Frame/Body/Layout/Actions/JoinInvitation" to="." method="on_join_invitation_pressed"]
 [connection signal="pressed" from="Frame/Body/Layout/OwnerKey/CopyInvitation" to="." method="on_copy_invitation_pressed"]
 [connection signal="pressed" from="Frame/Body/Layout/OwnerKey/Rotate" to="." method="on_rotate_invitation_pressed"]
-[connection signal="pressed" from="Frame/Body/Layout/Actions/Invite" to="." method="on_invite_pressed"]
 [connection signal="pressed" from="Frame/Body/Layout/Actions/Blocked" to="." method="on_block_list_pressed"]
 [connection signal="pressed" from="BlockList/Content/Back" to="BlockList" method="hide"]
 [connection signal="pressed" from="Frame/Body/Layout/Actions/Practice" to="." method="on_practice_pressed"]

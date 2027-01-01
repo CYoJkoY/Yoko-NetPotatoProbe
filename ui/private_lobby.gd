@@ -7,6 +7,7 @@ const MemberRow = preload("member_row.gd")
 const InvitationCode = preload("../session/invitation_code.gd")
 const MEMBER_FONT = preload("res://resources/fonts/actual/base/font_26.tres")
 var profiles := preload("steam_profiles.gd").new()
+var invitation_dialog := preload("invitation_dialog.gd").new()
 const DOCK_SCALE := 0.08
 const COLLAPSE_TIME := 0.23
 const POWER_OFF_TIME := 0.32
@@ -104,6 +105,9 @@ func _exit_tree() -> void:
 # ══════════════════════════════════════════ Methods ══════════════════════════════════════════ #
 
 func bind_session(lobby: Node, manifest_scan: Reference = null, lan_lobby: Node = null, owner: Node = null, manifest_error := "") -> void:
+	if invitation_dialog.get_parent() == null:
+		add_child(invitation_dialog)
+		$Frame/Body/Layout/Members.connect("invite_pressed", self, "on_invite_pressed")
 	session = lobby
 	sessions = [lobby]
 	if lobby.lan == null:
@@ -165,7 +169,7 @@ func refresh() -> void:
 	$Frame/Header/Intro.text = I18n.text("NETP_ARENA_INTRO" if in_arena else "NETP_ROOM_INTRO")
 	layout.get_node("RoomSection").visible = not in_arena
 	layout.get_node("PlayersSection").visible = not in_arena
-	layout.get_node("InviteSection").visible = not in_arena and (idle or state.owner)
+	layout.get_node("InviteSection").visible = not in_arena and idle
 	layout.get_node("RoomActionsSection").visible = not in_arena and (idle or state.owner or active_wave != null or session.lan == null)
 	for section in ["Room", "Players", "Invite", "RoomActions"]:
 		layout.get_node(section + "Divider").visible = layout.get_node(section + "Section").visible
@@ -187,10 +191,9 @@ func refresh() -> void:
 	layout.get_node("InvitationCode").visible = idle
 	layout.get_node("InvitationCode").placeholder_text = I18n.text("NETP_CODE_PLACEHOLDER")
 	layout.get_node("OwnerKey/CopyInvitation").disabled = session.lan == null and session.invitation_code().empty()
-	layout.get_node("Actions/Invite").visible = state.owner and not in_arena and session.lan == null
 	layout.get_node("Actions/Blocked").visible = not in_arena and session.lan == null
 	layout.get_node("Actions/Create").text = I18n.text("NETP_CREATE_LAN" if session.lan != null else "NETP_CREATE")
-	layout.get_node("OwnerKey").visible = state.owner and not in_arena
+	layout.get_node("OwnerKey").hide()
 	layout.get_node("OwnerKey/Rotate").disabled = not state.owner or not session.can_rotate_invitation()
 	if in_arena:
 		var save_status: String = I18n.resolve(session.recovery.notice) if session.recovery != null else ""
@@ -217,10 +220,14 @@ func refresh() -> void:
 	var rows := layout.get_node("Members")
 	layout.get_node("MemberNotice").text = ""
 	layout.get_node("MemberNotice").hide()
-	while rows.get_child_count() < session.MAX_PLAYERS:
+	while rows.get_child_count() < session.MAX_PLAYERS + 1:
 		var seat := MemberRow.new()
 		rows.add_child(seat)
-		seat.configure(self, rows.get_child_count())
+		seat.configure(self, rows.get_child_count() - 1)
+	rows.move_child(rows.invite, rows.get_child_count() - 1)
+	for seat in rows.get_children():
+		if seat != rows.invite:
+			seat.show()
 	var source: Reference = profiles if session.lan == null else null
 	var local_seat := 0 if state.owner else 1
 	rows.get_child(local_seat).show_player({"id": state.local_id, "owner": state.owner, "ready": true, "rtt_ms": 0, "quality": {}, "timeout": false}, true, false, source, I18n.text("NETP_LOCAL"))
@@ -237,7 +244,7 @@ func refresh() -> void:
 		elif member.ready and member.rtt_ms < 0:
 			result += " · " + I18n.text("NETP_SWITCH_PROBE" if member.quality.switching else "NETP_PROBING")
 		var position := 0 if member.owner else index
-		if position >= rows.get_child_count():
+		if position >= session.MAX_PLAYERS:
 			continue
 		var row := rows.get_child(position)
 		row.show_player(member, false, state.owner, source, result)
@@ -245,8 +252,11 @@ func refresh() -> void:
 			row.latency.hint_tooltip += "\n" + route_readings(member.links)
 		if not member.owner:
 			index += 1
-	for remaining in range(index, rows.get_child_count()):
+	for remaining in range(index, session.MAX_PLAYERS):
 		rows.get_child(remaining).show_empty(remaining + 1)
+		rows.get_child(remaining).hide()
+	rows.invite.visible = state.owner and state.members.size() < session.MAX_PLAYERS - 1
+	rows.queue_sort()
 	var local_role := I18n.text("NETP_OWNER" if state.owner else "NETP_MEMBER")
 	layout.get_node("PlayersSection").text = I18n.text("NETP_SEATS_COUNT") % [1 + state.members.size(), session.MAX_PLAYERS]
 	layout.get_node("Phase").text = I18n.text("NETP_ROOM_ROLE") % [local_role, 1 + state.members.size(), session.MAX_PLAYERS]
@@ -395,14 +405,7 @@ func _power_off(progress: float) -> void:
 
 func _fit_member_rows(content_width: float) -> void:
 	var rows := $Frame/Body/Layout/Members
-	var minimum_row_width := 262.0
-	var columns := 4
-	while columns > 1 and minimum_row_width * columns + rows.get_constant("hseparation") * (columns - 1) > content_width:
-		columns -= 1
-	rows.columns = columns
-	var row_width: float = floor((content_width - rows.get_constant("hseparation") * (rows.columns - 1)) / rows.columns)
-	for row in rows.get_children():
-		row.rect_min_size = Vector2(max(0.0, row_width), row.rect_min_size.y)
+	rows.resize_seats(content_width)
 	rows.minimum_size_changed()
 	$Frame/Body/Layout.minimum_size_changed()
 	$Frame/Body.minimum_size_changed()
@@ -608,8 +611,8 @@ func on_native_pressed(create: bool, reduced: bool = false) -> void:
 
 
 func on_invite_pressed() -> void:
-	$Frame/Body/Layout/Notice.text = I18n.text("NETP_SEND_FRIEND_CODE" if session.open_friend_invites() else "NETP_OVERLAY_FAILED")
-	refresh()
+	if session.is_room_owner() and session.live == null and session.checkpoints == null:
+		invitation_dialog.open(session, profiles)
 
 
 func on_moderate(row: Control, permanent: bool) -> void:
@@ -702,6 +705,7 @@ func on_session_error(message: String) -> void:
 
 
 func on_panel_hidden() -> void:
+	invitation_dialog.hide()
 	$BlockList.hide()
 	$RestoreTween.remove_all()
 	$Dock/Beam.hide()

@@ -5,6 +5,17 @@ const PrivateLobbySession = preload("../session/private_lobby_session.gd")
 const CompatibilityManifest = preload("../session/compatibility_manifest.gd")
 const SyncApi = preload("../session/netpotato_api.gd")
 const I18n = preload("../translations/catalog.gd")
+const InvitationTests = preload("invitation_ticket_tests.gd")
+
+class FriendSteam:
+	extends InvitationTests.InviteSteam
+	var friends := [76561198000000031, 76561198000000032]
+
+	func getFriendCount(_flags: int) -> int:
+		return friends.size()
+
+	func getFriendByIndex(index: int, _flags: int) -> int:
+		return friends[index]
 
 var received_state := {}
 var sampled_states := 0
@@ -128,7 +139,7 @@ func netp_run_test() -> void:
 	entry._lan_session = lan_session
 	menu_data.title_screen_scene = title_path
 	scene.filename = title_path
-	var steam := SessionTests.FakeSteam.new()
+	var steam := FriendSteam.new()
 	steam.local_id = 76561198000000001
 	steam.owner_id = steam.local_id
 	steam.connection = {"connection_active": 1, "using_relay": 1}
@@ -253,7 +264,7 @@ func netp_run_test() -> void:
 	var member_notice := layout.get_node("MemberNotice")
 	assert(member_notice.is_visible_in_tree() and member_notice.rect_size.x >= 700)
 	assert(member_notice.get_line_count() <= 3)
-	assert(layout.get_node("Members").get_child_count() == 0)
+	assert(layout.get_node("Members").get_child_count() == 1)
 	assert(panel.get_node("Frame/Header/Intro").get_line_count() <= 2)
 	assert(layout.get_node("PlayersSection").get_stylebox("normal") is StyleBoxEmpty)
 	assert(layout.get_node("PlayersDivider").is_visible_in_tree())
@@ -315,6 +326,41 @@ func netp_run_test() -> void:
 	panel.on_rotate_invitation_pressed()
 	assert(session.owner_key() != initial_key)
 	var readings := [1234, 50, 51, 100, 101, 200, 201]
+	panel.refresh()
+	yield(self, "idle_frame")
+	yield(self, "idle_frame")
+	assert(not copy_invitation.is_visible_in_tree() and not rotate.is_visible_in_tree())
+	assert(netp_buttons_fit(panel, panel))
+	print("NetPotatoProbe: legacy invitation controls are replaced by the invitation tile")
+	var seats := layout.get_node("Members")
+	assert(seats.invite.visible and seats.get_child(0).peer_id == steam.local_id)
+	for seat in seats.get_children():
+		if seat != seats.invite and seat.peer_id == 0:
+			assert(not seat.visible)
+	seats._invite()
+	yield(self, "idle_frame")
+	var invitations: PopupPanel = panel.invitation_dialog
+	assert(invitations.visible and invitations.choices.visible and not invitations.friends.visible)
+	invitations.show_friends()
+	assert(invitations.list.get_item_count() == 2)
+	invitations.list.select(0, false)
+	invitations.list.select(1, false)
+	invitations.send_friends()
+	assert(steam.invites.size() == 2)
+	invitations.show_code()
+	invitations.minutes.value = 2
+	invitations.uses.value = 3
+	invitations.copy_code()
+	var ticket := session.InvitationCode.decode(OS.clipboard)
+	assert(ticket.ticket and session.invitations.tickets[ticket.secret].uses == 3)
+	assert(abs(session.invitations.tickets[ticket.secret].expires - OS.get_unix_time() - 120) <= 1)
+	var copied_invitation := OS.clipboard
+	invitations.hide()
+	assert(OS.clipboard == copied_invitation)
+	OS.clipboard = ""
+	invitations.revoke_codes()
+	assert(session.invitations.tickets.empty())
+	print("NetPotatoProbe: PASS invite tile, hidden vacant seats, multi-friend selection and configurable expiring codes")
 	for number in range(1, 8):
 		var peer_id := steam.local_id + number
 		steam.members.append(peer_id)
@@ -325,16 +371,15 @@ func netp_run_test() -> void:
 	yield(self, "idle_frame")
 	yield(self, "idle_frame")
 	assert(rotate.disabled)
-	assert(copy_invitation.is_visible_in_tree() and rotate.is_visible_in_tree())
-	assert(abs(copy_invitation.rect_size.x - rotate.rect_size.x) <= 1.0)
-	assert(copy_invitation.rect_global_position.y == rotate.rect_global_position.y)
-	assert(netp_buttons_fit(panel, panel))
-	print("NetPotatoProbe: private invitation actions fit equally in one row")
 	var members := panel.get_node("Frame/Body/Layout/Members")
-	assert(members is GridContainer and members.get_child_count() == 8)
+	assert(members is Container and members.get_child_count() == 9)
+	assert(not members.invite.visible and members.invite.icon != null)
 	assert(members.get_child(0).owner_state and members.get_child(0).peer_id == steam.local_id)
 	assert(not members.get_child(0).controls.visible and members.get_child(1).controls.visible)
-	assert(members.get_child(1).portrait.texture != null and steam.avatar_requests.size() == 8)
+	assert(members.get_child(1).portrait.texture != null)
+	assert(steam.avatar_requests.size() == 8 + steam.friends.size())
+	for member in steam.members:
+		assert(steam.avatar_requests.count(member) == 1)
 	var blocked_id := int(steam.local_id) + 90
 	assert(session.block_list.change(blocked_id, true, "Blocked player"))
 	panel.on_block_list_pressed()
@@ -368,6 +413,8 @@ func netp_run_test() -> void:
 		panel.refresh()
 	assert(members.get_children() == original_rows)
 	for row in members.get_children():
+		if row == members.invite:
+			continue
 		var reading: int = 0 if row.owner_state else readings[row.get_index() - 1]
 		assert(row.latency.get_node("Milliseconds").text == "%d ms" % reading)
 		assert(row.latency.state == row.latency.signal_state(reading))
@@ -404,9 +451,13 @@ func netp_run_test() -> void:
 		assert(abs(copy_invitation.rect_size.x - rotate.rect_size.x) <= 1.0)
 		assert(panel.get_node("Frame/Body").get_h_scrollbar().max_value <= panel.get_node("Frame/Body").rect_size.x)
 		assert(netp_buttons_fit(panel, panel))
-		assert(members.columns == (2 if viewport_size.x < 1024 else (3 if viewport_size.x < 1280 else 4)))
+		assert(members.get_child(0).rect_size.y > members.get_child(0).rect_size.x * 1.9)
 		for row in members.get_children():
-			assert(row.nickname.rect_size.x > 120 and row.nickname.get_line_count() == 1)
+			if row == members.invite:
+				continue
+			assert(row.nickname.rect_size.x > 70 and row.nickname.get_line_count() == 1)
+			if not row.owner_state:
+				assert(abs(row.rect_size.x - row.rect_size.y) <= 1.0)
 			assert(netp_rect_contains(row.get_global_rect(), row.latency.get_global_rect()))
 			if not row.owner_state:
 				assert(netp_rect_contains(row.get_global_rect(), row.block.get_global_rect()))

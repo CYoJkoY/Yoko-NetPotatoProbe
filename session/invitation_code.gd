@@ -57,7 +57,9 @@ static func decode(value: String, now: int = -1) -> Dictionary:
 	if not _valid_secret(result.get("k")):
 		return {}
 	if result.get("t") == STEAM and _valid_id(result.get("o")) and _valid_room(result.get("r")):
-		return {"transport": STEAM, "room": int(result.r), "owner": int(result.o), "secret": result.k, "expires_at": int(result.e)}
+		if result.has("x") and result.x != 1:
+			return {}
+		return {"transport": STEAM, "room": int(result.r), "owner": int(result.o), "secret": result.k, "expires_at": int(result.e), "ticket": result.get("x", 0) == 1}
 	if result.get("t") == LAN and result.has("d"):
 		if result.d != "local-v1" or result.has("a") or result.has("p"):
 			return {}

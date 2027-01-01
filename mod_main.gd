@@ -303,7 +303,9 @@ func netp_probe_report_steam_api(mods = null) -> void:
 	ModLoaderLog.info(SteamApiInventory.describe_steam_api(steam), LOG_NAME)
 	_lobby_session = PrivateLobbySession.new()
 	_lobby_session.name = "PrivateLobbySession"
+	_lobby_session.invitations.ready = false
 	add_child(_lobby_session)
+	_lobby_session.connect("steam_invitation_received", self, "netp_on_steam_invitation")
 	_lobby_session.connect("session_error", self, "netp_on_session_error")
 	_lobby_session.connect("mod_state_received", self, "_forward_state")
 	if not _lobby_session.initialize_for_game(steam, get_node("/root/Platform").get_user_id(), manifest):
@@ -313,9 +315,18 @@ func netp_probe_report_steam_api(mods = null) -> void:
 	else:
 		ModLoaderLog.info("Private Steam lobby adapter ready. Select Online Co-op on the main menu.", LOG_NAME)
 	emit_signal("netp_session_changed", true)
+	for argument in OS.get_cmdline_args():
+		if argument.begins_with(PrivateLobbySession.InvitationCode.PREFIX):
+			_lobby_session.queue_steam_invitation(argument)
+			break
 
 
 # ══════════════════════════════════════════ Signals ══════════════════════════════════════════ #
+
+func netp_on_steam_invitation() -> void:
+	var scene := get_tree().current_scene
+	if scene != null:
+		netp_open_lobby(scene)
 
 func netp_on_session_error(message: String) -> void:
 	ModLoaderLog.warning(message, LOG_NAME)
