@@ -438,7 +438,7 @@ func _can_open_native() -> bool:
 func _poll_native_resume() -> void:
 	if get_parent().has_node("NetPotatoSetup"):
 		return
-	if get_node("/root/ProgressData").netp_run_active():
+	if get_node("/root/ProgressData").netp_run_active() or get_node("/root/ProgressData").netp_transition_active():
 		native_return_pending = false
 		if not native_hidden:
 			native_hidden = true

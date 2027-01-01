@@ -2,6 +2,7 @@ extends "native_duo_tests.gd"
 
 const SMG := "res://weapons/ranged/smg/1/smg_data.tres"
 var _shared_folder := ""
+var _next_trace := 0
 
 
 func run_tests() -> void:
@@ -69,11 +70,23 @@ func run_tests() -> void:
 		yield(self, "idle_frame")
 	var setup: Node = progress.netp_setup_controller()
 	assert(panel.native_pending and not panel.visible and session.live == null and progress.netp_progress_isolated())
+	var store = load("res://mods-unpacked/Yoko-NetPotatoProbe/run/checkpoint_store.gd").new()
+	var identity := ("native-run-v1:" + str(session.native_launch.id)).sha256_text()
+	var roster := [str(session.local_player_id())]
+	for member in session.compatible_peers():
+		roster.append(str(member))
+	assert(store.configure(identity, str(session.local_player_id()), roster, session.local_manifest, folder))
+	for slot in range(2):
+		_register_temporary(store._path(slot))
+		_register_temporary(store._path(slot) + ".pending")
 	var selection: Control = setup._selection
 	print("NetPotatoProbe: LAN setup original character scene, host=", host_side)
 	assert(selection.filename == get_root().get_node("MenuData").character_selection_scene)
 	selection._player_characters[0] = load(CHARACTER)
 	selection._on_selections_completed()
+	while setup._selection == selection:
+		exchange_packets(session, GUEST if host_side else HOST)
+		yield(self, "idle_frame")
 	selection = setup._selection
 	print("NetPotatoProbe: LAN setup weapon scene, host=", host_side, " path=", selection.filename)
 	assert(selection.filename == get_root().get_node("MenuData").weapon_selection_scene)
@@ -83,10 +96,6 @@ func run_tests() -> void:
 	print("NetPotatoProbe: LAN setup difficulty scene, host=", host_side, " path=", selection.filename)
 	assert(selection.filename == get_root().get_node("MenuData").difficulty_selection_scene)
 	yield(self, "idle_frame")
-	if not host_side:
-		while session.native_launch.get("action") != "configure":
-			exchange_packets(session, HOST)
-			yield(self, "idle_frame")
 	var selected := false
 	for element in selection._inventory1.get_children():
 		if element.item.value == 0:
@@ -101,9 +110,38 @@ func run_tests() -> void:
 		exchange_packets(session, peer_id)
 		yield(self, "idle_frame")
 	assert(current_scene.filename == "res://main.tscn" and run.wave_in_progress and progress.netp_run_active())
+	print("NetPotatoProbe: original Main started, host=", host_side)
 	assert(not debug.disable_saving and session.live == null and not run.is_coop_run)
 	assert(run.get_player_count() == 1 and current_scene._players.size() == 1 and current_scene._players_ui.size() == 1)
 	assert(run.get_player_weapons(0)[0].weapon_id == load(PISTOL if host_side else SMG).weapon_id)
+	current_scene._wave_manager.set_physics_process(false)
+	var appearance_deadline := OS.get_ticks_msec() + 5000
+	while not session.checkpoints.player_stream.appearances.has(peer_id) and OS.get_ticks_msec() < appearance_deadline:
+		exchange_packets(session, peer_id)
+		yield(self, "idle_frame")
+	assert(session.checkpoints.player_stream.appearances.has(peer_id))
+	assert(not session.checkpoints.player_stream.poses.empty() and session.checkpoints.player_stream.ghosts.empty())
+	yield(self, "idle_frame")
+	var remote_view := current_scene.find_node("RemotePlayers", true, false)
+	assert(remote_view != null and remote_view._sprites.has(peer_id))
+	assert(remote_view._looks[peer_id] == session.checkpoints.player_stream.appearances[peer_id])
+	assert(is_equal_approx(remote_view._sprites[peer_id].modulate.a, 0.65))
+	assert(remote_view._sprites[peer_id].get_node("Character").text == tr(session.checkpoints.player_stream.character_names[peer_id]))
+	print("NetPotatoProbe: remote pose and outfit received")
+	var pause_menu = get_current_scene()._pause_menu
+	yield(press_escape(), "completed")
+	if not pause_menu._netp_open or paused:
+		printerr("NetPotatoProbe: ESC did not open online menu, paused=", paused, " visible=", pause_menu.visible, " enabled=", pause_menu.enabled)
+		quit(1)
+		return
+	var pause_deadline := OS.get_ticks_msec() + 2200
+	while OS.get_ticks_msec() < pause_deadline:
+		exchange_packets(session, peer_id)
+		yield(self, "idle_frame")
+	assert(progress.netp_run_active() and not session.checkpoints.player_stream.poses.empty())
+	yield(press_escape(), "completed")
+	assert(not pause_menu._netp_open and not paused and progress.netp_run_active())
+	print("NetPotatoProbe: PASS online ESC keeps network and native arena alive; remote appearance received")
 	print("NetPotatoProbe: PASS room button to original character, weapon, difficulty and Main, independent selected weapon")
 	run.players_data[0].gold = 80 if host_side else 120
 	for wave in range(1, 3):
@@ -131,5 +169,27 @@ func run_tests() -> void:
 	quit(0)
 
 
+func press_escape() -> void:
+	for pressed in [true, false]:
+		var escape := InputEventKey.new()
+		escape.scancode = KEY_ESCAPE
+		escape.pressed = pressed
+		Input.parse_input_event(escape)
+		yield(self, "idle_frame")
+	yield(self, "idle_frame")
+
+
 func exchange_packets(session: Node, _peer_id: int) -> void:
 	session.poll(OS.get_ticks_msec())
+	if session.shop_barrier != null and OS.get_ticks_msec() >= _next_trace:
+		_next_trace = OS.get_ticks_msec() + 5000
+		var barrier: Reference = session.shop_barrier
+		print("NetPotatoProbe: LAN shop progress host=", host_side, " vote=", not barrier.vote.empty(), " saved=", not barrier.saved.empty(), " confirmed=", barrier.confirmed, " next=", not barrier.wave_id.empty(), " receipts=", barrier._receipts.size(), " peers=", session.checkpoints.peers)
+
+
+func _register_temporary(path: String) -> void:
+	var helper := OS.get_environment("NETPOTATO_TEST_TEMP_HELPER")
+	var owner := OS.get_environment("NETPOTATO_TEST_TEMP_OWNER")
+	assert(not helper.empty() and not owner.empty() and path.begins_with(".tmp_"))
+	var output := []
+	assert(OS.execute("node", [helper, "add", owner, path, "file"], true, output) == 0)

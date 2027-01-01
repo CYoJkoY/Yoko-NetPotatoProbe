@@ -1,6 +1,7 @@
 extends "res://singletons/progress_data.gd"
 
 var _netp_shop: WeakRef
+var _netp_wave_transition := false
 var _netp_arena: WeakRef
 var _netp_saved_progress: Dictionary = {}
 var _netp_saved_run: Dictionary = {}
@@ -83,7 +84,7 @@ func netp_copy_containers(value):
 
 
 func netp_end_isolation() -> bool:
-	if netp_run_active():
+	if netp_run_active() or _netp_wave_transition:
 		return false
 	var previous = _netp_previous.get_ref() if _netp_previous != null else null
 	if is_instance_valid(previous) and previous.has_node("NetPotatoResume"):
@@ -103,6 +104,7 @@ func netp_end_isolation() -> bool:
 
 
 func netp_cancel_isolation() -> void:
+	_netp_wave_transition = false
 	if not netp_progress_isolated():
 		return
 	_netp_cancelling = true
@@ -134,6 +136,10 @@ func netp_run_active() -> bool:
 	return (arena != null and arena.is_inside_tree()) or netp_shop_active()
 
 
+func netp_transition_active() -> bool:
+	return _netp_wave_transition
+
+
 func netp_bind_arena(arena: Node) -> bool:
 	if not netp_progress_isolated() or netp_run_active():
 		return false
@@ -162,10 +168,12 @@ func netp_bind_shop(shop: Control) -> bool:
 func netp_on_wave_ready(checkpoint: String, shop: Control, previous: WeakRef) -> void:
 	if not netp_shop_active() or _netp_shop.get_ref() != shop or shop.netp_wave != checkpoint:
 		return
+	_netp_wave_transition = true
 	shop.connect("tree_exited", self, "netp_start_wave", [shop.netp_session, shop.netp_exchange, previous, checkpoint], CONNECT_ONESHOT | CONNECT_DEFERRED)
 
 
 func netp_start_wave(session: Node, exchange: Reference, previous: WeakRef, checkpoint: String) -> void:
+	_netp_wave_transition = false
 	if not is_instance_valid(session) or session.is_queued_for_deletion() or session.checkpoints != exchange or exchange.prepared_wave != checkpoint:
 		return
 	if netp_run_active() or exchange.enemy_stream != null:

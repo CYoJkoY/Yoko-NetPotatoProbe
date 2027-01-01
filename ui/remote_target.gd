@@ -9,6 +9,7 @@ var _entity_spawner_ref: Node
 var _stream: Reference
 var _birth := 0
 var _hurt := Area2D.new()
+var _burning: BurningData
 
 
 func netp_bind(view: Node, stream: Reference, birth: int) -> void:

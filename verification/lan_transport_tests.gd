@@ -169,6 +169,28 @@ func test_native_launch(room: Array) -> bool:
 		poll_room(room)
 	for participant in room:
 		assert(JSON.print(participant.native_launch) == JSON.print(host.native_launch) and participant.live == null)
+	var peer_ids: Array = host.compatible_peers().duplicate()
+	assert(host.vote_native("difficulty", {"difficulty": 0}))
+	assert(room[1].vote_native("difficulty", {"difficulty": 3}))
+	assert(room[2].vote_native("difficulty", {"difficulty": 3}))
+	deadline = OS.get_ticks_msec() + 1500
+	while OS.get_ticks_msec() < deadline and host.native_ballots.difficulty.votes.size() < 3:
+		poll_room(room)
+	assert(host.native_ballots.difficulty.votes.size() == 3)
+	assert(host.NativeBallot.winner(host.native_ballots.difficulty, "difficulty", host.local_player_id()) == 3)
+	assert(not room[1].moderate_native("difficulty", "difficulty", "decide"))
+	assert(host.moderate_native("difficulty", "difficulty", "veto"))
+	assert(host.NativeBallot.winner(host.native_ballots.difficulty, "difficulty", host.local_player_id()) == 0)
+	assert(host.moderate_native("difficulty", "difficulty", "decide"))
+	host.advance_native_ballots(OS.get_ticks_msec())
+	host.advance_native_ballots(host.native_ballots.difficulty.deadline + 1)
+	deadline = OS.get_ticks_msec() + 1500
+	while OS.get_ticks_msec() < deadline and room[2].native_ballots.difficulty.result.empty():
+		poll_room(room)
+	for participant in room:
+		assert(participant.native_ballots.difficulty.result.difficulty == 0)
+	assert(host.compatible_peers() == peer_ids and not host.local_player_id() in host.compatible_peers())
+	print("NetPotatoProbe: PASS LAN selection votes, owner veto and decision, peer-cache isolation")
 	assert(not room[1].configure_native_run(0, 0))
 	assert(host.configure_native_run(1, 3))
 	deadline = OS.get_ticks_msec() + 1500

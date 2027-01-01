@@ -60,6 +60,8 @@ var steam: Object
 var lan: Reference
 var _lan_join := LanJoin.new()
 var native_launch := {}
+const NativeBallot = preload("native_ballot.gd")
+var native_ballots := NativeBallot.create()
 var local_manifest := {}
 var lobby_id := 0
 var pending_lobby_id := 0
@@ -841,6 +843,7 @@ func start_native_run() -> bool:
 	if not is_room_owner() or not native_launch.empty() or not can_open_checkpoints():
 		return false
 	native_launch = {"id": RoomKey.generate(), "action": "open"}
+	native_ballots = NativeBallot.create()
 	if not _send_native_launch():
 		cancel_native_run()
 		return false
@@ -878,6 +881,7 @@ func _receive_native_launch(peer_id: int, message: Dictionary) -> void:
 	if action == "open":
 		if native_launch.empty() and can_open_checkpoints():
 			native_launch = {"id": message.id, "action": "open"}
+			native_ballots = NativeBallot.create()
 			emit_signal("native_run_requested")
 	elif action == "configure" and native_launch.get("id") == message.id and native_launch.get("action") == "open":
 		var zone = message.get("zone")
@@ -897,6 +901,69 @@ func cancel_native_run() -> void:
 		native_launch["action"] = "cancel"
 		_send_native_launch()
 	native_launch = {}
+	native_ballots = NativeBallot.create()
+
+
+func vote_native(stage: String, choice: Dictionary) -> bool:
+	if native_launch.get("action") != "open" or not NativeBallot.valid_choice(stage, choice):
+		return false
+	if is_room_owner():
+		if not NativeBallot.submit(native_ballots, stage, local_player_id(), choice):
+			return false
+		_publish_native_ballots()
+		return true
+	return send_payload(room_owner_id(), JSON.print({"type": "native_vote", "id": native_launch.id, "stage": stage, "choice": choice}))
+
+
+func moderate_native(stage: String, field: String, action: String) -> bool:
+	if not is_room_owner() or native_launch.get("action") != "open" or not NativeBallot.moderate(native_ballots, stage, field, local_player_id(), action):
+		return false
+	_publish_native_ballots()
+	return true
+
+
+func advance_native_ballots(now: int) -> void:
+	if not is_room_owner() or native_launch.get("action") != "open":
+		return
+	var roster := compatible_peers().duplicate()
+	roster.append(local_player_id())
+	var changed := false
+	for stage in NativeBallot.STAGES:
+		if NativeBallot.advance(native_ballots, stage, roster, local_player_id(), now):
+			changed = true
+	if changed:
+		_publish_native_ballots()
+
+
+func _publish_native_ballots() -> void:
+	for peer in compatible_peers():
+		send_payload(peer, JSON.print({"type": "native_ballots", "id": native_launch.id, "ballots": native_ballots}))
+
+
+func _receive_native_ballot(peer_id: int, message: Dictionary) -> void:
+	if native_launch.get("action") != "open" or message.get("id") != native_launch.get("id") or not peer_id in compatible_peers():
+		return
+	if message.type == "native_vote" and is_room_owner():
+		var stage = message.get("stage")
+		var choice = message.get("choice")
+		if stage is String and NativeBallot.valid_choice(stage, choice) and NativeBallot.submit(native_ballots, stage, peer_id, choice):
+			_publish_native_ballots()
+	elif message.type == "native_ballots" and peer_id == room_owner_id() and not is_room_owner():
+		var ballots = message.get("ballots")
+		if not ballots is Dictionary or ballots.size() != NativeBallot.STAGES.size():
+			return
+		for stage in NativeBallot.STAGES:
+			if not ballots.get(stage) is Dictionary:
+				return
+			var round_state: Dictionary = ballots[stage]
+			if not round_state.get("votes") is Dictionary or round_state.votes.size() > 8 or not round_state.get("vetoes") is Dictionary or not round_state.get("decisions") is Dictionary or not round_state.get("result") is Dictionary or not typeof(round_state.get("deadline")) in [TYPE_INT, TYPE_REAL]:
+				return
+			for choice in round_state.votes.values():
+				if not NativeBallot.valid_choice(stage, choice):
+					return
+			if not round_state.result.empty() and not NativeBallot.valid_choice(stage, round_state.result):
+				return
+		native_ballots = ballots
 
 
 func open_checkpoints(run_id: String, folder: String = CheckpointExchange.Store.ROOT) -> bool:
@@ -1344,6 +1411,9 @@ func _handle_message(peer_id: int, message: Dictionary, now: int = 0, received_a
 		return
 	if message.get("type") == CompatibilityManifest.ModState.PACKET:
 		mod_state.receive(self, peer_id, message)
+		return
+	if message.get("type") in ["native_vote", "native_ballots"]:
+		_receive_native_ballot(peer_id, message)
 		return
 	if message.get("type", "") == "link_offer":
 		if _links != null and _links.active() and state.local_accepted_remote and state.remote_accepted_local:

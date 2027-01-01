@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 param(
     [Parameter(Mandatory = $true)][string]$RuntimeRunner,
-    [ValidateSet('native', 'native-impaired', 'native-managed', 'shop', 'lan', 'lan-managed')][string]$Mode = 'native',
+    [ValidateSet('native', 'native-impaired', 'native-managed', 'native-lan', 'shop', 'lan', 'lan-managed')][string]$Mode = 'native',
     [string]$CheckpointPrefix
 )
 
@@ -21,8 +21,10 @@ function Start-DuoClient([string]$Role) {
     $info.RedirectStandardError = $true
     $info.WorkingDirectory = $projectRoot
     $arguments = @($RuntimeRunner, '--project', $projectRoot, '--', '--no-window')
-    if ($Mode -ne 'shop') { $arguments += '--disable-mods' }
-    if ($Mode.StartsWith('lan')) {
+    if ($Mode -ne 'shop' -and $Mode -ne 'native-lan') { $arguments += '--disable-mods' }
+    if ($Mode -eq 'native-lan') {
+        $arguments += @('--log-file', (Join-Path $projectRoot "$CheckpointPrefix/$Role.log"), '-s', 'res://mods-unpacked/Yoko-NetPotatoProbe/verification/native_lan_duo_tests.gd', "--netpotato-loopback-$Role", "--netpotato-test-dir=$CheckpointPrefix")
+    } elseif ($Mode.StartsWith('lan')) {
         $arguments += @('-s', 'res://mods-unpacked/Yoko-NetPotatoProbe/verification/lan_duo_tests.gd', "--netpotato-lan-$Role")
     } else {
         $arguments += @('-s', 'res://mods-unpacked/Yoko-NetPotatoProbe/verification/native_duo_tests.gd', "--netpotato-loopback-$Role")
@@ -40,6 +42,10 @@ function Start-DuoClient([string]$Role) {
 
 try {
     if (-not (Test-Path -LiteralPath (Join-Path $projectRoot 'project.godot'))) { throw 'Place this checkout under the Brotato project mods-unpacked directory.' }
+    if ($Mode -eq 'native-lan') {
+        if ($CheckpointPrefix -notmatch '^\.tmp_[A-Za-z0-9_-]+$' -or (Test-Path -LiteralPath (Join-Path $projectRoot $CheckpointPrefix))) { throw 'Native LAN mode requires a new registered .tmp_ directory prefix.' }
+        New-Item -ItemType Directory -Path (Join-Path $projectRoot $CheckpointPrefix) | Out-Null
+    }
     if ($Mode -eq 'shop') {
         if ($CheckpointPrefix -notmatch '^\.tmp_[A-Za-z0-9_-]+$') { throw 'Shop mode needs -CheckpointPrefix with a new .tmp_ filename prefix. Register both checkpoint directories before running.' }
         foreach ($role in @('host', 'guest')) {
@@ -63,7 +69,7 @@ try {
         $text = $run.Output.Result + $run.Error.Result
         $text -split "`n" | Where-Object { $_ -match 'NetPotatoProbe:|SCRIPT ERROR|Assertion|at:.*\.gd:' } | Write-Output
         if ($run.Process.ExitCode -ne 0 -or $text -match 'SCRIPT ERROR|Assertion failed') { throw "$Mode $($run.Role) failed ($($run.Process.ExitCode))." }
-        $marker = if ($Mode.StartsWith('lan')) { "independent LAN $($run.Role) running tick=" } elseif ($Mode -eq 'shop') { "PASS loopback shop $($run.Role)" } else { "PASS loopback $($run.Role)" }
+        $marker = if ($Mode -eq 'native-lan') { 'PASS real ENet LAN original Main waves 1-3' } elseif ($Mode.StartsWith('lan')) { "independent LAN $($run.Role) running tick=" } elseif ($Mode -eq 'shop') { "PASS loopback shop $($run.Role)" } else { "PASS loopback $($run.Role)" }
         if (-not $text.Contains($marker)) { throw "$Mode $($run.Role) missing completion marker." }
         if ($Mode.StartsWith('lan')) {
             $cleanup = if ($run.Role -eq 'host') { 'host membership cleanup and port reuse passed' } else { 'guest exit passed' }
@@ -74,6 +80,11 @@ try {
 } finally {
     foreach ($run in $runs) {
         if (-not $run.Process.HasExited) { $run.Process.Kill($true); $run.Process.WaitForExit() }
+        if ($Mode -eq 'native-lan') {
+            $text = $run.Output.Result + $run.Error.Result
+            [IO.File]::WriteAllText((Join-Path $projectRoot "$CheckpointPrefix/$($run.Role).log"), $text)
+            $text -split "`n" | Where-Object { $_ -match 'NetPotatoProbe:|SCRIPT ERROR|Assertion|at:.*\.gd:' } | Select-Object -Last 30 | Write-Output
+        }
         $run.Process.Dispose()
     }
     $env:NETPOTATO_TEST_KEY = $oldKey
