@@ -1,5 +1,12 @@
 # Testing and cross-device readiness
 
+## v0.4.62 — Owner decisions without a local vote (Issue #87)
+
+- The setup controller now tracks the active original selection page independently of whether the local player has voted. Published owner decisions therefore advance an idle player, while weapon selection remains independent and late submissions for an inactive stage are ignored.
+- The revised native LAN duo intentionally leaves the guest's character/map and difficulty ballots empty, lets the owner decide all fields, and verifies the selected character, separate weapons and original Main waves 1–3. The previous implementation failed the new pre-vote stage check before entering combat.
+- Run this duo separately from the LAN transport unit tests because they share a UDP port. It is a local two-process ENet fixture, not physical-LAN, NAT or Steam validation. The v0.4.61 majority/veto, offline pause, appearance and localization checks remain relevant.
+- Follow-up results: native duo, ballot, private-session and loopback LAN tests passed; original offline Main pause/resume passed with one and two players. The offline fixture now uses the game's mapped keyboard/gamepad device IDs instead of an uninitialized debug device. Thirteen locales / 221 keys and resource hashes passed. Existing loader `duplicate` diagnostics and engine-exit resource warnings remain; they are not claimed fixed here.
+
 ## v0.4.60 localization contract
 
 - `translations/NetPotatoProbe.csv` owns all player-facing Mod translations: one key and thirteen non-empty language values per row. Runtime scripts and scenes use keys rather than inline translations.

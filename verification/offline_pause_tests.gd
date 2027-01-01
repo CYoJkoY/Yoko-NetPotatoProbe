@@ -16,9 +16,10 @@ func run_tests() -> void:
 	yield(self, "idle_frame")
 	var run := get_root().get_node("RunData")
 	var progress := get_root().get_node("ProgressData")
+	var coop := get_root().get_node("CoopService")
 	for count in [1, 2]:
 		initialize_run(run)
-		get_root().get_node("CoopService").connected_players = [[7, 0], [8, 1]] if count > 1 else []
+		coop.connected_players = [[coop.KEYBOARD_REMAPPED_DEVICE_ID, coop.PlayerType.KEYBOARD_AND_MOUSE], [coop.GAMEPAD_REMAPPED_DEVICE_ID, coop.PlayerType.GAMEPAD_XBOX]] if count > 1 else []
 		run.set_coop_run(count > 1)
 		run.set_player_count(count, true)
 		for index in count:
