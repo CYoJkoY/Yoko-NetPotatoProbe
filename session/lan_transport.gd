@@ -29,6 +29,9 @@ var _allowed := []
 var _steam_room := 0
 var _verified := false
 var succession := {}
+var recovery_offer := {}
+var _recovery_members := []
+var _recovery_packet := []
 var _departing := false
 var _queue_peak := 0
 var _sent_packets := 0
@@ -114,6 +117,9 @@ func close() -> void:
 	error = ""
 	_verified = false
 	succession = {}
+	recovery_offer = {}
+	_recovery_members.clear()
+	_recovery_packet.clear()
 	_departing = false
 	members.clear()
 	blocked.clear()
@@ -181,6 +187,68 @@ func _accept_succession(fields: Array) -> void:
 	succession = {"owner": members[1], "key": RoomKey._tag(_key, context).substr(0, 32), "blocked": exclusions}
 
 
+func arm_recovery(roster: Array) -> void:
+	if owner != local_id or socket == null:
+		return
+	var candidates := roster.duplicate()
+	candidates.sort()
+	if candidates == _recovery_members:
+		return
+	_recovery_members = candidates
+	_publish_recovery()
+
+
+func _publish_recovery() -> void:
+	var roster := []
+	for player in _recovery_members:
+		if player in members:
+			roster.append(str(player))
+	if roster.size() < 2 or not str(local_id) in roster or blocked.size() > 512:
+		return
+	var survivors := roster.duplicate()
+	survivors.erase(str(local_id))
+	var exclusions := []
+	for player in blocked:
+		exclusions.append(str(player))
+	if _recovery_packet.empty() or _recovery_packet[4] != exclusions or _recovery_packet[5] != roster:
+		var nonce := RoomKey.generate()
+		if not RoomKey.valid(nonce):
+			return
+		_recovery_packet = ["reserve", str(room), survivors[0], nonce, exclusions, roster]
+	for link in _links:
+		if str(_links[link]) in survivors:
+			_control(link, _recovery_packet)
+
+
+func _accept_recovery(fields: Array) -> void:
+	if not _verified or _steam_room != 0 or fields.size() != 6 or fields[1] != str(room):
+		return
+	if not RoomKey.valid(fields[3]) or not fields[4] is Array or fields[4].size() > 512 or not fields[5] is Array or fields[5].size() < 2 or fields[5].size() > 8:
+		return
+	var roster := []
+	for raw in fields[5]:
+		var player := _id(raw)
+		if player <= 0 or not player in members or player in roster:
+			return
+		roster.append(player)
+	if not local_id in roster or not owner in roster:
+		return
+	roster.sort()
+	var survivors := roster.duplicate()
+	survivors.erase(owner)
+	var successor := _id(fields[2])
+	if successor != survivors[0]:
+		return
+	var exclusions := []
+	for raw in fields[4]:
+		var player := _id(raw)
+		if player <= 0 or player in members or player in exclusions:
+			return
+		exclusions.append(player)
+	var context := "netpotato:succession:%s:%s:%s" % [room, successor, fields[3]]
+	recovery_offer = {"owner": successor, "key": RoomKey._tag(_key, context).substr(0, 32), "blocked": exclusions, "members": roster, "old_room": room}
+
+
 func _publish() -> bool:
 	var ids := []
 	for member in members:
@@ -189,6 +257,7 @@ func _publish() -> bool:
 	for link in _links:
 		if not _control(link, ["room", ids, description]):
 			ok = false
+	_publish_recovery()
 	return ok
 
 
@@ -196,6 +265,9 @@ func set_wave(value: String) -> bool:
 	if owner != local_id or value.length() > 16384:
 		return false
 	description = value
+	if description.empty():
+		_recovery_members.clear()
+		_recovery_packet.clear()
 	return _publish()
 
 
@@ -290,6 +362,8 @@ func _handshake(link: int, fields: Array) -> void:
 		return
 	if fields[0] == "succeed":
 		_accept_succession(fields)
+	elif fields[0] == "reserve":
+		_accept_recovery(fields)
 	elif fields[0] == "hello" and fields.size() == 4 and owner == 0 and RoomKey.valid(fields[3]):
 		if not fields[1] is String or not fields[1].is_valid_integer() or int(fields[1]) <= 0 or _id(fields[2]) == 0 or _id(fields[2]) == local_id:
 			error = "NETP_ERR_ROOM_IDENTITY"

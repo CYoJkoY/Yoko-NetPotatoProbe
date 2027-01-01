@@ -2,6 +2,7 @@ extends PopupPanel
 
 const I18n = preload("../translations/catalog.gd")
 const FONT = preload("res://resources/fonts/actual/base/font_22.tres")
+const TITLE_FONT = preload("res://resources/fonts/actual/base/font_26.tres")
 var session: Node
 var profiles: Reference
 var list := ItemList.new()
@@ -12,21 +13,38 @@ var peers := []
 var choices := VBoxContainer.new()
 var friends := VBoxContainer.new()
 var code := VBoxContainer.new()
+var close_button: Button
 
 
 func _ready() -> void:
 	pause_mode = Node.PAUSE_MODE_PROCESS
 	popup_exclusive = true
 	add_font_override("font", FONT)
+	var panel_style := StyleBoxFlat.new()
+	panel_style.bg_color = Color("182126")
+	panel_style.border_color = Color("56686b")
+	panel_style.set_border_width_all(2)
+	panel_style.set_corner_radius_all(18)
+	panel_style.shadow_color = Color(0, 0, 0, 0.45)
+	panel_style.shadow_size = 14
+	panel_style.content_margin_left = 6
+	panel_style.content_margin_right = 6
+	panel_style.content_margin_top = 6
+	panel_style.content_margin_bottom = 6
+	add_stylebox_override("panel", panel_style)
 	var margin := MarginContainer.new()
 	for edge in ["left", "top", "right", "bottom"]:
-		margin.add_constant_override("margin_" + edge, 20)
+		margin.add_constant_override("margin_" + edge, 26)
 	add_child(margin)
 	var layout := VBoxContainer.new()
-	layout.add_constant_override("separation", 12)
+	layout.add_constant_override("separation", 14)
 	margin.add_child(layout)
 	var heading := Label.new()
 	heading.text = I18n.text("NETP_INVITE_OPTIONS")
+	heading.add_font_override("font", TITLE_FONT)
+	heading.add_color_override("font_color", Color("f5e4b8"))
+	heading.align = Label.ALIGN_CENTER
+	heading.rect_min_size.y = 42
 	layout.add_child(heading)
 	layout.add_child(choices)
 	_button(choices, "NETP_INVITE_STEAM", "show_friends")
@@ -45,8 +63,11 @@ func _ready() -> void:
 	_button(code, "NETP_COPY_CODE", "copy_code")
 	notice.autowrap = true
 	notice.rect_min_size = Vector2(360, 58)
+	notice.add_color_override("font_color", Color("b8c7c8"))
 	layout.add_child(notice)
-	_button(layout, "NETP_CLOSE", "hide")
+	close_button = _button(layout, "NETP_CLOSE", "close_dialog")
+	close_button.focus_mode = Control.FOCUS_ALL
+	close_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	friends.hide()
 	code.hide()
 
@@ -67,12 +88,49 @@ func open(lobby: Node, people: Reference) -> void:
 	popup_centered(Vector2(min(480.0, get_viewport_rect().size.x - 48), 420))
 
 
-func _button(parent: Control, key: String, handler: String) -> void:
+func _button(parent: Control, key: String, handler: String) -> Button:
 	var button := Button.new()
 	button.text = I18n.text(key)
-	button.rect_min_size.y = 42
+	button.rect_min_size.y = 48
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.add_font_override("font", FONT)
+	button.add_color_override("font_color", Color("f3f0dd"))
+	button.add_color_override("font_color_hover", Color("ffffff"))
+	button.add_stylebox_override("normal", _button_style(Color("2b3a3d"), Color(0, 0, 0, 0), 0))
+	button.add_stylebox_override("hover", _button_style(Color("3f5c5d"), Color("8ee6b6"), 1))
+	button.add_stylebox_override("pressed", _button_style(Color("24443d"), Color("8ee6b6"), 1))
 	button.connect("pressed", self, handler)
 	parent.add_child(button)
+	return button
+
+
+func _button_style(background: Color, border: Color, width: int) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = background
+	style.border_color = border
+	style.set_border_width_all(width)
+	style.set_corner_radius_all(9)
+	style.content_margin_left = 14
+	style.content_margin_right = 14
+	return style
+
+
+func close_dialog() -> void:
+	hide()
+	if close_button != null:
+		close_button.release_focus()
+
+
+func _input(event: InputEvent) -> void:
+	if not visible or close_button == null:
+		return
+	if event is InputEventMouseButton and event.button_index == BUTTON_LEFT and not event.pressed:
+		if close_button.get_global_rect().has_point(event.position):
+			close_dialog()
+			get_tree().set_input_as_handled()
+	elif event is InputEventKey and event.scancode == KEY_ESCAPE and event.pressed:
+		close_dialog()
+		get_tree().set_input_as_handled()
 
 
 func _field(key: String, spin: SpinBox, low: int, high: int, initial: int) -> void:

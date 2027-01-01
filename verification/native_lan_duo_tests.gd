@@ -201,10 +201,14 @@ func run_tests() -> void:
 	print("NetPotatoProbe: PASS online ESC keeps network and native arena alive; remote appearance received")
 	print("NetPotatoProbe: PASS room button to original character, weapon, difficulty and Main, independent selected weapon")
 	run.players_data[0].gold = 80 if host_side else 120
-	for wave in range(1, 3):
-		assert(run.current_wave == wave)
-		var passed = yield(test_wave_shop(session, peer_id, current_scene, previous, run, progress), "completed")
-		assert(passed == true)
+	var handover := arguments.has("--netpotato-lan-handover")
+	if handover:
+		yield(test_native_lan_loss(session, previous, run, progress), "completed")
+	else:
+		for wave in range(1, 3):
+			assert(run.current_wave == wave)
+			var passed = yield(test_wave_shop(session, peer_id, current_scene, previous, run, progress), "completed")
+			assert(passed == true)
 	var ready := File.new()
 	var ready_path := _shared_folder.plus_file("host-ready" if host_side else "guest-ready")
 	if not _register_temporary(ready_path):
@@ -225,8 +229,80 @@ func run_tests() -> void:
 	panel.leave_and_close()
 	yield(panel, "tree_exited")
 	session.queue_free()
-	print("NetPotatoProbe: PASS real ENet LAN original Main waves 1-3, separate shops and personal save restoration; not cross-device")
+	if handover:
+		print("NetPotatoProbe: PASS native LAN checkpoint recovery after unannounced server loss and personal save restoration; not cross-device")
+	else:
+		print("NetPotatoProbe: PASS real ENet LAN original Main waves 1-3, separate shops and personal save restoration; not cross-device")
 	quit(0)
+
+
+func _loss_marker(name: String) -> bool:
+	var path := _shared_folder.plus_file(name)
+	if not _register_temporary(path):
+		return false
+	var output := File.new()
+	if output.open(path, File.WRITE) != OK:
+		return false
+	output.store_string("ready")
+	output.close()
+	return true
+
+
+func test_native_lan_loss(session: Node, previous: Node, run: Node, progress: Node) -> void:
+	var old_arena := weakref(current_scene)
+	var checkpoint: String = session.checkpoints.enemy_stream.checkpoint
+	var deadline := OS.get_ticks_msec() + 22000
+	if host_side:
+		while not File.new().file_exists(_shared_folder.plus_file("loss-ready")) and OS.get_ticks_msec() < deadline:
+			exchange_packets(session, 0)
+			yield(self, "idle_frame")
+		if not File.new().file_exists(_shared_folder.plus_file("loss-ready")):
+			printerr("NetPotatoProbe: guest did not arm LAN recovery")
+			quit(1)
+			return
+		session.lan.socket.close_connection(0)
+		paused = true
+		print("NetPotatoProbe: native LAN server closed without a succession request")
+		while not File.new().file_exists(_shared_folder.plus_file("loss-restored")) and OS.get_ticks_msec() < deadline:
+			yield(self, "idle_frame")
+		paused = false
+		if not File.new().file_exists(_shared_folder.plus_file("loss-restored")):
+			printerr("NetPotatoProbe: guest did not confirm LAN checkpoint recovery")
+			quit(1)
+			return
+	else:
+		while session.lan.recovery_offer.empty() and OS.get_ticks_msec() < deadline:
+			exchange_packets(session, 0)
+			yield(self, "idle_frame")
+		if session.lan.recovery_offer.empty():
+			printerr("NetPotatoProbe: native LAN recovery was not armed before authority loss")
+			quit(1)
+			return
+		assert(_loss_marker("loss-ready"))
+		while OS.get_ticks_msec() < deadline:
+			exchange_packets(session, 0)
+			if session.checkpoints == null:
+				printerr("NetPotatoProbe: native LAN authority loss erased the recoverable checkpoint")
+				quit(1)
+				return
+			if current_scene != null and current_scene.filename == "res://main.tscn" and current_scene != old_arena.get_ref() and progress.netp_run_active():
+				break
+			yield(self, "idle_frame")
+		if current_scene == null or current_scene.filename != "res://main.tscn" or current_scene == old_arena.get_ref() or current_scene == previous:
+			printerr("NetPotatoProbe: native LAN authority recovery did not load a replacement Main")
+			quit(1)
+			return
+		assert(session.lan.owner == session.local_player_id() and session.checkpoints.peers.empty())
+		assert(session.checkpoints.enemy_stream.checkpoint == checkpoint and run.current_wave == 1)
+		assert(session.checkpoints.enemy_stream.host == session.local_player_id() and session._checkpoint_roster_valid())
+		var timer: Timer = current_scene._wave_timer
+		var before := timer.time_left
+		var running_until := OS.get_ticks_msec() + 2000
+		while OS.get_ticks_msec() < running_until:
+			exchange_packets(session, 0)
+			yield(self, "idle_frame")
+		assert(timer.time_left < before and progress.netp_run_active())
+		assert(_loss_marker("loss-restored"))
 
 
 func press_escape() -> void:

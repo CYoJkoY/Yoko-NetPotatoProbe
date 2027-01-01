@@ -80,7 +80,9 @@ func begin(session: Node) -> bool:
 func _available(session: Node) -> bool:
 	if not ProgressData.has_method("netp_start_wave") or not ProgressData.netp_progress_isolated():
 		return false
-	if not is_instance_valid(session) or session.is_queued_for_deletion() or not session.can_use_run_checkpoints() or session.shop_barrier != null:
+	if not is_instance_valid(session) or session.is_queued_for_deletion() or session.shop_barrier != null:
+		return false
+	if not session.can_use_run_checkpoints() and not session.recovering_native_lan():
 		return false
 	return _safe_boundary()
 
@@ -111,6 +113,8 @@ func _process(_delta: float) -> void:
 		return
 	if now >= _deadline or (_branch != null and now >= _branch.deadline):
 		_fail("NETP_ERR_RUN_TIMEOUT")
+		return
+	if _session.recovering_native_lan():
 		return
 	if _branch != null and _branch.saved.empty():
 		_poll_branch(now)
