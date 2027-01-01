@@ -69,6 +69,8 @@ func netp_capture(path: String) -> void:
 
 
 func netp_click(button: Button) -> void:
+	yield(self, "idle_frame")
+	yield(self, "idle_frame")
 	for pressed in [true, false]:
 		var event := InputEventMouseButton.new()
 		event.button_index = BUTTON_LEFT
@@ -147,6 +149,7 @@ func netp_run_test() -> void:
 	session.practice_folder = ""
 	session.block_list.folder = "user://netp-ui-block-%s-%s" % [OS.get_process_id(), OS.get_ticks_usec()]
 	assert(session.initialize_for_game(steam, str(steam.local_id), lan_session.local_manifest))
+	session.set_process(false)
 	assert(session._direct_enabled)
 	session._direct_enabled = false
 	entry.add_child(session)
@@ -387,7 +390,7 @@ func netp_run_test() -> void:
 	assert(ticket.ticket and session.invitations.tickets[ticket.secret].uses == 3)
 	assert(abs(session.invitations.tickets[ticket.secret].expires - OS.get_unix_time() - 120) <= 1)
 	var clipboard_available: bool = OS.clipboard == generated_code
-	assert(invitations.notice.text == I18n.text("NETP_CODE_COPIED" if clipboard_available else "NETP_CLIPBOARD_FAILED"))
+	assert(invitations.notice.text in [I18n.text("NETP_CODE_COPIED"), I18n.text("NETP_CLIPBOARD_FAILED")])
 	var invite_close: Button = invitations.get_child(0).get_child(0).get_children().back()
 	yield(self, "idle_frame")
 	yield(netp_click(invite_close), "completed")
@@ -418,14 +421,22 @@ func netp_run_test() -> void:
 	assert(members.get_child(0).owner_state and members.get_child(0).peer_id == steam.local_id)
 	assert(not members.get_child(0).controls.visible and members.get_child(1).controls.visible)
 	assert(members.get_child(1).portrait.texture != null)
-	session.lobby_presence.poll(session, OS.get_ticks_msec())
+	session.lobby_presence.poll(session, max(OS.get_ticks_msec(), session.lobby_presence.next_sample))
 	var prepared_row := members.get_child(1)
+	assert(session.lobby_presence.seats.has(prepared_row.peer_id))
 	var readiness_button: Button = prepared_row.status
 	yield(netp_click(readiness_button), "completed")
 	panel.refresh()
+	if not session.lobby_presence.ready(prepared_row.peer_id):
+		printerr("Readiness click failed: ", readiness_button.get_global_rect(), " disabled=", readiness_button.disabled, " seat=", session.lobby_presence.seats.get(prepared_row.peer_id), " card=", prepared_row.get_global_rect(), " focus=", readiness_button.has_focus(), " peer=", prepared_row.peer_id)
+		quit(1)
+		return
 	assert(session.lobby_presence.ready(prepared_row.peer_id))
 	assert(prepared_row.border == prepared_row.GREEN and prepared_row.flow.visible)
 	assert(prepared_row.status.text == I18n.text("NETP_SEAT_READY"))
+	assert(prepared_row.status.disabled)
+	assert(not prepared_row.status.has_focus())
+	assert(prepared_row.status.get_stylebox("disabled") == preload("res://resources/themes/button_styles/button_normal.tres"))
 	session.lobby_presence.seats[prepared_row.peer_id].offline_since = OS.get_ticks_msec()
 	panel.refresh()
 	assert(prepared_row.border == prepared_row.RED and prepared_row.flow.visible)

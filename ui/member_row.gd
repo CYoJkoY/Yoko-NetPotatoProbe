@@ -65,6 +65,8 @@ func configure(target: Object, _seat: int) -> void:
 	nickname.add_font_override("font", FONT)
 	nickname.align = Label.ALIGN_CENTER
 	nickname.clip_text = true
+	nickname.rect_min_size.x = 0
+	nickname.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	nickname.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layout.add_child(nickname)
 	latency.compact = true
@@ -75,6 +77,7 @@ func configure(target: Object, _seat: int) -> void:
 	latency.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layout.add_child(latency)
 	status.add_font_override("font", FONT)
+	status.add_stylebox_override("disabled", preload("res://resources/themes/button_styles/button_normal.tres"))
 	status.clip_text = true
 	status.rect_min_size.y = 32
 	status.connect("button_down", self, "capture_peer")
@@ -126,8 +129,8 @@ func show_player(member: Dictionary, local: bool, moderator: bool, profiles: Ref
 	empty = false
 	owner_state = member.owner
 	var fallback: String = I18n.text("NETP_LAN_ALIAS") % (peer_id % 0x1000000)
-	nickname.text = profiles.nickname(peer_id, fallback) if profiles != null else fallback
-	nickname.hint_tooltip = nickname.text
+	nickname.hint_tooltip = profiles.nickname(peer_id, fallback) if profiles != null else fallback
+	_fit_nickname()
 	portrait.texture = profiles.avatar(peer_id) if profiles != null else null
 	if portrait.texture == null:
 		portrait.texture = unknown
@@ -149,6 +152,8 @@ func show_player(member: Dictionary, local: bool, moderator: bool, profiles: Ref
 	status.text = I18n.text(state_key)
 	status.hint_tooltip = I18n.text("NETP_SEAT_GRACE") if offline else I18n.text("NETP_TOGGLE_READY" if local else "NETP_FORCE_READY")
 	status.disabled = not editable or offline or not member.ready or not (local or moderator) or (not local and prepared)
+	if status.disabled and status.has_focus():
+		status.release_focus()
 	status.show()
 	var status_color := RED if offline else (GREEN if prepared else Color.white)
 	status.add_color_override("font_color", status_color)
@@ -176,6 +181,21 @@ func on_hover(value: bool) -> void:
 
 func on_resized() -> void:
 	flow.material.set_shader_param("size", rect_size)
+	_fit_nickname()
+
+
+func _fit_nickname() -> void:
+	var available := max(0.0, rect_size.x - 32.0)
+	var full_name := nickname.hint_tooltip
+	if FONT.get_string_size(full_name).x <= available:
+		nickname.text = full_name
+		return
+	for length in range(full_name.length() - 1, 0, -1):
+		var candidate := full_name.substr(0, length) + "…"
+		if FONT.get_string_size(candidate).x <= available:
+			nickname.text = candidate
+			return
+	nickname.text = "…" if available >= FONT.get_string_size("…").x else ""
 
 
 func _draw() -> void:
