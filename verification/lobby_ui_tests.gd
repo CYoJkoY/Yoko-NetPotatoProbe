@@ -383,6 +383,7 @@ func netp_run_test() -> void:
 	invitations.send_friends()
 	assert(steam.invites.size() == 2)
 	invitations.show_code()
+	yield(netp_invitation_numbers(invitations), "completed")
 	invitations.minutes.value = 2
 	invitations.uses.value = 3
 	var generated_code: String = invitations.copy_code()
@@ -723,6 +724,57 @@ func netp_run_test() -> void:
 	quit(0)
 
 
+func netp_invitation_numbers(dialog: Control):
+	for iteration in range(8):
+		yield(self, "idle_frame")
+	for number in [dialog.minutes, dialog.uses]:
+		assert(not number is SpinBox)
+		assert(number.decrease.get_stylebox("normal") == dialog.THEME.get_stylebox("normal", "Button"))
+		assert(number.increase.get_stylebox("hover") == dialog.THEME.get_stylebox("hover", "Button"))
+		number.value = 1
+		assert(number.decrease.disabled and not number.increase.disabled)
+		yield(netp_click(number.increase), "completed")
+		assert(number.value == 2 and number.input.text == "2")
+		yield(netp_click(number.decrease), "completed")
+		assert(number.value == 1 and number.decrease.disabled)
+		number.input.text = "-12"
+		number.commit()
+		assert(number.value == 1 and number.input.text == "1")
+		number.input.text = "invalid"
+		number.commit()
+		assert(number.value == 1 and number.input.text == "1")
+		number.input.text = ""
+		number.commit()
+		assert(number.value == 1 and number.input.text == "1")
+		number.input.grab_focus()
+		var key := InputEventKey.new()
+		key.scancode = KEY_UP
+		key.pressed = true
+		Input.parse_input_event(key)
+		yield(self, "idle_frame")
+		assert(number.value == 2)
+		key = InputEventKey.new()
+		key.scancode = KEY_DOWN
+		key.pressed = true
+		Input.parse_input_event(key)
+		yield(self, "idle_frame")
+		assert(number.value == 1)
+	dialog.minutes.input.text = "99999999"
+	dialog.uses.input.text = "99999999"
+	dialog.minutes.commit()
+	dialog.uses.commit()
+	assert(dialog.minutes.value == 1440 and dialog.minutes.increase.disabled)
+	assert(dialog.uses.value == 7 and dialog.uses.increase.disabled)
+	dialog.minutes.input.text = " 2 "
+	dialog.uses.input.text = "3"
+	var generated: String = dialog.copy_code()
+	var ticket: Dictionary = dialog.session.InvitationCode.decode(generated)
+	assert(ticket.ticket and dialog.session.invitations.tickets[ticket.secret].uses == 3)
+	assert(abs(dialog.session.invitations.tickets[ticket.secret].expires - OS.get_unix_time() - 120) <= 1)
+	assert(dialog.minutes.value == 2 and dialog.uses.value == 3)
+	print("NetPotatoProbe: PASS native invitation minus/plus pointer input, keyboard stepping, invalid input, bounds and pending-text submission")
+
+
 func netp_invitation_layout(dialog: Control):
 	var previous_locale := TranslationServer.get_locale()
 	var previous_size := get_root().get_visible_rect().size
@@ -754,6 +806,10 @@ func netp_invitation_layout(dialog: Control):
 				for row in dialog.code.get_children():
 					if row is HBoxContainer and row.is_visible_in_tree():
 						assert(row.get_child(0).get_global_rect().end.x <= row.get_child(1).rect_global_position.x)
+						var number: Control = row.get_child(1)
+						assert(netp_rect_contains(dialog.body.get_global_rect(), number.get_global_rect()))
+						for control in number.get_children():
+							assert(netp_rect_contains(number.get_global_rect(), control.get_global_rect()))
 		print("NetPotatoProbe: PASS native invitation bounds and compact hints across thirteen locales ", size)
 	var capture := OS.get_environment("NETPOTATO_INVITATION_CAPTURE")
 	if not capture.empty():

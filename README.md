@@ -1,5 +1,11 @@
 # NetPotatoProbe
 
+## Changes in v0.4.72
+
+- Invitation duration and recipient limits now use compact native-theme minus/value/plus controls instead of the default vertical spinner arrows. The centered number remains directly editable; Up/Down keys step the focused number, and unavailable minus/plus actions are visibly disabled at the limits.
+- Input is committed on Enter, focus loss or invitation creation. Values remain bounded to 1–1440 minutes and 1–7 recipients; blank or invalid input restores the previous value. The controls react only to input signals and add no polling or per-frame work.
+- UI regressions verify real pointer clicks, keyboard stepping, typed-input submission and the layout in thirteen languages at four window sizes. Invitation permissions, LAN behavior and network protocols are unchanged. See [Testing](docs/testing.md) for evidence and existing limitations.
+
 ## Changes in v0.4.71
 
 - Steam-friend and invitation-code dialogs now use Brotato's native theme, panel, buttons and font resources instead of custom teal styling. Instructions appear immediately below the heading in a smaller wrapped font; friend names, field labels and numeric inputs use a consistent compact control font.

@@ -6,11 +6,12 @@ const TITLE_FONT = preload("res://resources/fonts/actual/base/font_26.tres")
 const HINT_FONT = preload("res://resources/fonts/actual/base/font_very_smallest_text.tres")
 const THEME = preload("res://resources/themes/base_theme.tres")
 const PANEL = preload("res://resources/themes/panel/panel_style.tres")
+const InvitationNumber = preload("invitation_number.gd")
 var session: Node
 var profiles: Reference
 var list := ItemList.new()
-var minutes := SpinBox.new()
-var uses := SpinBox.new()
+var minutes := InvitationNumber.new()
+var uses := InvitationNumber.new()
 var notice := Label.new()
 var peers := []
 var choices := VBoxContainer.new()
@@ -164,7 +165,7 @@ func _input(event: InputEvent) -> void:
 		get_tree().set_input_as_handled()
 
 
-func _field(key: String, spin: SpinBox, low: int, high: int, initial: int) -> void:
+func _field(key: String, number: HBoxContainer, low: int, high: int, initial: int) -> void:
 	var row := HBoxContainer.new()
 	var label := Label.new()
 	label.text = I18n.text(key)
@@ -173,12 +174,8 @@ func _field(key: String, spin: SpinBox, low: int, high: int, initial: int) -> vo
 	label.autowrap = true
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(label)
-	spin.min_value = low
-	spin.max_value = high
-	spin.value = initial
-	spin.rect_min_size.x = 96
-	spin.get_line_edit().add_font_override("font", FONT)
-	row.add_child(spin)
+	number.configure(low, high, initial)
+	row.add_child(number)
 	code.add_child(row)
 
 
@@ -233,6 +230,8 @@ func show_code() -> void:
 
 
 func copy_code() -> String:
+	minutes.commit()
+	uses.commit()
 	var value: String = session.create_invitation(int(minutes.value) * 60, int(uses.value)) if session.lan == null else session.invitation_code()
 	if value.empty():
 		notice.text = I18n.text("NETP_CODE_NOT_READY")
