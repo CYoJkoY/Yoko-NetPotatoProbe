@@ -21,6 +21,13 @@ class BulletBatch:
 		return rows
 
 
+class SameClock:
+	extends "../session/link_probe.gd"
+
+	func packet_age(stamp: int, now: int) -> int:
+		return int(max(0, now - stamp))
+
+
 class MemoryStore:
 	extends "../run/checkpoint_store.gd"
 	var state := {}
@@ -64,6 +71,7 @@ func run_tests() -> void:
 	manifest = SessionTests.new().sample_manifest()
 	assert(test_peer_delivery())
 	assert(test_native_delivery())
+	test_native_inactivity()
 	test_roster_guards()
 	var host := make_session(HOST, GUEST)
 	var guest := make_session(GUEST, HOST)
@@ -150,7 +158,7 @@ func run_tests() -> void:
 	assert(arena._entity_spawner.enemies.empty())
 	assert(mirror.enemies.has(birth) and not mirror.enemies.has(host_enemy_instance))
 	assert(not mirror.timeline.frames.empty() and mirror.timeline.frames.back().stamp == frame.host_ms)
-	assert(mirror._expires <= OS.get_ticks_msec() + mirror.TIMEOUT_MS)
+	assert(mirror._expires <= OS.get_ticks_msec() + mirror.SILENCE_TIMEOUT_MS)
 	var view: Node = arena._entities_container.get_node("RemoteEnemies")
 	assert(view.get_child_count() == count and view.get_child(0) is KinematicBody2D)
 	assert(view.get_child(0).global_position == first_position)
@@ -210,6 +218,9 @@ func run_tests() -> void:
 	assert(arena._entity_spawner.active_births == 0 and arena._players.size() == 1)
 	guest.fail_wave(host.checkpoints, "stale exchange")
 	assert(guest.checkpoints.enemy_stream == mirror and guest.checkpoints.prepared_wave == checkpoint)
+	guest._poll_enemies(OS.get_ticks_msec())
+	assert(guest.checkpoints.enemy_stream == mirror and not arena.is_queued_for_deletion())
+	mirror._expires = OS.get_ticks_msec()
 	guest._poll_enemies(OS.get_ticks_msec())
 	assert(guest.checkpoints.enemy_stream == null and guest.checkpoints.player_stream == null and arena.is_queued_for_deletion())
 	assert(guest.checkpoints.prepared_wave.empty() and not guest.checkpoints.ready(OS.get_ticks_msec()))
@@ -575,6 +586,42 @@ func test_native_delivery() -> bool:
 	spawner.free()
 	print("NetPotatoProbe: PASS native packet loss, event ordering, large frames, refresh and dropped final motion")
 	return true
+
+
+func test_native_inactivity() -> void:
+	var spawner := EmptySpawner.new()
+	get_root().add_child(spawner)
+	var source := EnemyStream.new()
+	var mirror := EnemyStream.new()
+	for stream in [source, mirror]:
+		stream.host = HOST
+		stream.local_peer = GUEST
+		stream.checkpoint = run_id
+		stream._catalog = "silence regression".sha256_text()
+		stream._expires = 10000
+	source._source = weakref(spawner)
+	source._epoch = "silence epoch".sha256_text()
+	source.bullet_source = BulletBatch.new()
+	var clock := SameClock.new()
+	assert(mirror.receive(HOST, source.sample(100), 100, clock))
+	var deadline: int = mirror._expires
+	var delayed: Dictionary = source.sample(200)
+	assert(not mirror.receive(HOST, delayed, 3200, clock))
+	assert(mirror.sequence == 1 and mirror._expires == deadline)
+	assert(not mirror.expired(3200))
+	assert(not source.expired(3300))
+	assert(mirror.receive(HOST, source.sample(3300), 3300, clock))
+	assert(mirror.sequence == 3 and mirror._expires > deadline)
+	deadline = mirror._expires
+	var invalid: Dictionary = source.sample(3400)
+	invalid.rows = ["invalid"]
+	assert(not mirror.receive(HOST, invalid, 3400, clock))
+	assert(mirror._expires == deadline and mirror.expired(deadline))
+	assert(not mirror.receive(HOST, source.sample(deadline), deadline, clock))
+	assert(not source.expired(deadline))
+	spawner.free()
+	assert(source.expired(deadline))
+	print("NetPotatoProbe: PASS native source stall and bounded silence; stale or invalid packets cannot extend liveness")
 
 
 func find_pose(session: Node) -> Dictionary:

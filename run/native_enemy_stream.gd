@@ -26,6 +26,7 @@ const MAX_HITS := 128
 const MAX_DAMAGE := 1000000
 const INTERVAL_MS := Timeline.INTERVAL_MS
 const INITIAL_TIMEOUT_MS := 10000
+const SILENCE_TIMEOUT_MS := 10000
 const TIMEOUT_MS := 2000
 const MAX_COUNT := 512
 const MAX_COORD := 1000000
@@ -281,6 +282,9 @@ func epoch() -> String:
 
 
 func expired(now: int) -> bool:
+	if _source != null:
+		var spawner = _source.get_ref()
+		return not is_instance_valid(spawner) or not spawner.is_inside_tree() or spawner.is_queued_for_deletion()
 	return now >= _expires
 
 
@@ -372,7 +376,7 @@ func sample(now: int) -> Dictionary:
 		return {}
 	_births = active
 	_targets = targets
-	_expires = now + TIMEOUT_MS
+	_expires = now + SILENCE_TIMEOUT_MS
 	sequence += 1
 	var drops := _pending_drops
 	_pending_drops = []
@@ -572,7 +576,7 @@ func receive(peer_id: int, message: Dictionary, now: int, path_probe: Reference 
 	timeline.probe = path_probe
 	timeline.push(int(message.host_ms), now, positions)
 	_epoch = message.epoch
-	_expires = now + TIMEOUT_MS
+	_expires = now + SILENCE_TIMEOUT_MS
 	sequence = int(message.sequence)
 	if has_events(message):
 		_last_event_frame = sequence
