@@ -4,6 +4,7 @@ const I18n = preload("../translations/catalog.gd")
 
 const FONT = preload("res://resources/fonts/actual/base/font_22.tres")
 const TITLE = preload("res://resources/fonts/actual/base/font_26.tres")
+const SMALL = preload("res://resources/fonts/actual/base/font_very_smallest_text.tres")
 
 var peer_id := 0
 var pressed_peer := 0
@@ -26,34 +27,40 @@ func _ready() -> void:
 func configure(panel: Control, index: int) -> void:
 	name = "Seat%d" % index
 	size_flags_horizontal = SIZE_EXPAND_FILL
-	rect_min_size = Vector2(0, 108)
+	rect_min_size = Vector2.ZERO
 	for edge in ["left", "right", "top", "bottom"]:
-		add_constant_override("margin_" + edge, 12)
+		add_constant_override("margin_" + edge, 4)
 	var stack := VBoxContainer.new()
+	stack.add_constant_override("separation", 2)
 	add_child(stack)
-	var header := HBoxContainer.new()
-	header.add_constant_override("separation", 10)
+	var header := VBoxContainer.new()
+	header.add_constant_override("separation", 0)
 	stack.add_child(header)
 	portrait.expand = true
-	portrait.rect_min_size = Vector2(56, 56)
+	portrait.rect_min_size = Vector2(24, 24)
+	portrait.size_flags_horizontal = SIZE_SHRINK_CENTER
 	portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	header.add_child(portrait)
 	var info := VBoxContainer.new()
 	info.size_flags_horizontal = SIZE_EXPAND_FILL
 	header.add_child(info)
 	nickname.clip_text = true
-	nickname.add_font_override("font", TITLE)
+	nickname.add_font_override("font", FONT)
+	nickname.align = Label.ALIGN_CENTER
 	info.add_child(nickname)
 	role.clip_text = true
 	role.add_font_override("font", FONT)
 	info.add_child(role)
 	stack.add_child(latency)
-	latency.get_node("Milliseconds").add_font_override("font", FONT)
+	latency.size_flags_horizontal = SIZE_SHRINK_CENTER
+	latency.get_node("Signal").rect_min_size = Vector2(24, 24)
+	latency.get_node("Milliseconds").rect_min_size = Vector2(0, 24)
+	latency.get_node("Milliseconds").add_font_override("font", SMALL)
 	stack.add_child(controls)
 	for button in [kick, block]:
-		button.text = I18n.text("NETP_KICK" if button == kick else "NETP_BLOCK")
+		button.text = "×" if button == kick else "⊘"
 		button.size_flags_horizontal = SIZE_EXPAND_FILL
-		button.add_font_override("font", FONT)
+		button.add_font_override("font", SMALL)
 		controls.add_child(button)
 		button.connect("button_down", self, "capture_peer")
 		button.connect("pressed", panel, "on_moderate", [self, button == block])
@@ -83,14 +90,15 @@ func show_empty(index: int) -> void:
 
 
 func show_player(member: Dictionary, local: bool, manage: bool, profiles: Reference, status: String) -> void:
-	kick.text = I18n.text("NETP_KICK")
-	block.text = I18n.text("NETP_BLOCK")
+	kick.text = "×"
+	block.text = "⊘"
 	kick.hint_tooltip = I18n.text("NETP_KICK_TIP")
 	block.hint_tooltip = I18n.text("NETP_BLOCK_TIP")
 	if peer_id != member.id or not manage:
 		pressed_peer = 0
 	peer_id = member.id
 	owner_state = member.owner
+	role.visible = owner_state
 	var fallback := I18n.text("NETP_PLAYER") % peer_id
 	nickname.text = profiles.nickname(peer_id, fallback) if profiles != null else fallback
 	nickname.modulate = Color.white

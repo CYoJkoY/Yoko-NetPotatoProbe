@@ -8,6 +8,7 @@ signal peer_compatibility_changed(peer_id, accepted, reasons)
 signal session_error(message)
 signal mod_state_received(channel, data)
 signal native_run_requested
+signal steam_invitation_received
 
 const APP_ID := 1942280
 const LOBBY_TYPE_PRIVATE := 0
@@ -25,6 +26,9 @@ const CompatibilityHandshake = preload("compatibility_handshake.gd")
 const CompatibilityManifest = preload("compatibility_manifest.gd")
 const RoomKey = preload("room_key.gd")
 const InvitationCode = preload("invitation_code.gd")
+const InvitationTickets = preload("invitation_tickets.gd")
+const OPTIONAL_INVITE_SIGNALS := ["lobby_join_requested", "join_game_requested"]
+var invitations := InvitationTickets.new()
 const LanJoin = preload("lan_join.gd")
 const LinkProbe = preload("link_probe.gd")
 const RouteObservation = preload("route_observation.gd")
@@ -168,6 +172,8 @@ func poll(now: int = -1) -> void:
 	var realtime := now < 0
 	if realtime:
 		now = OS.get_ticks_msec()
+	if lan == null:
+		invitations.poll(self, now)
 	if lan != null:
 		if _lan_join.active:
 			var found := _discovery.poll(_room_key, now)
@@ -362,6 +368,9 @@ func initialize(steam_binding: Object, compatibility_manifest: Dictionary) -> bo
 			emit_signal("session_error", I18n.message("NETP_ERR_STEAM_API", [signal_name]))
 			_disconnect_steam_signals()
 			return false
+	for signal_name in OPTIONAL_INVITE_SIGNALS:
+		if steam.has_signal(signal_name) and not steam.is_connected(signal_name, self, "on_" + signal_name):
+			steam.connect(signal_name, self, "on_" + signal_name)
 	block_list.select_account(local_player_id())
 	initialized = true
 	return true
@@ -403,14 +412,15 @@ func join_lan(address: String, secret: String) -> bool:
 	return true
 
 
-func _idle_session() -> bool:
-	return initialized and lobby_id == 0 and not creating and not cancelling and checking_lobby_id == 0 and invited_by == 0 and pending_lobby_id == 0 and not _discovery.searching and not _lan_join.active and (lan == null or lan.socket == null)
+func _idle_session(ignore_invitation := false) -> bool:
+	return initialized and lobby_id == 0 and not creating and not cancelling and checking_lobby_id == 0 and invited_by == 0 and pending_lobby_id == 0 and not _discovery.searching and not _lan_join.active and (lan == null or lan.socket == null) and (ignore_invitation or (invitations.pending.empty() and invitations.queued.empty()))
 
 
 func update_manifest(manifest: Dictionary) -> bool:
-	if not _idle_session():
+	if not _idle_session(true):
 		return false
 	local_manifest = manifest.duplicate(true)
+	invitations.ready = true
 	return true
 
 
@@ -418,6 +428,8 @@ func room_status(only_peer_id: int = -1) -> Dictionary:
 	var status := {"phase": "idle", "owner": false, "local_id": local_player_id(), "members": []}
 	if cancelling:
 		status.phase = "cancelling"
+	elif not invitations.pending.empty() or not invitations.queued.empty():
+		status.phase = "checking"
 	elif creating:
 		status.phase = "creating"
 	elif pending_lobby_id > 0:
@@ -530,6 +542,7 @@ func rotate_invitation() -> bool:
 	elif not steam.setLobbyData(lobby_id, RoomKey.METADATA, RoomKey.stamp(replacement, lobby_id)):
 		return false
 	_room_key = replacement
+	invitations.clear()
 	_close_links()
 	return true
 
@@ -571,6 +584,8 @@ func join_invitation_code(value: String) -> String:
 		return "NETP_ERR_MODE_STEAM"
 	if not _idle_session() or invitation.owner == local_player_id():
 		return "NETP_ERR_JOIN"
+	if invitation.get("ticket", false):
+		return "" if invitations.start(self, invitation) else "NETP_ERR_JOIN"
 	_room_key = invitation.secret
 	invited_by = invitation.owner
 	checking_lobby_id = invitation.room
@@ -604,6 +619,57 @@ func open_friend_invites() -> bool:
 		return false
 	steam.activateGameOverlayInviteDialog(lobby_id)
 	return true
+
+
+func create_invitation(seconds: int, uses: int) -> String:
+	return invitations.create(self, seconds, uses)
+
+
+func report_invitation_error(reason: String) -> void:
+	emit_signal("session_error", reason)
+
+
+func invite_friends(peers: Array) -> int:
+	if lan != null or not is_room_owner() or peers.empty() or peers.size() > 7 or not steam.has_method("inviteUserToGame") or not steam.has_method("getFriendRelationship"):
+		return 0
+	var sent := 0
+	var seen := {}
+	for peer in peers:
+		if not peer is int or peer <= 0 or seen.has(peer) or peer == local_player_id() or _blocked(peer) or _is_lobby_member(peer) or steam.getFriendRelationship(peer) != 3:
+			continue
+		seen[peer] = true
+		var previous: String = invitations.grants.get(peer, "")
+		var code := invitations.create(self, 900, 1, peer)
+		if code.empty():
+			continue
+		if steam.inviteUserToGame(peer, code):
+			sent += 1
+		else:
+			invitations.tickets.erase(invitations.grants.get(peer, ""))
+			invitations.grants.erase(peer)
+			if invitations.tickets.has(previous):
+				invitations.grants[peer] = previous
+	return sent
+
+
+func on_join_game_requested(_peer_id: int, connect_string: String) -> void:
+	queue_steam_invitation(connect_string)
+
+
+func queue_steam_invitation(value: String) -> bool:
+	var invitation := InvitationCode.decode(value)
+	if lan != null or not _idle_session() or not invitations.pending.empty() or invitation.empty() or invitation.transport != InvitationCode.STEAM:
+		return false
+	invitations.queued = value
+	emit_signal("steam_invitation_received")
+	return true
+
+
+func on_lobby_join_requested(room: int, owner: int) -> void:
+	if lan != null or not _idle_session() or room <= 0 or owner <= 0 or owner == local_player_id():
+		return
+	if invitations.start(self, {"room": room, "owner": owner, "secret": ""}):
+		emit_signal("steam_invitation_received")
 
 
 func block_player(peer_id: int, nickname: String) -> bool:
@@ -1215,6 +1281,7 @@ func _resume_lan_lobby(now: int, loopback := false) -> void:
 
 
 func leave_room() -> void:
+	invitations.clear()
 	_lan_join.close()
 	native_launch = {}
 	_expected_lan_owner = 0
@@ -1543,7 +1610,7 @@ func _is_lobby_member(peer_id: int) -> bool:
 func _disconnect_steam_signals() -> void:
 	if steam == null:
 		return
-	for signal_name in STEAM_SIGNALS:
+	for signal_name in STEAM_SIGNALS + OPTIONAL_INVITE_SIGNALS:
 		var handler = "on_%s" % signal_name
 		if steam.has_signal(signal_name) and steam.is_connected(signal_name, self, handler):
 			steam.disconnect(signal_name, self, handler)
@@ -1750,7 +1817,7 @@ func on_lobby_data_update(success: int, room: int, member: int) -> void:
 
 
 func on_p2p_session_request(peer_id: int) -> void:
-	if _is_lobby_member(peer_id) and not _blocked(peer_id):
+	if not _blocked(peer_id) and (_is_lobby_member(peer_id) or (is_room_owner() and not invitations.tickets.empty()) or peer_id == int(invitations.pending.get("owner", 0))):
 		steam.acceptP2PSessionWithUser(peer_id)
 
 

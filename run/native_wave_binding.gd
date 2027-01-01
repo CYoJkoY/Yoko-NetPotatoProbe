@@ -19,6 +19,19 @@ var _deadline := 0
 var _retry := 0
 
 
+func _input(event: InputEvent) -> void:
+	var arena := get_parent()
+	if not is_instance_valid(arena) or arena != get_tree().current_scene or not ProgressData.netp_run_active():
+		return
+	var menu = arena._pause_menu
+	if menu.codex_is_opened:
+		return
+	if not (Utils.is_maybe_action(event, "ui_cancel") or Utils.is_maybe_action(event, "ui_pause")):
+		return
+	menu.netp_handle_menu_input(event)
+	get_tree().set_input_as_handled()
+
+
 func prepare(arena: Node, session: Node, checkpoint: String) -> bool:
 	if not ProgressData.has_method("netp_progress_isolated") or not ProgressData.netp_progress_isolated():
 		return false
@@ -53,6 +66,7 @@ func _ready() -> void:
 	if arena != get_tree().current_scene or not _supported_wave() or not is_instance_valid(_session) or _session.checkpoints != _exchange or not _session.can_use_run_checkpoints():
 		arena.queue_free()
 		return
+	arena.get_node("UI/PauseMenu").set_process_input(false)
 	var spawner := arena.get_node("EntitySpawner")
 	var authority: bool = Adapter.enemy_authority(_session) == _session.local_player_id()
 	if not Adapter.open_enemy_stream(_session, _checkpoint, OS.get_ticks_msec(), spawner if authority else null):
@@ -198,6 +212,7 @@ func netp_finish_wave(epoch: String) -> void:
 	_exchange.prepared_wave = ""
 	set_process(true)
 	arena._pause_menu.enabled = false
+	arena._pause_menu.set_process_input(false)
 	arena.get_node("WaveManager").set_physics_process(false)
 	arena.get_node("EntitySpawner").set_physics_process(false)
 	yield(get_tree(), "idle_frame")

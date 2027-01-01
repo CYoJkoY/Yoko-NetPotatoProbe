@@ -576,8 +576,8 @@ func netp_test_lobby_panel() -> void:
 	assert(steam.created_type == 0 and steam.created_limit == 8)
 	session.on_lobby_created(1, 700)
 	panel.refresh()
-	assert(layout.get_node("Actions/Invite").visible)
-	assert(layout.get_node("OwnerKey/CopyInvitation").visible)
+	assert(not layout.has_node("Actions/Invite"))
+	assert(not layout.get_node("OwnerKey").visible)
 	steam.members = [steam.local_id]
 	panel.on_copy_invitation_pressed()
 	panel.on_rotate_invitation_pressed()
@@ -615,7 +615,7 @@ func netp_test_lobby_panel() -> void:
 	session.on_lobby_created(1, 700)
 	assert(not layout.has_node("OwnerKey/Reveal"))
 	assert(not layout.has_node("OwnerKey/Value"))
-	panel.on_invite_pressed()
+	assert(session.open_friend_invites())
 	assert(steam.invite_window == 700)
 	steam.overlay_enabled = false
 	assert(not session.open_friend_invites())
@@ -623,7 +623,7 @@ func netp_test_lobby_panel() -> void:
 	steam.connection = {"connection_active": 1, "using_relay": 1}
 	netp_offer(session, peer_id)
 	var seats := layout.get_node("Members")
-	assert(seats.get_child_count() == 8 and seats.get_child(7).peer_id == 0)
+	assert(seats.get_child_count() == 9 and seats.get_child(7).peer_id == 0 and not seats.get_child(7).visible)
 	assert(seats.get_child(0).nickname.text == "Local player" and not seats.get_child(0).controls.visible)
 	assert(preload("../translations/catalog.gd").text("NETP_VERIFYING") in seats.get_child(1).role.text)
 	session._handle_payload(peer_id, netp_decision(session, peer_id))

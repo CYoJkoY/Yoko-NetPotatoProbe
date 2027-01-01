@@ -25,6 +25,7 @@ var _next_bind := 0
 var _last_bound_owner := 0
 var _last_bound_room := 0
 var _dirty_bindings := {}
+var _invitation_ui_pending := false
 
 
 # ══════════════════════════════════════════ Extensions ══════════════════════════════════════════ #
@@ -178,6 +179,8 @@ func _forward_state(channel: String, data: Dictionary) -> void:
 
 
 func _process(_delta: float) -> void:
+	if _invitation_ui_pending:
+		_present_steam_invitation()
 	if _manifest_scan != null and _manifest_scan.advance():
 		_finish_manifest_scan()
 	if _manifest_scan != null or _bindings.empty():
@@ -274,6 +277,10 @@ func netp_open_lobby(scene: Node) -> PopupPanel:
 	var panel := LobbyPanel.instance() as PopupPanel
 	scene.add_child(panel)
 	panel.bind_session(_lobby_session, _manifest_scan, _lan_session, self, _manifest_error)
+	var button := scene.find_node("NetPotatoOnlineButton", true, false)
+	if button != null and button.has_method("netp_restore_focus"):
+		panel.connect("popup_hide", button, "netp_restore_focus", [], CONNECT_DEFERRED)
+		panel.connect("tree_exited", button, "netp_restore_focus", [], CONNECT_DEFERRED)
 	panel.open_fullscreen()
 	return panel
 
@@ -303,7 +310,9 @@ func netp_probe_report_steam_api(mods = null) -> void:
 	ModLoaderLog.info(SteamApiInventory.describe_steam_api(steam), LOG_NAME)
 	_lobby_session = PrivateLobbySession.new()
 	_lobby_session.name = "PrivateLobbySession"
+	_lobby_session.invitations.ready = false
 	add_child(_lobby_session)
+	_lobby_session.connect("steam_invitation_received", self, "netp_on_steam_invitation")
 	_lobby_session.connect("session_error", self, "netp_on_session_error")
 	_lobby_session.connect("mod_state_received", self, "_forward_state")
 	if not _lobby_session.initialize_for_game(steam, get_node("/root/Platform").get_user_id(), manifest):
@@ -313,9 +322,27 @@ func netp_probe_report_steam_api(mods = null) -> void:
 	else:
 		ModLoaderLog.info("Private Steam lobby adapter ready. Select Online Co-op on the main menu.", LOG_NAME)
 	emit_signal("netp_session_changed", true)
+	for argument in OS.get_cmdline_args():
+		if argument.begins_with(PrivateLobbySession.InvitationCode.PREFIX):
+			_lobby_session.queue_steam_invitation(argument)
+			break
 
 
 # ══════════════════════════════════════════ Signals ══════════════════════════════════════════ #
+
+func netp_on_steam_invitation() -> void:
+	_invitation_ui_pending = true
+	_present_steam_invitation()
+
+
+func _present_steam_invitation() -> void:
+	var scene := get_tree().current_scene
+	if scene == null or not (scene is TitleScreen or scene.filename == get_node("/root/MenuData").title_screen_scene):
+		return
+	if not is_instance_valid(_lobby_session) or not _lobby_session.initialized:
+		return
+	_invitation_ui_pending = false
+	netp_open_lobby(scene)
 
 func netp_on_session_error(message: String) -> void:
 	ModLoaderLog.warning(message, LOG_NAME)

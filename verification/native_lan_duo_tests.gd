@@ -16,6 +16,8 @@ func run_tests() -> void:
 			_shared_folder = argument.substr(FOLDER_ARG.length())
 	assert(not _shared_folder.empty())
 	folder = _shared_folder.plus_file("host" if host_side else "guest")
+	if not _register_temporary(folder, "directory"):
+		return
 	assert(Directory.new().make_dir_recursive(folder) == OK)
 	create_timer(180.0).connect("timeout", self, "quit", [1])
 	get_root().get_node("CursorManager").set_process(false)
@@ -39,6 +41,8 @@ func run_tests() -> void:
 		assert(session.create_private_room())
 		var invitation: String = session.invitation_code()
 		assert(not invitation.empty() and not session.InvitationCode.decode(invitation).addresses.empty())
+		if not _register_temporary(invitation_path):
+			return
 		var output := File.new()
 		assert(output.open(invitation_path, File.WRITE) == OK)
 		output.store_string(invitation)
@@ -77,8 +81,8 @@ func run_tests() -> void:
 		roster.append(str(member))
 	assert(store.configure(identity, str(session.local_player_id()), roster, session.local_manifest, folder))
 	for slot in range(2):
-		_register_temporary(store._path(slot))
-		_register_temporary(store._path(slot) + ".pending")
+		if not _register_temporary(store._path(slot)) or not _register_temporary(store._path(slot) + ".pending"):
+			return
 	var selection: Control = setup._selection
 	print("NetPotatoProbe: LAN setup original character scene, host=", host_side)
 	assert(selection.filename == get_root().get_node("MenuData").character_selection_scene)
@@ -118,8 +122,16 @@ func run_tests() -> void:
 		assert(selected)
 		assert(session.moderate_native("difficulty", "difficulty", "decide"))
 	var peer_id := GUEST if host_side else HOST
+	var launch_deadline := OS.get_ticks_msec() + 45000
 	while current_scene == previous:
 		exchange_packets(session, peer_id)
+		if OS.get_ticks_msec() >= launch_deadline:
+			printerr("NetPotatoProbe: native launch timeout host=", host_side, " launch=", session.native_launch, " checkpoints=", session.checkpoints != null, " setup=", progress.netp_setup_controller() != null, " paused=", paused)
+			var resume := previous.get_node_or_null("NetPotatoResume")
+			if resume != null:
+				printerr("NetPotatoProbe: resume checkpoint=", resume._checkpoint, " committed=", resume._committed, " checkpoint peers=", session.checkpoints.peers)
+			quit(1)
+			return
 		yield(self, "idle_frame")
 	assert(current_scene.filename == "res://main.tscn" and run.wave_in_progress and progress.netp_run_active())
 	if not host_side:
@@ -144,6 +156,7 @@ func run_tests() -> void:
 	assert(remote_view._sprites[peer_id].get_node("Character").text == tr(session.checkpoints.player_stream.character_names[peer_id]))
 	print("NetPotatoProbe: remote pose and outfit received")
 	var pause_menu = get_current_scene()._pause_menu
+	assert(not pause_menu.is_processing_input())
 	var local_player: Node2D = current_scene._players[0]
 	var physics_before: bool = local_player.is_physics_processing()
 	var movement_before: bool = local_player._can_move
@@ -190,7 +203,10 @@ func run_tests() -> void:
 		var passed = yield(test_wave_shop(session, peer_id, current_scene, previous, run, progress), "completed")
 		assert(passed == true)
 	var ready := File.new()
-	assert(ready.open(_shared_folder.plus_file("host-ready" if host_side else "guest-ready"), File.WRITE) == OK)
+	var ready_path := _shared_folder.plus_file("host-ready" if host_side else "guest-ready")
+	if not _register_temporary(ready_path):
+		return
+	assert(ready.open(ready_path, File.WRITE) == OK)
 	ready.store_string("ready")
 	ready.close()
 	while not File.new().file_exists(_shared_folder.plus_file("guest-ready" if host_side else "host-ready")):
@@ -228,9 +244,15 @@ func exchange_packets(session: Node, _peer_id: int) -> void:
 		print("NetPotatoProbe: LAN shop progress host=", host_side, " vote=", not barrier.vote.empty(), " saved=", not barrier.saved.empty(), " confirmed=", barrier.confirmed, " next=", not barrier.wave_id.empty(), " receipts=", barrier._receipts.size(), " peers=", session.checkpoints.peers)
 
 
-func _register_temporary(path: String) -> void:
+func _register_temporary(path: String, kind := "file") -> bool:
 	var helper := OS.get_environment("NETPOTATO_TEST_TEMP_HELPER")
 	var owner := OS.get_environment("NETPOTATO_TEST_TEMP_OWNER")
-	assert(not helper.empty() and not owner.empty() and path.begins_with(".tmp_"))
+	var relative := path.trim_prefix("res://mods-unpacked/Yoko-NetPotatoProbe/")
+	assert(not helper.empty() and not owner.empty() and relative.begins_with(".tmp_"))
 	var output := []
-	assert(OS.execute("node", [helper, "add", owner, path, "file"], true, output) == 0)
+	var script := "process.chdir(process.argv.splice(2,1)[0]); await import((await import('node:url')).pathToFileURL(process.argv[1]));"
+	var result := OS.execute("node", ["--input-type=module", "-e", script, helper, ProjectSettings.globalize_path("res://mods-unpacked/Yoko-NetPotatoProbe"), "add", owner, relative, kind], true, output, true)
+	if result != 0:
+		printerr("NetPotatoProbe: temporary path registration failed: ", path, " ", output)
+		quit(1)
+	return result == 0

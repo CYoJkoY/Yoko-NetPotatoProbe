@@ -6,6 +6,10 @@ var _netp_movement := []
 
 
 func _input(event: InputEvent) -> void:
+	netp_handle_menu_input(event)
+
+
+func netp_handle_menu_input(event: InputEvent) -> void:
 	if not _netp_online() or _netp_input_frame == Engine.get_idle_frames():
 		return
 	if _netp_open and (Utils.is_player_cancel_released(event, 0) or Utils.is_player_pause_released(event, 0)):
