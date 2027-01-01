@@ -24,6 +24,10 @@ var impaired_drops := 0
 var delayed_motion := []
 var motion_number := 0
 var long_reward_wait := false
+var delayed_finish_test := false
+var finish_delay_until := 0
+var finish_drops := 0
+var finish_ack_count := 0
 
 
 func run_tests() -> void:
@@ -33,6 +37,7 @@ func run_tests() -> void:
 	impaired = arguments.has("--netpotato-impaired-path")
 	shop_test = arguments.has("--netpotato-shop-test")
 	long_reward_wait = arguments.has("--netpotato-long-rewards")
+	delayed_finish_test = arguments.has("--netpotato-delayed-finish")
 	var resuming := arguments.has("--netpotato-resume-test")
 	var reduced := arguments.has("--netpotato-reduced-test")
 	assert(not reduced or (shop_test and not resuming))
@@ -71,7 +76,7 @@ func run_tests() -> void:
 	var session := make_session(local, peer_id)
 	session.connect("session_error", self, "netp_duo_failed")
 	var adapter: Script = load("res://mods-unpacked/Yoko-NetPotatoProbe/run/solo_run_adapter.gd")
-	if long_reward_wait:
+	if long_reward_wait or delayed_finish_test:
 		var temporary_store = load("res://mods-unpacked/Yoko-NetPotatoProbe/run/checkpoint_store.gd").new()
 		if not temporary_store.configure("native-dev-v1:1".sha256_text(), str(local), [str(HOST), str(GUEST)], session.local_manifest, folder):
 			quit(1)
@@ -577,12 +582,20 @@ func test_wave_shop(session: Node, peer_id: int, arena: Node, previous: Node, ru
 	var saved: Dictionary = session.checkpoints.store.load_local(saved_events.back())
 	assert(saved.reroll_count[0] == (0 if host_side else 1) and saved.players_data[0].gold == gold)
 	assert(session.checkpoints.store.load_local(wave_events.back()).current_wave == wave + 1)
+	if delayed_finish_test and wave == 1:
+		while (host_side and not session._finish_delivery.pending.empty()) or (not host_side and finish_ack_count < 2):
+			exchange_packets(session, peer_id)
+			yield(self, "idle_frame")
+		assert((host_side and finish_drops >= 2) or (not host_side and finish_ack_count >= 2))
+		print("NetPotatoProbe: PASS native result delayed over three seconds and lost acknowledgement recovered without duplicate settlement")
 	print("NetPotatoProbe: PASS individual shop, loaded Main wave=", wave + 1, ", local saved gold=", gold, ", shared wave=", wave_events.back())
 	return true
 
 
 func exchange_packets(session: Node, peer_id: int) -> void:
 	var now := OS.get_ticks_msec()
+	if not session._finish_delivery.pending.empty():
+		session._finish_delivery.poll(session, now)
 	for index in range(delayed_motion.size() - 1, -1, -1):
 		if delayed_motion[index].due <= now:
 			assert(channel.put_packet(delayed_motion[index].data) == OK)
@@ -591,6 +604,16 @@ func exchange_packets(session: Node, peer_id: int) -> void:
 		assert(packet.peer_id == peer_id)
 		var raw: PoolByteArray = session.BattleBackend.unpack(packet.data)
 		var outgoing: String = session._packet_text(session.local_player_id(), raw)
+		if delayed_finish_test and host_side and EnemyStream.FINISH_PACKET in outgoing:
+			if finish_delay_until == 0:
+				finish_delay_until = now + 3300
+			if now < finish_delay_until:
+				finish_drops += 1
+				continue
+		if delayed_finish_test and not host_side and session.FinishDelivery.PACKET in outgoing:
+			finish_ack_count += 1
+			if finish_ack_count == 1:
+				continue
 		var prefix_size: int = (str(session.lobby_id) + ":").to_utf8().size()
 		if raw.size() > prefix_size and raw[prefix_size] == session.NativeMotionCodec.MARKER:
 			binary_packets += 1

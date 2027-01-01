@@ -1,9 +1,17 @@
 # NetPotatoProbe
 
+## Changes in v0.4.67
+
+- Native wave results now remain in an in-memory per-recipient outbox until the recipient confirms acceptance. A failed initial send no longer aborts an otherwise valid local settlement. Retries reuse the frozen room-framed bytes, back off from 250 ms to at most one attempt every two seconds, and stop on acknowledgement, departure, blocking or room exit. The queue survives combat-scene cleanup, not a process crash; restart recovery still uses checkpoints.
+- Accepted results are remembered independently of the combat scene. An exact retry receives another acknowledgement without applying damage, rewards, statistics or scene transitions twice. Unknown results still require the current authority, checkpoint, epoch, event ordering and a live combat stream; accepted-result receipts are bounded to eight entries.
+- The two-second motion-packet freshness limit no longer rejects a reliable end-of-wave result arriving within the existing ten-second combat-stream silence allowance. This does not extend that allowance or permit old motion frames to revive an expired stream.
+- A new two-process `shop-finish` regression discards results for over three seconds and loses the first acknowledgement, then verifies original `Main` combat, separate shops and matching wave-2/wave-3 checkpoints. These are local transport-fault simulations, not physical Steam/LAN/NAT reliability measurements.
+- Automatic battle-ghost/shop re-entry and native LAN transport migration remain unfinished acceptance work under Issue #93. This release does not claim seamless host migration or automatic restoration of returning players.
+
 ## Changes in v0.4.66
 
 - A live local combat authority no longer disconnects itself because its frame-processing deadline elapsed. Its stream lifetime follows the actual scene; a freed or retiring spawner still invalidates it.
-- Remote combat streams allow up to ten seconds without an accepted frame, instead of terminating after two seconds. The separate two-second packet-age limit remains unchanged: delayed, malformed and duplicate packets cannot keep a stream alive. This bounded tolerance is not seamless recovery after an arbitrarily long outage.
+- Remote combat streams allow up to ten seconds without an accepted frame, instead of terminating after two seconds. The separate two-second motion-packet age limit remains unchanged: delayed, malformed and duplicate motion packets cannot keep a stream alive. This bounded tolerance is not seamless recovery after an arbitrarily long outage. Reliable end-of-wave results have separate handling starting in v0.4.67.
 - Two independent game processes now verify checkpoint rollback with two survivors after the former authority disappears, reloading real `Main` scenes and retaining separate inventories. The same fixture discards traffic for 2.6 seconds and verifies that player synchronization resumes.
 - A real reward-selection regression holds the client's native upgrade choice for 33 seconds while the other player waits, then completes shopping and continues through wave 3. This does not establish automatic ghost/shop re-entry or physical-network reliability; the remaining limits under v0.4.65 still apply.
 - The independent ENet LAN regression also passes original waves 1–3, separate shops, invitation address fallback and personal-save restoration. It runs on one machine, not on a physical LAN; native LAN transport migration is still unverified.

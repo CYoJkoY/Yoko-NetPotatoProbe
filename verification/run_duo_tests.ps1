@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 param(
     [Parameter(Mandatory = $true)][string]$RuntimeRunner,
-    [ValidateSet('native', 'native-impaired', 'native-managed', 'native-lan', 'native-handover', 'shop', 'shop-wait', 'lan', 'lan-managed')][string]$Mode = 'native',
+    [ValidateSet('native', 'native-impaired', 'native-managed', 'native-lan', 'native-handover', 'shop', 'shop-wait', 'shop-finish', 'lan', 'lan-managed')][string]$Mode = 'native',
     [string]$CheckpointPrefix
 )
 
@@ -33,6 +33,7 @@ function Start-DuoClient([string]$Role) {
     }
     if ($Mode.StartsWith('shop')) { $arguments += @('--netpotato-shop-test', "--netpotato-test-dir=$CheckpointPrefix-$Role-checkpoints") }
     if ($Mode -eq 'shop-wait') { $arguments += '--netpotato-long-rewards' }
+    if ($Mode -eq 'shop-finish') { $arguments += '--netpotato-delayed-finish' }
     if ($Mode -eq 'native-impaired') { $arguments += '--netpotato-impaired-path' }
     if ($Mode.EndsWith('managed') -and $Role -eq 'host') {
         $arguments += @('--netpotato-managed-battle', "--netpotato-worker-sha256=$env:NETPOTATO_TEST_WORKER_DIGEST")
@@ -45,7 +46,7 @@ function Start-DuoClient([string]$Role) {
 
 try {
     if (-not (Test-Path -LiteralPath (Join-Path $projectRoot 'project.godot'))) { throw 'Place this checkout under the Brotato project mods-unpacked directory.' }
-    if ($Mode -eq 'shop-wait' -and (-not $env:NETPOTATO_TEST_TEMP_HELPER -or -not $env:NETPOTATO_TEST_TEMP_OWNER)) { throw 'Reward wait mode requires the temporary manifest helper and owning session.' }
+    if ($Mode -in @('shop-wait', 'shop-finish') -and (-not $env:NETPOTATO_TEST_TEMP_HELPER -or -not $env:NETPOTATO_TEST_TEMP_OWNER)) { throw 'Reward wait and finish delivery modes require the temporary manifest helper and owning session.' }
     if ($Mode -eq 'native-lan') {
         if (-not $env:NETPOTATO_TEST_TEMP_HELPER -or -not $env:NETPOTATO_TEST_TEMP_OWNER) { throw 'Native LAN mode requires the temporary manifest helper and owning session.' }
         if ($CheckpointPrefix -notmatch '^\.tmp_[A-Za-z0-9_-]+$' -or (Test-Path -LiteralPath (Join-Path $projectRoot $CheckpointPrefix))) { throw 'Native LAN mode requires a new registered .tmp_ directory prefix under the game project.' }
@@ -77,6 +78,7 @@ try {
         $marker = if ($Mode -eq 'native-handover') { 'PASS independent survivors recovered original Main after authority loss' } elseif ($Mode -eq 'native-lan') { 'PASS real ENet LAN original Main waves 1-3' } elseif ($Mode.StartsWith('lan')) { "independent LAN $($run.Role) running tick=" } elseif ($Mode.StartsWith('shop')) { "PASS loopback shop $($run.Role)" } else { "PASS loopback $($run.Role)" }
         if (-not $text.Contains($marker)) { throw "$Mode $($run.Role) missing completion marker." }
         if ($Mode -eq 'shop-wait' -and -not $text.Contains('PASS real reward selection exceeded 30 seconds without abort')) { throw "Missing prolonged reward regression for $($run.Role)." }
+        if ($Mode -eq 'shop-finish' -and -not $text.Contains('PASS native result delayed over three seconds and lost acknowledgement recovered without duplicate settlement')) { throw "Missing delayed result regression for $($run.Role)." }
         if ($Mode.StartsWith('lan')) {
             $cleanup = if ($run.Role -eq 'host') { 'host membership cleanup and port reuse passed' } else { 'guest exit passed' }
             if (-not $text.Contains($cleanup)) { throw "$Mode $($run.Role) did not clean up." }

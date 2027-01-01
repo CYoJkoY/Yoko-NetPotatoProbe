@@ -252,11 +252,8 @@ func netp_finish_authority() -> void:
 	rules.outcome = RunRules.defeat_result(RunData.current_wave, RunData.nb_of_waves) if _team_dead() else RunRules.completed_result(RunData.current_wave, RunData.nb_of_waves, RunData.is_endless_run, RunData.all_last_wave_bosses_killed)
 	rules.revision += 1
 	message["run_summary"] = rules.snapshot()
-	for peer_id in _exchange.peers:
-		if not _session.send_payload(peer_id, JSON.print(message)):
-			_abort("NETP_ERR_LAUNCH_SEND")
-			return
-	_stream.receive_finish(_session.local_player_id(), message, now)
+	if not _session.finish_native_wave(message, now):
+		_abort("NETP_ERR_SETTLEMENT")
 
 
 func netp_finish_wave(epoch: String) -> void:

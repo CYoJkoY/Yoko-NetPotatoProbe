@@ -314,7 +314,7 @@ func receive_finish(peer_id: int, message: Dictionary, now: int, path_probe: Ref
 		return false
 	if path_probe == null:
 		path_probe = timeline.probe
-	if (not timeline.frames.empty() and message.host_ms < timeline.frames.back().stamp) or (path_probe != null and path_probe.packet_age(int(message.host_ms), now) >= TIMEOUT_MS):
+	if not timeline.frames.empty() and message.host_ms < timeline.frames.back().stamp:
 		return false
 	var contact := _contact_for_local(message.get("contacts"), int(message.host_ms), now, path_probe)
 	if contact.empty():
