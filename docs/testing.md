@@ -1,5 +1,11 @@
 # Testing and cross-device readiness
 
+## v0.4.72 — Native invitation number controls (Issue #108)
+
+- `ui/invitation_number.gd` composes native-theme buttons and a centered 22-point LineEdit because the default SpinBox has no matching horizontal minus/value/plus presentation. It references the original `resources/themes/base_theme.tres` and font resource without changing either; no translated strings, timers, worker requests or process callbacks were added.
+- `lobby_ui_tests.gd` clicks both buttons, tests minimum/maximum disabled states, Up/Down keyboard input, empty/invalid/negative/oversized values and creation of a ticket from pending text. The resulting ticket must preserve the selected duration and recipient limit. Both invitation pages are checked in thirteen locales at 800×600, 1024×720, 1280×900 and 1920×1080, including containment of every number-control child. The entire UI fixture passes; screenshot capture remains available through `NETPOTATO_INVITATION_CAPTURE`.
+- Targeted script checks report no errors; the UI fixture's pre-existing nested FakeSteam base produces one static-index warning. The runtime retains existing Mod Loader `duplicate` diagnostics and engine exit-resource warnings. The unrelated detached-seat assertion documented under v0.4.71 is not changed by this UI-only release. No new real-device Steam/LAN/NAT validation is claimed.
+
 ## v0.4.71 — Native invitation dialogs (Issue #106)
 
 - Both invitation pages share Brotato's native theme and panel style, 26-point heading, 22-point controls and 17-point wrapped instructions immediately below the heading. The friend list uses native button backgrounds and selection styles, constrained names and full-name tooltips.
