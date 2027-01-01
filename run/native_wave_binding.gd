@@ -20,7 +20,7 @@ var _retry := 0
 
 
 func prepare(arena: Node, session: Node, checkpoint: String) -> bool:
-	if not OS.has_feature("editor") or not DebugService.disable_saving:
+	if not ProgressData.has_method("netp_progress_isolated") or not ProgressData.netp_progress_isolated():
 		return false
 	if get_parent() != null or not arena is Main or arena.filename != "res://main.tscn" or arena.get_parent() != null:
 		return false
@@ -42,7 +42,8 @@ func prepare(arena: Node, session: Node, checkpoint: String) -> bool:
 
 
 func _supported_wave() -> bool:
-	return RunData.current_zone == 0 and RunData.current_difficulty == 0 and RunData.current_wave <= RunData.nb_of_waves
+	var zone = ZoneService.get_zone_data(RunData.current_zone)
+	return zone != null and not RunData.is_endless_run and RunData.current_wave >= 1 and RunData.current_wave <= min(RunData.nb_of_waves, zone.waves_data.size())
 
 
 func _ready() -> void:
@@ -112,7 +113,7 @@ func _valid_boundary() -> bool:
 
 
 func _valid_arena() -> bool:
-	return is_instance_valid(_session) and _session.checkpoints == _exchange and get_tree().current_scene == get_parent() and not get_parent().is_queued_for_deletion() and DebugService.disable_saving
+	return is_instance_valid(_session) and _session.checkpoints == _exchange and get_tree().current_scene == get_parent() and not get_parent().is_queued_for_deletion() and ProgressData.netp_progress_isolated()
 
 
 func _valid_combat() -> bool:
@@ -189,7 +190,7 @@ func netp_finish_authority() -> void:
 
 func netp_finish_wave(epoch: String) -> void:
 	var arena := get_parent()
-	if not active() or not _ending_epoch.empty() or not is_instance_valid(_session) or _session.checkpoints != _exchange or not DebugService.disable_saving or arena != get_tree().current_scene or arena.is_queued_for_deletion():
+	if not active() or not _ending_epoch.empty() or not is_instance_valid(_session) or _session.checkpoints != _exchange or not ProgressData.netp_progress_isolated() or arena != get_tree().current_scene or arena.is_queued_for_deletion():
 		return
 	_ending_epoch = epoch
 	_stream.disconnect("closed", arena, "queue_free")

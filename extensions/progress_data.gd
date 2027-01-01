@@ -6,6 +6,7 @@ var _netp_saved_progress: Dictionary = {}
 var _netp_saved_run: Dictionary = {}
 var _netp_previous: WeakRef
 var _netp_cancelling := false
+var _netp_setup: WeakRef
 
 const NETP_PROGRESS_FIELDS := [
 	"data",
@@ -31,7 +32,7 @@ const NETP_PROGRESS_FIELDS := [
 
 
 func netp_begin_isolation(previous: Node) -> bool:
-	if not OS.has_feature("editor") or not DebugService.disable_saving or netp_progress_isolated() or netp_run_active():
+	if netp_progress_isolated() or netp_run_active():
 		return false
 	if not is_instance_valid(previous) or previous != get_tree().current_scene or previous.is_queued_for_deletion():
 		return false
@@ -48,6 +49,22 @@ func netp_begin_isolation(previous: Node) -> bool:
 		if value is Dictionary or value is Array:
 			RunData.set(property.name, netp_copy_containers(value))
 	_netp_previous = weakref(previous)
+	return true
+
+
+func netp_setup_controller():
+	return _netp_setup.get_ref() if _netp_setup != null else null
+
+
+func netp_set_setup(controller: Node) -> void:
+	_netp_setup = weakref(controller) if controller != null else null
+
+
+func netp_setup_scene(path: String) -> bool:
+	var controller = netp_setup_controller()
+	if controller == null:
+		return false
+	controller.change_selection(path)
 	return true
 
 
@@ -118,7 +135,7 @@ func netp_run_active() -> bool:
 
 
 func netp_bind_arena(arena: Node) -> bool:
-	if not OS.has_feature("editor") or not DebugService.disable_saving or netp_run_active():
+	if not netp_progress_isolated() or netp_run_active():
 		return false
 	if not is_instance_valid(arena) or arena != get_tree().current_scene or arena.filename != "res://main.tscn":
 		return false
@@ -153,7 +170,7 @@ func netp_start_wave(session: Node, exchange: Reference, previous: WeakRef, chec
 		return
 	if netp_run_active() or exchange.enemy_stream != null:
 		return
-	if previous.get_ref() != get_tree().current_scene or not OS.has_feature("editor") or not DebugService.disable_saving:
+	if previous.get_ref() != get_tree().current_scene or not netp_progress_isolated():
 		session.fail_wave(exchange, "当前场景已变化，请重新核对共同进度。")
 		return
 	var binding = load("res://mods-unpacked/Yoko-NetPotatoProbe/run/native_wave_binding.gd").new()

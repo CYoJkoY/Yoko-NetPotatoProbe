@@ -1,5 +1,13 @@
 # Testing and cross-device readiness
 
+## Native run start and LAN address fallback (Issue #81)
+
+- `native_lan_duo_tests.gd` runs two independent development clients through real ENet on loopback. Both enter the original character, weapon and difficulty menus, load original Main waves 1–3, retain separate weapons and shop balances, and restore personal progress and saved-run data with saving enabled. Both clients must print `PASS real ENet LAN original Main waves 1-3` and exit successfully.
+- The same test disables the discovery responder and joins through an address-bearing invitation. This demonstrates the address fallback without broadcast on one machine; it does not demonstrate physical-LAN connectivity.
+- `lan_transport_tests.gd` covers eight local seats, admission, compatibility checks, reliable native start/configure/cancel control messages, kick/rejoin and idle succession. Run it separately from the dual-client test because both bind UDP `27462`.
+- Targeted script/scene checks, `invitation_code_tests.gd`, `private_lobby_session_tests.gd` and the loader-enabled `lobby_ui_tests.gd` cover parsing, session behavior and the updated normal start action.
+- Still required: two physical devices, blocked broadcast with permitted direct UDP, multiple NICs, firewall rejection, real Steam gameplay and full final-wave/endless handling. Same-machine success does not establish these capabilities.
+
 ## v0.4.59 — Steam seats and moderation
 
 - `private_lobby_session_tests.gd` uses a fake Steam binding to test friend dialog dispatch, disabled overlay, owner changes, self/guest restrictions, stale seat selection, cached avatars, account separation, persisted removal and re-entry rules. A room kick survives unblocking until the room changes.

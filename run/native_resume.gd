@@ -15,16 +15,20 @@ var _retry := 0
 var _committed := false
 
 
-func open_slot(session: Node, slot: int, create: bool, folder: String, reduced: bool = false) -> String:
-	if slot < 1 or slot > 99 or not OS.has_feature("editor") or not DebugService.disable_saving or not ProgressData.has_method("netp_start_wave"):
+func open_slot(session: Node, slot: int, create: bool, folder: String, reduced: bool = false, selected_run: String = "") -> String:
+	if slot < 1 or slot > 99 or not ProgressData.has_method("netp_start_wave"):
 		return "原版联机实验未启用。"
+	if selected_run.empty() and (not OS.has_feature("editor") or not DebugService.disable_saving):
+		return "请从房间的开始对局按钮选择角色和武器。"
+	if not selected_run.empty() and (not ProgressData.netp_progress_isolated() or session.native_launch.get("id") != selected_run or session.native_launch.get("action") != "configure"):
+		return "房间的对局设置已失效，请重新开始。"
 	var previous := RunData.get_tree().current_scene
 	if previous == null or previous is Main or previous.has_node("NetPotatoResume") or previous.is_queued_for_deletion() or not _safe_boundary():
 		return "当前场景无法开始原版对局。"
-	var identity := ("native-dev-v1:" + str(slot)).sha256_text()
+	var identity := (("native-dev-v1:" + str(slot)) if selected_run.empty() else ("native-run-v1:" + selected_run)).sha256_text()
 	if not session.open_checkpoints(identity, folder):
 		return "请确认所有成员均已通过校验。"
-	if not ProgressData.netp_begin_isolation(previous):
+	if selected_run.empty() and not ProgressData.netp_begin_isolation(previous):
 		return "无法安全隔离原版进度，请先退出正在运行的联机局。"
 	var store: Reference = session.checkpoints.store
 	if reduced:
@@ -36,12 +40,13 @@ func open_slot(session: Node, slot: int, create: bool, folder: String, reduced: 
 		if store.has_local_files():
 			ProgressData.netp_end_isolation()
 			return "此槽已有本地进度，请继续对局或更换槽位。"
-		RunData.reset()
-		RunData.current_wave = 1
-		RunData.current_zone = 0
-		RunData.add_character(load("res://items/characters/well_rounded/well_rounded_data.tres"), 0)
-		RunData.add_weapon(load("res://weapons/ranged/pistol/1/pistol_data.tres"), 0, true)
-		RunData.current_background = ItemService.backgrounds[0]
+		if selected_run.empty():
+			RunData.reset()
+			RunData.current_wave = 1
+			RunData.current_zone = 0
+			RunData.add_character(load("res://items/characters/well_rounded/well_rounded_data.tres"), 0)
+			RunData.add_weapon(load("res://weapons/ranged/pistol/1/pistol_data.tres"), 0, true)
+			RunData.current_background = ItemService.backgrounds[0]
 		if Adapter.save_wave_boundary(session, 1, identity, "").empty():
 			ProgressData.netp_end_isolation()
 			return "无法写入首波进度，请检查本地存档。"
@@ -49,6 +54,8 @@ func open_slot(session: Node, slot: int, create: bool, folder: String, reduced: 
 		ProgressData.netp_end_isolation()
 		return "此槽没有可用进度，请核对成员、版本与槽位。"
 	if begin(session):
+		if not selected_run.empty():
+			_deadline = OS.get_ticks_msec() + 180000
 		return ""
 	session.roster_recovery = null
 	ProgressData.netp_end_isolation()
@@ -71,7 +78,7 @@ func begin(session: Node) -> bool:
 
 
 func _available(session: Node) -> bool:
-	if not OS.has_feature("editor") or not DebugService.disable_saving or not ProgressData.has_method("netp_start_wave"):
+	if not ProgressData.has_method("netp_start_wave") or not ProgressData.netp_progress_isolated():
 		return false
 	if not is_instance_valid(session) or session.is_queued_for_deletion() or not session.can_use_run_checkpoints() or session.shop_barrier != null:
 		return false
@@ -170,6 +177,7 @@ func _poll_branch(now: int) -> void:
 
 
 func _supported(state: Dictionary) -> bool:
-	if state.empty() or not Vanilla.valid_native_state(state) or state.is_endless_run or state.current_zone != 0 or state.current_difficulty != 0:
+	if state.empty() or not Vanilla.valid_native_state(state) or state.is_endless_run:
 		return false
-	return state.current_wave <= state.nb_of_waves and state.current_wave <= ZoneService.get_zone_data(0).waves_data.size()
+	var zone = ZoneService.get_zone_data(state.current_zone)
+	return zone != null and state.current_wave <= state.nb_of_waves and state.current_wave <= zone.waves_data.size()

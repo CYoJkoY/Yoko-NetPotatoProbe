@@ -32,7 +32,7 @@ var _dirty_bindings := {}
 func _init() -> void:
 	if ModLoaderStore.is_initializing and ModLoaderMod.get_mod_data_all().has(LOG_NAME):
 		var extensions := ModLoaderMod.get_unpacked_dir() + LOG_NAME + "/extensions/"
-		for script in ["progress_data.gd", "run_data.gd", "challenge_service.gd", "main_menu.gd"]:
+		for script in ["progress_data.gd", "run_data.gd", "challenge_service.gd", "main_menu.gd", "base_selection.gd", "character_selection.gd", "difficulty_selection.gd"]:
 			ModLoaderMod.install_script_extension(extensions + script)
 
 
