@@ -2,6 +2,7 @@ extends "res://ui/menus/ingame/pause_menu.gd"
 
 var _netp_open := false
 var _netp_input_frame := -1
+var _netp_movement := []
 
 
 func _input(event: InputEvent) -> void:
@@ -41,6 +42,17 @@ func _netp_online() -> bool:
 
 
 func _set_local_input(enabled: bool) -> void:
+	if enabled:
+		for saved in _netp_movement:
+			var player: Node = saved.player.get_ref()
+			if is_instance_valid(player) and not player.is_queued_for_deletion() and not player.dead and not player.cleaning_up:
+				player._can_move = saved.can_move
+		_netp_movement.clear()
+		return
+	if not _netp_movement.empty():
+		return
 	var arena := get_parent().get_parent()
 	for player in arena._players:
-		player.set_physics_process(enabled)
+		_netp_movement.append({"player": weakref(player), "can_move": player._can_move})
+		player._can_move = false
+		player._current_movement = Vector2.ZERO
