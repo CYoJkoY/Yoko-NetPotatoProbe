@@ -23,6 +23,7 @@ var binary_packets := 0
 var impaired_drops := 0
 var delayed_motion := []
 var motion_number := 0
+var long_reward_wait := false
 
 
 func run_tests() -> void:
@@ -31,6 +32,7 @@ func run_tests() -> void:
 	host_side = arguments.has("--netpotato-loopback-host")
 	impaired = arguments.has("--netpotato-impaired-path")
 	shop_test = arguments.has("--netpotato-shop-test")
+	long_reward_wait = arguments.has("--netpotato-long-rewards")
 	var resuming := arguments.has("--netpotato-resume-test")
 	var reduced := arguments.has("--netpotato-reduced-test")
 	assert(not reduced or (shop_test and not resuming))
@@ -69,6 +71,14 @@ func run_tests() -> void:
 	var session := make_session(local, peer_id)
 	session.connect("session_error", self, "netp_duo_failed")
 	var adapter: Script = load("res://mods-unpacked/Yoko-NetPotatoProbe/run/solo_run_adapter.gd")
+	if long_reward_wait:
+		var temporary_store = load("res://mods-unpacked/Yoko-NetPotatoProbe/run/checkpoint_store.gd").new()
+		if not temporary_store.configure("native-dev-v1:1".sha256_text(), str(local), [str(HOST), str(GUEST)], session.local_manifest, folder):
+			quit(1)
+			return
+		for slot in range(2):
+			if not netp_register_temporary(temporary_store._path(slot)) or not netp_register_temporary(temporary_store._path(slot) + ".pending"):
+				return
 	var identity: String
 	if shop_test:
 		session.checkpoints = null
@@ -389,6 +399,23 @@ func simulate_departure(session: Node, adapter: Script) -> String:
 	return first.id
 
 
+func netp_register_temporary(path: String) -> bool:
+	var helper := OS.get_environment("NETPOTATO_TEST_TEMP_HELPER")
+	var owner := OS.get_environment("NETPOTATO_TEST_TEMP_OWNER")
+	var relative := path.trim_prefix("res://")
+	if helper.empty() or owner.empty() or not relative.begins_with(".tmp_"):
+		printerr("NetPotatoProbe: temporary manifest helper, owner and project-relative path are required")
+		quit(1)
+		return false
+	var output := []
+	var script := "process.chdir(process.argv[2]);process.argv=[process.argv[0],process.argv[1],...process.argv.slice(3)];await import('node:url').then(u=>import(u.pathToFileURL(process.argv[1]).href));"
+	var result := OS.execute("node", ["--input-type=module", "-e", script, helper, ProjectSettings.globalize_path("res://"), "add", owner, relative, "file"], true, output, true)
+	if result != 0:
+		printerr("NetPotatoProbe: temporary registration failed ", output)
+		quit(1)
+	return result == 0
+
+
 func resume_interrupted_shop(session: Node, peer_id: int, run: Node, progress: Node) -> bool:
 	while not session.can_sync_shop():
 		exchange_packets(session, peer_id)
@@ -458,13 +485,26 @@ func test_wave_shop(session: Node, peer_id: int, arena: Node, previous: Node, ru
 	var saw_peer := false
 	var stream: Reference = session.checkpoints.enemy_stream
 	var invalid_checked := false
+	var reward_started := 0
+	var waited_for_rewards := false
 	while not session.can_sync_shop():
 		self.exchange_packets(session, peer_id)
 		if not upgraded and is_instance_valid(arena) and arena._upgrades_ui._player_is_choosing[0]:
+			if long_reward_wait and wave == 1 and reward_started == 0:
+				assert(not host_side)
+				reward_started = OS.get_ticks_msec()
 			var choices: Control = arena._upgrades_ui._get_player_container(0)
 			assert(choices._upgrades_container.visible and session.checkpoints.finished_epoch.empty())
-			netp_shop_event(choices._upgrade_ui_1.button, "pressed")
-			upgraded = true
+			if not long_reward_wait or wave != 1 or OS.get_ticks_msec() - reward_started >= 33000:
+				netp_shop_event(choices._upgrade_ui_1.button, "pressed")
+				upgraded = true
+		if long_reward_wait and wave == 1 and host_side and session.checkpoints.enemy_stream == null:
+			if reward_started == 0:
+				reward_started = OS.get_ticks_msec()
+			if OS.get_ticks_msec() - reward_started >= 31000:
+				assert(is_instance_valid(arena) and not arena.is_queued_for_deletion())
+				assert(not session.checkpoints.finished_epoch.empty() and session.shop_barrier == null)
+				waited_for_rewards = true
 		var now := OS.get_ticks_msec()
 		if session.checkpoints.enemy_stream != null:
 			session._poll_enemies(now)
@@ -479,6 +519,9 @@ func test_wave_shop(session: Node, peer_id: int, arena: Node, previous: Node, ru
 				assert(not stream.receive_finish(HOST, message, now))
 				invalid_checked = true
 		yield(self, "idle_frame")
+	if long_reward_wait and wave == 1:
+		assert(waited_for_rewards if host_side else upgraded)
+		print("NetPotatoProbe: PASS real reward selection exceeded 30 seconds without abort host=", host_side)
 	assert(invalid_checked and saw_peer and stream.halfway and not is_instance_valid(arena) and current_scene == previous and not run.wave_in_progress)
 	var shop: Control = session.shop_barrier.view.get_ref()
 	assert(progress.netp_shop_active() and shop.netp_connected() and run.current_wave == wave and run.get_player_count() == 1)

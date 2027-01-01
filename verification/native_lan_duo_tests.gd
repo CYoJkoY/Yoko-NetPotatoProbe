@@ -6,6 +6,7 @@ var _next_trace := 0
 
 
 func run_tests() -> void:
+	get_root().get_node("CursorManager").set_process(false)
 	var arguments := OS.get_cmdline_args()
 	host_side = arguments.has("--netpotato-loopback-host")
 	if not OS.has_feature("editor") or arguments.has("--disable-mods") or host_side == arguments.has("--netpotato-loopback-guest"):
@@ -20,7 +21,6 @@ func run_tests() -> void:
 		return
 	assert(Directory.new().make_dir_recursive(folder) == OK)
 	create_timer(180.0).connect("timeout", self, "quit", [1])
-	get_root().get_node("CursorManager").set_process(false)
 	var debug := get_root().get_node("DebugService")
 	debug.disable_saving = false
 	debug.invulnerable = true
@@ -254,11 +254,14 @@ func _trace_session_error(message: String) -> void:
 func _register_temporary(path: String, kind := "file") -> bool:
 	var helper := OS.get_environment("NETPOTATO_TEST_TEMP_HELPER")
 	var owner := OS.get_environment("NETPOTATO_TEST_TEMP_OWNER")
-	var relative := path.trim_prefix("res://mods-unpacked/Yoko-NetPotatoProbe/")
-	assert(not helper.empty() and not owner.empty() and relative.begins_with(".tmp_"))
+	var relative := path.trim_prefix("res://")
+	if helper.empty() or owner.empty() or not relative.begins_with(".tmp_"):
+		printerr("NetPotatoProbe: temporary manifest helper, owner and project-relative path are required")
+		quit(1)
+		return false
 	var output := []
 	var script := "process.chdir(process.argv.splice(2,1)[0]); await import((await import('node:url')).pathToFileURL(process.argv[1]));"
-	var result := OS.execute("node", ["--input-type=module", "-e", script, helper, ProjectSettings.globalize_path("res://mods-unpacked/Yoko-NetPotatoProbe"), "add", owner, relative, kind], true, output, true)
+	var result := OS.execute("node", ["--input-type=module", "-e", script, helper, ProjectSettings.globalize_path("res://"), "add", owner, relative, kind], true, output, true)
 	if result != 0:
 		printerr("NetPotatoProbe: temporary path registration failed: ", path, " ", output)
 		quit(1)

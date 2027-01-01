@@ -1,5 +1,13 @@
 # NetPotatoProbe
 
+## Changes in v0.4.66
+
+- A live local combat authority no longer disconnects itself because its frame-processing deadline elapsed. Its stream lifetime follows the actual scene; a freed or retiring spawner still invalidates it.
+- Remote combat streams allow up to ten seconds without an accepted frame, instead of terminating after two seconds. The separate two-second packet-age limit remains unchanged: delayed, malformed and duplicate packets cannot keep a stream alive. This bounded tolerance is not seamless recovery after an arbitrarily long outage.
+- Two independent game processes now verify checkpoint rollback with two survivors after the former authority disappears, reloading real `Main` scenes and retaining separate inventories. The same fixture discards traffic for 2.6 seconds and verifies that player synchronization resumes.
+- A real reward-selection regression holds the client's native upgrade choice for 33 seconds while the other player waits, then completes shopping and continues through wave 3. This does not establish automatic ghost/shop re-entry or physical-network reliability; the remaining limits under v0.4.65 still apply.
+- The independent ENet LAN regression also passes original waves 1–3, separate shops, invitation address fallback and personal-save restoration. It runs on one machine, not on a physical LAN; native LAN transport migration is still unverified.
+
 ## Changes in v0.4.65
 
 - The shop after wave 19 holds a normal/endless vote before anyone can ready up. A majority decides after a short host-decision window; a tie keeps the normal run. The host can explicitly choose either outcome or abstain without blocking the other participants' votes. Normal mode finishes after clearing the wave-20 bosses; endless mode can continue beyond that wave.
