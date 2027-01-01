@@ -459,7 +459,7 @@ func test_wave_shop(session: Node, peer_id: int, arena: Node, previous: Node, ru
 	var stream: Reference = session.checkpoints.enemy_stream
 	var invalid_checked := false
 	while not session.can_sync_shop():
-		exchange_packets(session, peer_id)
+		self.exchange_packets(session, peer_id)
 		if not upgraded and is_instance_valid(arena) and arena._upgrades_ui._player_is_choosing[0]:
 			var choices: Control = arena._upgrades_ui._get_player_container(0)
 			assert(choices._upgrades_container.visible and session.checkpoints.finished_epoch.empty())
@@ -492,14 +492,18 @@ func test_wave_shop(session: Node, peer_id: int, arena: Node, previous: Node, ru
 	if not host_side:
 		var until := OS.get_ticks_msec() + 1200
 		while OS.get_ticks_msec() < until:
-			exchange_packets(session, peer_id)
+			self.exchange_packets(session, peer_id)
 			assert(run.current_wave == wave and not shop.netp_ready and session.shop_barrier.saved.empty())
 			yield(self, "idle_frame")
+		print("NetPotatoProbe: shop reroll begin wave=", wave)
 		netp_shop_event(shop._get_reroll_button(0), "pressed")
+		print("NetPotatoProbe: shop reroll end wave=", wave)
 		assert(shop._reroll_count[0] == 1)
 	var gold: int = run.players_data[0].gold
 	ignore_receipt = interrupt_shop and host_side and wave == 2
+	print("NetPotatoProbe: shop ready begin wave=", wave)
 	netp_shop_event(shop._get_go_button(0), "pressed")
+	print("NetPotatoProbe: shop ready end wave=", wave, " ready=", shop.netp_ready)
 	assert(shop.netp_ready and run.current_wave == wave)
 	if interrupt_shop and wave == 2:
 		var signalled := false
@@ -516,7 +520,7 @@ func test_wave_shop(session: Node, peer_id: int, arena: Node, previous: Node, ru
 		print("NetPotatoProbe: saved common shop=", session.shop_barrier.saved, ", staged wave=", session.shop_barrier.wave_id)
 		return true
 	while wave_events.size() < wave or current_scene == previous:
-		exchange_packets(session, peer_id)
+		self.exchange_packets(session, peer_id)
 		if session.can_sync_shop():
 			session.shop_barrier.poll(session, OS.get_ticks_msec())
 		yield(self, "idle_frame")

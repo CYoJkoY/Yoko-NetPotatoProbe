@@ -21,6 +21,7 @@ func netp_run_test() -> void:
 	assert(scene.has_node("NetPotatoLobby"))
 	var panel := scene.get_node("NetPotatoLobby") as PopupPanel
 	assert(panel.visible)
+	yield(create_timer(0.4), "timeout")
 	assert(panel.rect_position.x >= 16 and panel.rect_position.y >= 16)
 	assert(panel.get_global_rect().get_center().distance_to(get_root().get_visible_rect().get_center()) <= 1)
 	print("NetPotatoProbe: native first mouse click opened startup lobby")

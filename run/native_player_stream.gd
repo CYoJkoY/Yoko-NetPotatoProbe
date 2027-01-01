@@ -5,6 +5,7 @@ signal pose_changed(peer_id)
 const Store = preload("checkpoint_store.gd")
 const LinkProbe = preload("../session/link_probe.gd")
 const Timeline = preload("enemy_timeline.gd")
+const Appearance = preload("../ui/player_appearance.gd")
 const PACKET := "netpotato_native_pose_v2"
 const INTERVAL_MS := Timeline.INTERVAL_MS
 const CONTACT_MAX_AGE_MS := 250
@@ -14,6 +15,9 @@ const MAX_COORD := 1000000
 var checkpoint := ""
 var poses := {}
 var ghosts := {}
+var appearances := {}
+var character_names := {}
+var _next_appearance := 0
 var ghost_source: WeakRef
 var _source: WeakRef
 var _sequences := {}
@@ -50,6 +54,14 @@ func sample(now: int) -> Dictionary:
 		return {}
 	_sequence += 1
 	var pose := {"type": PACKET, "checkpoint": checkpoint, "sequence": _sequence, "sample_ms": now, "x": position.x, "y": position.y, "alive": not player.dead}
+	if now >= _next_appearance:
+		_next_appearance = now + 1000
+		var look := Appearance.capture(player)
+		if not look.empty():
+			pose["appearance"] = look
+			var run = player.get_node_or_null("/root/RunData")
+			if run != null and run.get_player_count() == 1 and run.get_player_character(0) != null:
+				pose["character"] = run.get_player_character(0).name
 	var shape: CollisionShape2D = player._hurtbox._collision
 	if not player.dead and not shape.disabled and shape.shape is CircleShape2D:
 		pose.hurt = [round(shape.global_position.x), round(shape.global_position.y), round(shape.shape.radius * abs(shape.global_scale.x))]
@@ -71,6 +83,9 @@ func receive(peer_id: int, message: Dictionary, now: int, probe: Reference = nul
 		return false
 	var sampled_at := now - age
 	var pose := {"position": Vector2(message.x, message.y), "seen": sampled_at, "expires": sampled_at + TIMEOUT_MS}
+	if message.has("appearance"):
+		if not Appearance.valid(message.appearance) or not message.get("character", "") is String or message.get("character", "").length() > 128:
+			return false
 	if message.has("hurt"):
 		var hurt = message.hurt
 		if not hurt is Array or hurt.size() != 3 or not _valid_coordinate(hurt[0]) or not _valid_coordinate(hurt[1]) or not Store.valid_number(hurt[2], 1) or hurt[2] > 512:
@@ -81,6 +96,9 @@ func receive(peer_id: int, message: Dictionary, now: int, probe: Reference = nul
 			pose.circle = circle
 			pose.transform = Transform2D(0.0, Vector2(hurt[0], hurt[1]))
 			pose.contact_until = sampled_at + CONTACT_MAX_AGE_MS
+	if message.has("appearance"):
+		appearances[peer_id] = message.appearance
+		character_names[peer_id] = message.get("character", "")
 	_sequences[peer_id] = int(message.sequence)
 	if message.alive:
 		ghosts.erase(peer_id)

@@ -3,6 +3,7 @@ extends CanvasLayer
 const I18n = preload("../translations/catalog.gd")
 
 const Resume = preload("native_resume.gd")
+const BallotUI = preload("../ui/native_ballot.gd")
 const TIMEOUT_MS := 180000
 
 var _session: Node
@@ -13,6 +14,10 @@ var _launch_id := ""
 var _opened := false
 var _starting := false
 var _folder := "user://Yoko-NetPotatoProbe/runs"
+var _ballot: Control
+var _voting_stage := ""
+var _applied := {}
+var _difficulty_ready := false
 
 
 func open(session: Node, previous: Node, folder: String = "user://Yoko-NetPotatoProbe/runs") -> String:
@@ -41,6 +46,20 @@ func _process(_delta: float) -> void:
 		return
 	if not is_instance_valid(_session) or _session.native_launch.get("id") != _launch_id or OS.get_ticks_msec() >= _deadline or not _session.can_open_checkpoints():
 		cancel("NETP_ERR_RUN_CHANGED")
+		return
+	_session.advance_native_ballots(OS.get_ticks_msec())
+	if not _voting_stage.empty():
+		var result: Dictionary = _session.native_ballots[_voting_stage].result
+		if not result.empty() and not _applied.has(_voting_stage):
+			_applied[_voting_stage] = true
+			if is_instance_valid(_ballot):
+				_ballot.queue_free()
+			if _voting_stage == "character":
+				_selection.netp_apply_character_vote(result)
+			else:
+				_selection.netp_apply_difficulty_vote(int(result.difficulty))
+	if _difficulty_ready and not _starting:
+		finish_selection()
 
 
 func _exit_tree() -> void:
@@ -59,6 +78,7 @@ func change_selection(path: String) -> void:
 	if _selection != null:
 		remove_child(_selection)
 		_selection.queue_free()
+	_voting_stage = ""
 	_selection = load(path).instance()
 	add_child(_selection)
 	_selection.set_anchors_and_margins_preset(Control.PRESET_WIDE)
@@ -71,17 +91,27 @@ func accept_difficulty(difficulty: int) -> bool:
 	if RunData.is_coop_run or RunData.is_endless_run or RunData.get_player_count() != 1:
 		show_notice("NETP_ERR_STANDARD_ONLY")
 		return false
-	if _session.is_room_owner():
-		return true
-	var launch: Dictionary = _session.native_launch
-	if RunData.current_zone != launch.get("zone") or difficulty != launch.get("difficulty"):
-		show_notice(I18n.message("NETP_MATCH_HOST", [int(launch.get("zone", -1)) + 1, int(launch.get("difficulty", -1))]))
-		return false
-	return true
+	submit_vote("difficulty", {"difficulty": difficulty})
+	return false
+
+
+func submit_vote(stage: String, choice: Dictionary) -> void:
+	if _starting or _applied.has(stage):
+		return
+	_session.vote_native(stage, choice)
+	_voting_stage = stage
+	if is_instance_valid(_ballot):
+		_ballot.queue_free()
+	_ballot = BallotUI.new()
+	_selection.add_child(_ballot)
+	_ballot.bind(_session, stage)
 
 
 func finish_selection() -> void:
 	if _starting:
+		return
+	_difficulty_ready = true
+	if not _session.is_room_owner() and _session.native_launch.get("action") != "configure":
 		return
 	if _session.is_room_owner() and not _session.configure_native_run(RunData.current_zone, RunData.current_difficulty):
 		cancel("NETP_ERR_LAUNCH_SEND")
