@@ -623,16 +623,16 @@ func netp_test_lobby_panel() -> void:
 	steam.connection = {"connection_active": 1, "using_relay": 1}
 	netp_offer(session, peer_id)
 	var seats := layout.get_node("Members")
-	assert(seats.get_child_count() == 9 and seats.get_child(7).peer_id == 0 and not seats.get_child(7).visible)
+	assert(seats.get_child_count() == 9 and seats.get_child(7).peer_id == 0 and seats.get_child(7).invite.visible)
 	assert(seats.get_child(0).nickname.text == "Local player" and not seats.get_child(0).controls.visible)
-	assert(preload("../translations/catalog.gd").text("NETP_VERIFYING") in seats.get_child(1).role.text)
+	assert(preload("../translations/catalog.gd").text("NETP_VERIFYING") == seats.get_child(1).status.text)
 	session._handle_payload(peer_id, netp_decision(session, peer_id))
-	assert(preload("../translations/catalog.gd").text("NETP_ROUTE_RELAY") in seats.get_child(1).role.text)
+	assert(preload("../translations/catalog.gd").text("NETP_ROUTE_RELAY") in seats.get_child(1).latency.hint_tooltip)
 	assert(seats.get_child(1).portrait.texture != null and seats.get_child(1).controls.visible)
 	steam.connection.using_relay = 0
 	steam.owner_id = peer_id
 	panel.refresh()
-	assert(preload("../translations/catalog.gd").text("NETP_ROUTE_DIRECT") in seats.get_child(0).role.text and seats.get_child(0).peer_id == peer_id)
+	assert(preload("../translations/catalog.gd").text("NETP_ROUTE_DIRECT") in seats.get_child(0).latency.hint_tooltip and seats.get_child(0).peer_id == peer_id)
 	assert(not seats.get_child(0).controls.visible and not seats.get_child(1).controls.visible)
 	assert(not session.open_friend_invites() and not session.block_player(peer_id, "peer"))
 	panel.on_moderate(seats.get_child(0), false)

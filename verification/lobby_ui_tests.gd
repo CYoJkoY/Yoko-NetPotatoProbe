@@ -338,11 +338,35 @@ func netp_run_test() -> void:
 	assert(netp_buttons_fit(panel, panel))
 	print("NetPotatoProbe: legacy invitation controls are replaced by the invitation tile")
 	var seats := layout.get_node("Members")
-	assert(seats.invite.visible and seats.get_child(0).peer_id == steam.local_id)
+	assert(not seats.invite.visible and seats.get_child(0).peer_id == steam.local_id)
 	for seat in seats.get_children():
 		if seat != seats.invite and seat.peer_id == 0:
-			assert(not seat.visible)
-	seats._invite()
+			assert(seat.visible and seat.invite.visible and seat.invite.plus.texture != null)
+			assert(seat.invite.plus.rect_size.x <= 32)
+	var empty_capture := OS.get_environment("NETPOTATO_EMPTY_CAPTURE")
+	if not empty_capture.empty():
+		session.lobby_presence.poll(session, OS.get_ticks_msec())
+		panel.refresh()
+		yield(netp_capture(empty_capture), "completed")
+	var vacant := seats.get_child(1)
+	var invite_button: Button = vacant.invite
+	var motion := InputEventMouseMotion.new()
+	motion.position = get_root().get_final_transform().xform(invite_button.get_global_rect().get_center())
+	motion.global_position = motion.position
+	Input.parse_input_event(motion)
+	assert(invite_button.is_connected("mouse_entered", invite_button, "_hover"))
+	assert(invite_button.is_connected("mouse_exited", invite_button, "_hover"))
+	invite_button.grab_focus()
+	yield(create_timer(0.32), "timeout")
+	assert(abs(vacant.invite.plus.rect_rotation - 90) < 1)
+	motion = InputEventMouseMotion.new()
+	motion.position = Vector2.ZERO
+	motion.global_position = motion.position
+	Input.parse_input_event(motion)
+	invite_button.release_focus()
+	yield(create_timer(0.32), "timeout")
+	assert(abs(vacant.invite.plus.rect_rotation) < 1)
+	yield(netp_click(invite_button), "completed")
 	yield(self, "idle_frame")
 	var invitations: PopupPanel = panel.invitation_dialog
 	assert(invitations.visible and invitations.choices.visible and not invitations.friends.visible)
@@ -377,7 +401,7 @@ func netp_run_test() -> void:
 	OS.clipboard = ""
 	invitations.revoke_codes()
 	assert(session.invitations.tickets.empty())
-	print("NetPotatoProbe: PASS invite tile, hidden vacant seats, multi-friend selection and configurable expiring codes")
+	print("NetPotatoProbe: PASS eight portrait seats, bounded rotating invite icon, multi-friend selection and configurable expiring codes")
 	for number in range(1, 8):
 		var peer_id := steam.local_id + number
 		steam.members.append(peer_id)
@@ -390,10 +414,28 @@ func netp_run_test() -> void:
 	assert(rotate.disabled)
 	var members := panel.get_node("Frame/Body/Layout/Members")
 	assert(members is Container and members.get_child_count() == 9)
-	assert(not members.invite.visible and members.invite.icon != null)
+	assert(not members.invite.visible)
 	assert(members.get_child(0).owner_state and members.get_child(0).peer_id == steam.local_id)
 	assert(not members.get_child(0).controls.visible and members.get_child(1).controls.visible)
 	assert(members.get_child(1).portrait.texture != null)
+	session.lobby_presence.poll(session, OS.get_ticks_msec())
+	var prepared_row := members.get_child(1)
+	var readiness_button: Button = prepared_row.status
+	yield(netp_click(readiness_button), "completed")
+	panel.refresh()
+	assert(session.lobby_presence.ready(prepared_row.peer_id))
+	assert(prepared_row.border == prepared_row.GREEN and prepared_row.flow.visible)
+	assert(prepared_row.status.text == I18n.text("NETP_SEAT_READY"))
+	session.lobby_presence.seats[prepared_row.peer_id].offline_since = OS.get_ticks_msec()
+	panel.refresh()
+	assert(prepared_row.border == prepared_row.RED and prepared_row.flow.visible)
+	assert(prepared_row.status.disabled and not prepared_row.kick.disabled)
+	assert(prepared_row.status.text == I18n.text("NETP_SEAT_DISCONNECTED"))
+	var offline_capture := OS.get_environment("NETPOTATO_OFFLINE_CAPTURE")
+	if not offline_capture.empty():
+		yield(netp_capture(offline_capture), "completed")
+	session.lobby_presence.seats[prepared_row.peer_id].offline_since = -1
+	panel.refresh()
 	assert(steam.avatar_requests.size() == 8 + steam.friends.size())
 	for member in steam.members:
 		assert(steam.avatar_requests.count(member) == 1)
@@ -440,7 +482,8 @@ func netp_run_test() -> void:
 		assert(row.nickname.clip_text and row.nickname.get_line_count() == 1)
 		assert(netp_rect_contains(row.get_global_rect(), row.latency.get_global_rect()))
 		assert(row.card_style.border_width_left == row.card_style.border_width_right)
-		assert(row.card_style.border_color == (Color("eab651") if row.owner_state else Color.black))
+		assert(row.card_style.border_color == row.border)
+		assert(row.latency.get_node("Milliseconds").get_color("font_color") != Color.white)
 	assert(panel.get_node("Frame/Body/Layout/HostLatency/Milliseconds").text == "0 ms")
 	assert(panel.get_node("Frame/Body/Layout/HostLatency").state == 0)
 	assert(panel.get_node("Frame/Body").get_v_scrollbar().max_value > 0)
@@ -468,13 +511,16 @@ func netp_run_test() -> void:
 		assert(abs(copy_invitation.rect_size.x - rotate.rect_size.x) <= 1.0)
 		assert(panel.get_node("Frame/Body").get_h_scrollbar().max_value <= panel.get_node("Frame/Body").rect_size.x)
 		assert(netp_buttons_fit(panel, panel))
-		assert(members.get_child(0).rect_size.y > members.get_child(0).rect_size.x * 1.9)
+		assert(members.get_child(0).rect_size.y >= 266)
 		for row in members.get_children():
 			if row == members.invite:
 				continue
 			assert(row.nickname.rect_size.x > 70 and row.nickname.get_line_count() == 1)
-			if not row.owner_state:
-				assert(abs(row.rect_size.x - row.rect_size.y) <= 1.0)
+			if row.rect_size != members.get_child(0).rect_size:
+				printerr("NetPotatoProbe: unequal seat ", row.get_index(), " size=", row.rect_size, " minimum=", row.get_combined_minimum_size(), " owner=", members.get_child(0).rect_size)
+				quit(1)
+				return
+			assert(netp_rect_contains(row.get_global_rect(), row.status.get_global_rect()))
 			assert(netp_rect_contains(row.get_global_rect(), row.latency.get_global_rect()))
 			if not row.owner_state:
 				assert(netp_rect_contains(row.get_global_rect(), row.block.get_global_rect()))

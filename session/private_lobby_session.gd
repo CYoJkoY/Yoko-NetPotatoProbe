@@ -36,6 +36,8 @@ const OPTIONAL_INVITE_SIGNALS := ["lobby_join_requested", "join_game_requested"]
 var invitations := InvitationTickets.new()
 const LanJoin = preload("lan_join.gd")
 const LinkProbe = preload("link_probe.gd")
+const LobbyPresence = preload("lobby_presence.gd")
+var lobby_presence := LobbyPresence.new()
 const RouteObservation = preload("route_observation.gd")
 const PracticeRoute = preload("practice_route.gd")
 const LanTransport = preload("lan_transport.gd")
@@ -245,6 +247,7 @@ func poll(now: int = -1) -> void:
 		next_refresh = now + 250
 		_refresh_members(now)
 	_read_packets(now, realtime)
+	lobby_presence.poll(self, now)
 	if _native_lan_recovery != null and _native_lan_recovery.ready(self):
 		_native_lan_recovery = null
 	if not _finish_delivery.pending.empty():
@@ -497,11 +500,33 @@ func room_status(only_peer_id: int = -1) -> Dictionary:
 						probe = direct_probe
 						route_state = {"route": link_state.selected, "source": "UDP", "proven": true}
 			status.members.append({"id": peer_id, "owner": peer_id == owner_id, "ready": peer_id in accepted,
+				"player_ready": lobby_presence.ready(peer_id), "offline": lobby_presence.seats.get(peer_id, {}).get("offline_since", -1) >= 0,
 				"route": route_state.route, "route_source": route_state.source, "route_proven": route_state.proven,
 				"rtt_ms": probe.rtt_ms, "timeout": probe.timeout, "quality": probe.quality(),
 				"path": link_state.get("selected", "steam"), "preference": link_state.get("preference", "auto"),
 				"fallback": link_state.get("fallback", false), "links": link_state.get("links", [])})
+		if only_peer_id < 0:
+			for peer_id in lobby_presence.seats:
+				if peer_id == status.local_id or peer_id in peers:
+					continue
+				status.members.append({"id": peer_id, "owner": peer_id == owner_id, "ready": false, "player_ready": false, "offline": true, "rtt_ms": -1, "timeout": true, "quality": {}, "route": "unknown", "links": [], "fallback": false})
 	return status
+
+
+func set_lobby_ready(value: bool, peer_id: int = 0) -> bool:
+	if lobby_id <= 0:
+		return false
+	if peer_id == 0:
+		peer_id = local_player_id()
+	if is_room_owner():
+		return lobby_presence.set_ready(self, peer_id, value)
+	if peer_id != local_player_id() or not native_launch.empty() or checkpoints != null or live != null:
+		return false
+	return send_payload(room_owner_id(), JSON.print({"type": LobbyPresence.REQUEST, "ready": value}))
+
+
+func can_start_lobby() -> bool:
+	return lobby_presence.all_ready(self)
 
 
 func local_player_id() -> int:
@@ -713,17 +738,24 @@ func unblock_player(peer_id: int) -> bool:
 
 
 func remove_player(peer_id: int) -> bool:
-	if not is_room_owner() or not _is_lobby_member(peer_id) or peer_id == local_player_id():
+	if not is_room_owner() or peer_id == local_player_id():
+		return false
+	if not _is_lobby_member(peer_id):
+		if lobby_presence.seats.has(peer_id) and lobby_presence.seats[peer_id].offline_since >= 0:
+			lobby_presence.forget(peer_id)
+			return true
 		return false
 	if lan != null:
 		if not lan.remove(peer_id):
 			return false
 		_forget_peer(peer_id)
+		lobby_presence.forget(peer_id)
 		return true
 	if not steam.setLobbyData(lobby_id, BLOCK_PREFIX + str(peer_id), "1"):
 		emit_signal("session_error", "NETP_KICK_FAILED")
 		return false
 	_forget_peer(peer_id)
+	lobby_presence.forget(peer_id)
 	return true
 
 
@@ -803,6 +835,8 @@ func _refresh_members(now: int) -> void:
 	_refresh_wave(now)
 	if lan != null and native_rules != null and checkpoints != null and checkpoints.enemy_stream != null and not native_handover_pending:
 		lan.arm_recovery(checkpoints.peers + [local_player_id()])
+	elif lan != null and is_room_owner() and _waiting_lan_lobby():
+		lan.arm_recovery(compatible_peers() + [local_player_id()])
 
 
 func is_room_owner() -> bool:
@@ -946,7 +980,7 @@ func can_open_checkpoints() -> bool:
 
 
 func start_native_run() -> bool:
-	if not is_room_owner() or not native_launch.empty() or not can_open_checkpoints():
+	if not is_room_owner() or not native_launch.empty() or not can_open_checkpoints() or not can_start_lobby():
 		return false
 	native_launch = {"id": RoomKey.generate(), "action": "open"}
 	native_ballots = NativeBallot.create()
@@ -1427,10 +1461,18 @@ func recovering_native_lan() -> bool:
 
 
 func _begin_native_lan_recovery(now: int) -> bool:
-	if _native_lan_recovery != null or native_rules == null or checkpoints == null or checkpoints.enemy_stream == null or checkpoints.enemy_stream.checkpoint.length() != 64:
+	if _native_lan_recovery != null:
+		return false
+	var peers := []
+	if _waiting_lan_lobby() and not lan.recovery_offer.empty():
+		peers = lan.recovery_offer.get("members", []).duplicate()
+		peers.erase(local_player_id())
+	elif native_rules != null and checkpoints != null and checkpoints.enemy_stream != null and checkpoints.enemy_stream.checkpoint.length() == 64:
+		peers = checkpoints.peers
+	else:
 		return false
 	var attempt := NativeLanRecovery.new()
-	if not attempt.configure(lan, checkpoints.peers, now):
+	if not attempt.configure(lan, peers, now):
 		return false
 	var player: int = lan.local_id
 	var loopback: bool = _discovery._loopback
@@ -1492,6 +1534,7 @@ func _resume_lan_lobby(now: int, loopback := false) -> void:
 
 
 func leave_room() -> void:
+	lobby_presence.reset()
 	_native_lan_recovery = null
 	_finish_delivery.clear()
 	native_handover_pending = false
@@ -1636,6 +1679,10 @@ func _handle_payload(peer_id: int, payload: String, now: int = 0, received_at: i
 
 func _handle_message(peer_id: int, message: Dictionary, now: int = 0, received_at: int = -1, path_probe: Reference = null) -> void:
 	var state := _peer_state(peer_id)
+	if message.get("type") in [LobbyPresence.PACKET, LobbyPresence.REQUEST]:
+		if _is_lobby_member(peer_id) and not _blocked(peer_id):
+			lobby_presence.receive(self, peer_id, message, now)
+		return
 	if message.get("type") == "native_run":
 		if state.local_accepted_remote and state.remote_accepted_local and _is_lobby_member(peer_id) and not _blocked(peer_id):
 			_receive_native_launch(peer_id, message)

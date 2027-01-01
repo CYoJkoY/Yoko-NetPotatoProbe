@@ -21,7 +21,7 @@ func nickname(peer_id: int, fallback: String) -> String:
 		value = str(steam.getPersonaName())
 	elif steam.has_method("getFriendPersonaName"):
 		value = str(steam.getFriendPersonaName(peer_id))
-	value = value.replace("\n", " ").replace("\r", " ").strip_edges()
+	value = value.replace("\n", " ").replace("\r", " ").replace("\t", " ").strip_edges().substr(0, 96)
 	return fallback if value.empty() or value == "[unknown]" else value
 
 
