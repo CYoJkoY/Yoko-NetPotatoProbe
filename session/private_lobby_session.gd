@@ -5,6 +5,7 @@ signal room_joined(lobby_id)
 signal peer_compatibility_changed(peer_id, accepted, reasons)
 signal session_error(message)
 signal mod_state_received(channel, data)
+signal native_run_requested
 
 const APP_ID := 1942280
 const LOBBY_TYPE_PRIVATE := 0
@@ -22,6 +23,7 @@ const CompatibilityHandshake = preload("compatibility_handshake.gd")
 const CompatibilityManifest = preload("compatibility_manifest.gd")
 const RoomKey = preload("room_key.gd")
 const InvitationCode = preload("invitation_code.gd")
+const LanJoin = preload("lan_join.gd")
 const LinkProbe = preload("link_probe.gd")
 const RouteObservation = preload("route_observation.gd")
 const PracticeRoute = preload("practice_route.gd")
@@ -54,6 +56,8 @@ const LinkRouter = preload("link/link_router.gd")
 
 var steam: Object
 var lan: Reference
+var _lan_join := LanJoin.new()
+var native_launch := {}
 var local_manifest := {}
 var lobby_id := 0
 var pending_lobby_id := 0
@@ -155,12 +159,28 @@ func _exit_tree() -> void:
 # ══════════════════════════════════════════ Methods ══════════════════════════════════════════ #
 
 func poll(now: int = -1) -> void:
-	if not initialized or (lan != null and lan.socket == null and not _discovery.searching):
+	if not initialized or (lan != null and lan.socket == null and not _discovery.searching and not _lan_join.active):
 		return
 	var realtime := now < 0
 	if realtime:
 		now = OS.get_ticks_msec()
 	if lan != null:
+		if _lan_join.active:
+			var found := _discovery.poll(_room_key, now)
+			if not found.empty():
+				_lan_join.add_address(found)
+			var connected := _lan_join.poll(now)
+			if connected != null:
+				lan = connected
+				_discovery.close()
+			elif not _lan_join.error.empty():
+				var reason: String = _lan_join.error
+				_lan_join.error = ""
+				leave_room()
+				emit_signal("session_error", reason)
+				return
+			else:
+				return
 		if _discovery.socket != null:
 			var address := _discovery.poll(_room_key, now)
 			if not _discovery.error.empty():
@@ -380,7 +400,7 @@ func join_lan(address: String, secret: String) -> bool:
 
 
 func _idle_session() -> bool:
-	return initialized and lobby_id == 0 and not creating and not cancelling and checking_lobby_id == 0 and invited_by == 0 and pending_lobby_id == 0 and not _discovery.searching and (lan == null or lan.socket == null)
+	return initialized and lobby_id == 0 and not creating and not cancelling and checking_lobby_id == 0 and invited_by == 0 and pending_lobby_id == 0 and not _discovery.searching and not _lan_join.active and (lan == null or lan.socket == null)
 
 
 func update_manifest(manifest: Dictionary) -> bool:
@@ -402,7 +422,7 @@ func room_status(only_peer_id: int = -1) -> Dictionary:
 		status.phase = "checking"
 	elif invited_by > 0:
 		status.phase = "waiting"
-	elif _discovery.searching:
+	elif _discovery.searching or _lan_join.active:
 		status.phase = "discovering"
 	elif lan != null and lan.socket != null and lobby_id == 0:
 		status.phase = "joining"
@@ -514,9 +534,13 @@ func invitation_code() -> String:
 	if not is_room_owner() or _room_key.empty():
 		return ""
 	if lan != null:
-		if _discovery.socket == null and not _discovery.open(_room_key, false, OS.get_ticks_msec()):
+		var addresses := []
+		for address in IP.get_local_addresses():
+			if InvitationCode._valid_address(address):
+				addresses.append(address)
+		if _discovery.socket == null and not _discovery.open(_room_key, false, OS.get_ticks_msec()) and addresses.empty():
 			return ""
-		return InvitationCode.local(_room_key)
+		return InvitationCode.local(_room_key, addresses)
 	return InvitationCode.steam(lobby_id, local_player_id(), _room_key)
 
 
@@ -528,9 +552,15 @@ func join_invitation_code(value: String) -> String:
 		if lan == null:
 			return "这是 LAN 口令，请切换到 LAN 模式。"
 		if invitation.address.empty():
-			if not _idle_session() or CompatibilityManifest.lobby_stamp(local_manifest).empty() or not _discovery.open(invitation.secret, true, OS.get_ticks_msec()):
+			if not _idle_session() or CompatibilityManifest.lobby_stamp(local_manifest).empty():
 				return "无法启动局域网查找。请检查网络连接或退出当前房间。"
+			var now := OS.get_ticks_msec()
+			var discovering := _discovery.open(invitation.secret, true, now)
+			var addresses: Array = invitation.get("addresses", [])
+			if not discovering and addresses.empty():
+				return "无法启动局域网查找，请允许游戏通过防火墙，并请房主重新复制邀请口令。"
 			_room_key = invitation.secret
+			_lan_join.open(addresses, lan.local_id, _room_key, local_manifest, now)
 			return ""
 		return "" if join_lan(invitation.address, invitation.secret) else "无法连接 LAN 房间，请确认房主在线且口令未失效。"
 	if lan != null:
@@ -805,6 +835,68 @@ func can_open_checkpoints() -> bool:
 	return not accepted.empty() and accepted.size() < MAX_PLAYERS and _roster_matches(accepted)
 
 
+func start_native_run() -> bool:
+	if not is_room_owner() or not native_launch.empty() or not can_open_checkpoints():
+		return false
+	native_launch = {"id": RoomKey.generate(), "action": "open"}
+	if not _send_native_launch():
+		cancel_native_run()
+		return false
+	emit_signal("native_run_requested")
+	return true
+
+
+func configure_native_run(zone: int, difficulty: int) -> bool:
+	if not is_room_owner() or native_launch.get("action") != "open" or zone < 0 or difficulty < 0:
+		return false
+	native_launch["action"] = "configure"
+	native_launch["zone"] = zone
+	native_launch["difficulty"] = difficulty
+	return _send_native_launch()
+
+
+func _send_native_launch() -> bool:
+	var message := native_launch.duplicate()
+	message["type"] = "native_run"
+	var payload := JSON.print(message)
+	var sent := true
+	for peer_id in compatible_peers():
+		if not send_payload(peer_id, payload):
+			sent = false
+	return sent
+
+
+func _receive_native_launch(peer_id: int, message: Dictionary) -> void:
+	if message.get("action") == "cancel" and is_room_owner() and peer_id in compatible_peers() and not native_launch.empty() and message.get("id") == native_launch.get("id"):
+		cancel_native_run()
+		return
+	if peer_id != room_owner_id() or is_room_owner() or not RoomKey.valid(str(message.get("id", ""))):
+		return
+	var action: String = str(message.get("action", ""))
+	if action == "open":
+		if native_launch.empty() and can_open_checkpoints():
+			native_launch = {"id": message.id, "action": "open"}
+			emit_signal("native_run_requested")
+	elif action == "configure" and native_launch.get("id") == message.id and native_launch.get("action") == "open":
+		var zone = message.get("zone")
+		var difficulty = message.get("difficulty")
+		if not typeof(zone) in [TYPE_INT, TYPE_REAL] or not typeof(difficulty) in [TYPE_INT, TYPE_REAL]:
+			return
+		if int(zone) != zone or int(difficulty) != difficulty or zone < 0 or zone > 1024 or difficulty < 0 or difficulty > 100:
+			return
+		native_launch = {"id": message.id, "action": action, "zone": int(zone), "difficulty": int(difficulty)}
+		emit_signal("native_run_requested")
+	elif action == "cancel" and native_launch.get("id") == message.id:
+		native_launch = {}
+
+
+func cancel_native_run() -> void:
+	if not native_launch.empty():
+		native_launch["action"] = "cancel"
+		_send_native_launch()
+	native_launch = {}
+
+
 func open_checkpoints(run_id: String, folder: String = CheckpointExchange.Store.ROOT) -> bool:
 	if not can_open_checkpoints():
 		return false
@@ -1054,6 +1146,8 @@ func _resume_lan_lobby(now: int, loopback := false) -> void:
 
 
 func leave_room() -> void:
+	_lan_join.close()
+	native_launch = {}
 	_expected_lan_owner = 0
 	_discovery.close()
 	_close_practice_route()
@@ -1191,6 +1285,10 @@ func _handle_payload(peer_id: int, payload: String, now: int = 0, received_at: i
 
 func _handle_message(peer_id: int, message: Dictionary, now: int = 0, received_at: int = -1, path_probe: Reference = null) -> void:
 	var state := _peer_state(peer_id)
+	if message.get("type") == "native_run":
+		if state.local_accepted_remote and state.remote_accepted_local and _is_lobby_member(peer_id) and not _blocked(peer_id):
+			_receive_native_launch(peer_id, message)
+		return
 	if path_probe == null:
 		path_probe = state.probe
 	if message.get("type") == RosterRecovery.PACKET:

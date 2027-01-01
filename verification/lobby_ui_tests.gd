@@ -386,7 +386,7 @@ func netp_run_test() -> void:
 	if not capture.empty():
 		yield(netp_capture(capture), "completed")
 	var resume := panel.get_node("Frame/Body/Layout/Actions/Resume")
-	assert(resume.visible and not resume.disabled)
+	assert(not resume.visible)
 	assert(not panel.get_node("Frame/Body/Layout/Native").visible)
 	print("NetPotatoProbe: simulated lobby bounds ", panel.get_global_rect(), " viewport ", get_root().get_visible_rect())
 	assert(netp_rect_contains(get_root().get_visible_rect(), panel.get_global_rect()))
@@ -418,7 +418,10 @@ func netp_run_test() -> void:
 		yield(self, "idle_frame")
 	if not capture.empty():
 		yield(netp_capture(capture), "completed")
-	panel.on_practice_pressed()
+	assert(layout.get_node("Actions/Practice").text == "开始对局")
+	assert(not layout.get_node("Actions/Resume").visible)
+	assert(session.start_practice())
+	panel.refresh()
 	yield(self, "idle_frame")
 	yield(self, "idle_frame")
 	var arena := panel.get_node("Frame/Body/Layout/Arena")
@@ -467,7 +470,7 @@ func netp_run_test() -> void:
 	for member in steam.members:
 		assert(not str(member) in report)
 	print("NetPotatoProbe: simulated arena dimensions ", panel.rect_size)
-	panel.on_practice_pressed()
+	panel._show_arena(false)
 	yield(self, "idle_frame")
 	yield(self, "idle_frame")
 	assert(not arena.visible and arena.live == null and members.visible)

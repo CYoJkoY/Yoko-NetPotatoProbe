@@ -135,6 +135,7 @@ func test_successor(manifest: Dictionary) -> bool:
 	var secret := host.owner_key()
 	assert(next.join_lan("127.0.0.1", secret) and ready_room([host, next]))
 	assert(guest.join_lan("127.0.0.1", secret) and ready_room(room))
+	assert(test_native_launch(room))
 	assert(not guest.prepare_departure())
 	host.lan.blocked.append(10000000000000004)
 	host.checkpoints = Reference.new()
@@ -156,6 +157,32 @@ func test_successor(manifest: Dictionary) -> bool:
 		member.shutdown()
 		member.free()
 	print("NetPotatoProbe: PASS private LAN lobby succession, new secret, exclusions and compatibility recheck")
+	return true
+
+
+func test_native_launch(room: Array) -> bool:
+	var host = room[0]
+	assert(not room[1].start_native_run())
+	assert(host.start_native_run())
+	var deadline := OS.get_ticks_msec() + 1500
+	while OS.get_ticks_msec() < deadline and (room[1].native_launch.empty() or room[2].native_launch.empty()):
+		poll_room(room)
+	for participant in room:
+		assert(JSON.print(participant.native_launch) == JSON.print(host.native_launch) and participant.live == null)
+	assert(not room[1].configure_native_run(0, 0))
+	assert(host.configure_native_run(1, 3))
+	deadline = OS.get_ticks_msec() + 1500
+	while OS.get_ticks_msec() < deadline and room[2].native_launch.get("action") != "configure":
+		poll_room(room)
+	for participant in room:
+		assert(JSON.print(participant.native_launch) == JSON.print(host.native_launch))
+	room[1].cancel_native_run()
+	deadline = OS.get_ticks_msec() + 1500
+	while OS.get_ticks_msec() < deadline and (not host.native_launch.empty() or not room[2].native_launch.empty()):
+		poll_room(room)
+	for participant in room:
+		assert(participant.native_launch.empty())
+	print("NetPotatoProbe: PASS reliable LAN original-run launch, host configuration and client cancellation")
 	return true
 
 

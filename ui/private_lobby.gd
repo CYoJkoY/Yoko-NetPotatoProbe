@@ -10,7 +10,7 @@ const COLLAPSE_TIME := 0.23
 const POWER_OFF_TIME := 0.32
 
 const PHASES := {
-	"idle": "未连接 · 私人合作练习，不影响原版存档",
+	"idle": "未连接 · 私人在线合作，不影响原版存档",
 	"waiting": "正在等待指定房主的邀请",
 	"creating": "正在创建私人房间",
 	"discovering": "正在同一局域网内查找受邀房间…",
@@ -108,8 +108,12 @@ func bind_session(lobby: Node, manifest_scan: Reference = null, lan_lobby: Node 
 		owner.connect("netp_manifest_ready", self, "on_startup_manifest_ready", [], CONNECT_ONESHOT)
 	session.connect("session_error", self, "on_session_error")
 	session.connect("peer_compatibility_changed", self, "on_peer_compatibility_changed")
+	for candidate in sessions:
+		candidate.connect("native_run_requested", self, "on_native_run_requested", [candidate])
 	$Frame/Body/Layout/HostLatency.bind_session(session)
 	refresh()
+	if not session.native_launch.empty() and session.native_launch.get("action") != "cancel":
+		call_deferred("on_native_run_requested", session)
 
 
 func refresh() -> void:
@@ -137,7 +141,7 @@ func refresh() -> void:
 	if active_wave != session.live:
 		active_wave = session.live
 		_show_arena(active_wave != null)
-	$Frame/Header/Heading.text = "合作练习" if in_arena else "私人房间"
+	$Frame/Header/Heading.text = "在线合作" if in_arena else "私人房间"
 	$Frame/Header/Intro.text = "绿色光圈是你的角色 · 个人视角" if in_arena else "在线合作 · 私人邀请与局域网"
 	layout.get_node("RoomSection").visible = not in_arena
 	layout.get_node("PlayersSection").visible = not in_arena
@@ -149,12 +153,12 @@ func refresh() -> void:
 	layout.get_node("MemberNotice").visible = not in_arena and not layout.get_node("MemberNotice").text.empty()
 	layout.get_node("Notice").visible = not in_arena and not layout.get_node("Notice").text.empty()
 	layout.get_node("Actions/Practice").visible = active_wave != null or (state.owner and not state.members.empty())
-	layout.get_node("Actions/Practice").disabled = session.is_resuming()
-	layout.get_node("Actions/Resume").visible = active_wave == null and state.owner and not state.members.empty()
+	layout.get_node("Actions/Practice").disabled = not state.owner or not session.native_launch.empty() or not session.can_open_checkpoints()
+	layout.get_node("Actions/Resume").visible = false
 	layout.get_node("Actions/Resume").disabled = session.is_resuming()
 	layout.get_node("Native").visible = _can_open_native()
 	layout.get_node("Native/Reduced").visible = session.RosterRecovery.eligible(session.native_source, session.compatible_peers())
-	layout.get_node("Actions/Practice").text = "房间管理" if in_arena else ("返回练习" if active_wave != null else "开始练习")
+	layout.get_node("Actions/Practice").text = "开始对局" if session.native_launch.empty() else "等待队友选角"
 	var identity_text: String = ("LAN · 本机身份 %s" % state.local_id) if session.lan != null else ("Steam · 我的 SteamID64 %s" % state.local_id)
 	layout.get_node("Identity").text = identity_text
 	layout.get_node("Actions/Create").visible = idle
@@ -412,6 +416,8 @@ func _can_open_native() -> bool:
 
 
 func _poll_native_resume() -> void:
+	if get_parent().has_node("NetPotatoSetup"):
+		return
 	if get_node("/root/ProgressData").netp_run_active():
 		native_return_pending = false
 		if not native_hidden:
@@ -427,6 +433,7 @@ func _poll_native_resume() -> void:
 		return
 	native_pending = false
 	native_return_pending = false
+	session.cancel_native_run()
 	var reopen := native_hidden
 	native_hidden = false
 	$Frame/Body/Layout/Actions.show()
@@ -537,11 +544,25 @@ func _join_code(code: String) -> String:
 
 
 func on_practice_pressed() -> void:
-	if session.live != null:
-		_show_arena(not in_arena)
-	elif not session.start_practice():
-		$Frame/Body/Layout/Notice.text = "无法开始练习，请确认全员均已通过双向校验。"
+	if not session.start_native_run():
+		$Frame/Body/Layout/Notice.text = "仅房主可开始对局，请确认至少一位队友已经通过双向校验。"
 	refresh()
+
+
+func on_native_run_requested(source: Node) -> void:
+	if source != session or native_pending or get_parent() != get_tree().current_scene:
+		return
+	var setup: Node = load("res://mods-unpacked/Yoko-NetPotatoProbe/run/native_setup.gd").new()
+	setup.name = "NetPotatoSetup"
+	var reason: String = setup.open(session, get_parent(), native_folder)
+	if not reason.empty():
+		setup.free()
+		session.cancel_native_run()
+		$Frame/Body/Layout/Notice.text = reason
+		return
+	native_pending = true
+	native_hidden = true
+	hide()
 
 
 func on_resume_pressed() -> void:
@@ -648,7 +669,7 @@ func on_peer_compatibility_changed(_peer_id: int, accepted: bool, reasons: PoolS
 	if not reasons.empty():
 		$Frame/Body/Layout/Notice.text = "兼容检查失败：%s" % reasons.join("；").substr(0, 150)
 	elif accepted:
-		$Frame/Body/Layout/Notice.text = "双向校验通过。全员就绪后，房主可开始一波练习。"
+		$Frame/Body/Layout/Notice.text = "双向校验通过。房主可开始对局，各自选择角色与武器。"
 	refresh()
 
 

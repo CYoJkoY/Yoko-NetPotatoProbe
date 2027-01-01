@@ -16,10 +16,14 @@ static func steam(room: int, owner: int, secret: String) -> String:
 	return _encode({"t": STEAM, "r": str(room), "o": str(owner), "k": secret, "e": OS.get_unix_time() + VALIDITY_SECONDS})
 
 
-static func local(secret: String) -> String:
+static func local(secret: String, addresses := []) -> String:
 	if not _valid_secret(secret):
 		return ""
-	return _encode({"t": LAN, "d": "local-v1", "k": secret, "e": OS.get_unix_time() + VALIDITY_SECONDS})
+	var candidates := []
+	for address in addresses:
+		if _valid_address(address) and not address in candidates and candidates.size() < 8:
+			candidates.append(address)
+	return _encode({"t": LAN, "d": "local-v1", "h": candidates, "k": secret, "e": OS.get_unix_time() + VALIDITY_SECONDS})
 
 
 static func lan(address: String, secret: String, port: int = LAN_PORT) -> String:
@@ -57,7 +61,13 @@ static func decode(value: String, now: int = -1) -> Dictionary:
 	if result.get("t") == LAN and result.has("d"):
 		if result.d != "local-v1" or result.has("a") or result.has("p"):
 			return {}
-		return {"transport": LAN, "address": "", "port": LAN_PORT, "secret": result.k, "expires_at": int(result.e)}
+		var candidates = result.get("h", [])
+		if not candidates is Array or candidates.size() > 8:
+			return {}
+		for address in candidates:
+			if not _valid_address(address):
+				return {}
+		return {"transport": LAN, "address": "", "addresses": candidates, "port": LAN_PORT, "secret": result.k, "expires_at": int(result.e)}
 	if result.get("t") == LAN and _valid_address(result.get("a", "")) and result.get("p") == LAN_PORT:
 		return {"transport": LAN, "address": result.a, "port": LAN_PORT, "secret": result.k, "expires_at": int(result.e)}
 	return {}

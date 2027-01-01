@@ -1,6 +1,6 @@
 # NetPotatoProbe
 
-An experimental Brotato online-co-op research Mod. It provides a **private Steam lobby**, one independent game client per player, compatibility checks, a host-authoritative practice wave, host and room-owner handover experiments, and local checkpoint recovery. It does not require a public room browser or a self-hosted cloud game server.
+An experimental Brotato online-co-op research Mod. It provides **private Steam and LAN rooms**, one independent game client per player, compatibility checks, native character/weapon/difficulty selection, synchronized native combat, and local checkpoint recovery. It does not require a public room browser or a self-hosted cloud game server. Native runs remain incomplete; see the limitations and validation scope below.
 
 The room opens in a large rounded panel with a margin on every side. **Collapse** shrinks the panel into the top-right signal button without disconnecting. Click anywhere on that button or select **Online Co-op** again to expand the same panel. The button shows network round-trip time to the current host: **0 ms** with three green bars for a local host, measured ping for a remote host, or **-- ms** without a reading. **Leave Room** plays a short TV-style power-off animation before disconnecting. Changing scenes outside the online flow can still end the session.
 
@@ -13,7 +13,7 @@ After defeat, move with the usual controls to explore as a ghost. **Q / E** cycl
 1. **Everyone:** Install the same trusted `NetPotatoProbe-<version>-bundled.zip` in Mod Loader's `mods` folder and enable it. Keep the ZIP intact, with only one version installed. Use matching game builds, DLC and enabled Mods. Restore your normal launch options if you previously used the isolated test script. No NetPotato launch options or separate EXE download are needed.
 2. **Host:** Open **Online Co-op** from the main menu. The Mod collects its compatibility manifest once during startup; opening this page reuses the cached result. Choose **Steam** for Internet play or **LAN** for a trusted local network. Create a private room, select **Copy private invitation code** and send it privately.
 3. **Guest:** Copy the entire code, open **Online Co-op** and select **Join from clipboard**. The code selects the transport. You can also paste into the invitation field. Do not enter a separate IP address, room number or Steam ID.
-4. **Host:** Wait for mutual verification and a latency reading, then select **Start Practice**. For an unfinished session, see [recovery](#resume-after-everyone-exits).
+4. **Host:** Wait for mutual verification and a latency reading, then select **Start Run**. Each player chooses their character and weapon using the original menus; the host chooses the shared zone and difficulty. The game loads the original battle scene, not the synthetic practice arena. For an unfinished session, see [recovery](#resume-after-everyone-exits).
 
 Steam handles Internet routing, including direct or relay connections where available. The Mod never lists public rooms or forwards ports. **Invite Steam friends** opens the Steam overlay for the current private lobby when supported. Send the private code separately: the Steam invitation does not contain the Mod's room key. Guests join using the code, without typing a Steam ID. Steam can still require a platform invitation; non-friend admission needs a two-PC test.
 
@@ -167,7 +167,7 @@ invitation once the host has removed the old connection. Duplicate identities
 and players removed by the host are rejected. Rejoining a room does not by
 itself restore an interrupted battle.
 
-New LAN codes carry a secret, not a host address. Copying a code opens the host's discovery listener. Only joining with a LAN invitation triggers a guest search: up to four limited broadcasts on UDP `27463` over three seconds. These contain a random challenge and a keyed proof, not the key, roster or room name. A matching host replies directly. Other devices on the link can still observe discovery traffic. A verified private IPv4 reply starts ENet on UDP `27462` and a separate membership and compatibility check. Steam invitations never start LAN discovery.
+New LAN codes carry the private-room secret and up to eight local IPv4 address candidates. Treat the whole code as a credential; encoding does not encrypt it. Copying a code opens the host's discovery listener. Joining first tries bounded broadcast discovery on UDP `27463`, then tries the embedded addresses if discovery fails. Discovery uses a random challenge and a keyed proof rather than sending the secret. ENet on UDP `27462` still requires a separate membership and compatibility check. The address fallback does not bypass firewalls, network isolation or VLAN boundaries. Older address-free codes still depend on discovery. Steam invitations never start LAN discovery.
 
 LAN uses a host-relayed ENet star topology. In an idle, fully verified lobby, a host who leaves through the room UI can offer succession to the next member. Remaining clients reconnect automatically, repeat compatibility checks and use a newly derived secret; old invitations become invalid and removed players stay excluded. A collapsed room keeps its return control during reconnection and displays an unavailable RTT rather than a fabricated reading. This is a new lobby, not seamless continuation of combat. Sudden host loss, departure during combat or recovery, and restoration of the original owner's permissions are not covered by this LAN succession path.
 
@@ -287,7 +287,7 @@ If a code leaks, use **Invalidate old invitation** while alone in an idle room a
 
 ### 4. Play or resume
 
-After everyone passes verification, the owner can use the next two buttons after **Remove**: **Start Practice** for a new wave or **Resume Practice** for an interrupted one. Starting a new wave can replace the previous shared progress for this group.
+After everyone passes verification, the owner can select **Start Run** to enter the original selection menus, or **Resume Practice** for legacy checkpoint recovery. Starting a new run can replace the previous shared progress for this group. The synthetic practice harness is no longer the normal room start action.
 
 - Find your character by the green ring. Use your usual movement controls or a stick. Shooting is automatic. A downed player can watch until the timer expires or everyone falls.
 - Open room management to invite a returning player or remove a member. This stops your own input without pausing other players. Select the same control again to return to the arena.
@@ -346,7 +346,7 @@ The host sends the first snapshot and every tenth snapshot after it reliably. It
 
 This is separate from the Steam practice wave. The local two-process test deliberately skips a movement snapshot and checks bullet motion, duplicate packets and damage to one guest. It does not measure Steam latency. An ordinary projectile observed by the host physics loop that disappears between snapshots can still appear once at its final position. This is visual only, subject to the snapshot limit and packet delivery; it does not repeat damage. Special barrages, evolution puddles and native combat host migration are not covered.
 
-The development-only native run snapshots and restores the vanilla progress and run-data fields around a test session. Its two-process regression test reaches the second and third native waves, checks that each player's local gold remains separate, and verifies that the vanilla progress data and saved run state are unchanged when the run ends. This is local loopback coverage with saving disabled, not a guarantee for every third-party Mod or a real Steam session.
+The native run snapshots and restores vanilla progress and run-data fields around the online session. The new two-process ENet regression uses the room start action, original selection menus, original Main waves 1–3 and separate shops. It checks independent weapons and gold, and restores personal progress and saved-run data with saving enabled. This is same-machine loopback evidence, not a physical-LAN or Steam validation, a complete 20-wave campaign, or a guarantee for arbitrary third-party Mods. Mid-wave host migration and final-wave handling remain restricted.
 
 ### Continue with fewer players (development only)
 
