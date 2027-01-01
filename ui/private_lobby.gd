@@ -38,6 +38,8 @@ var copied_digest := ""
 var clipboard_api = OS
 var _exiting := false
 var _disconnecting := false
+var _layout_reading := []
+var layout_updates := 0
 const ROUTE_NAMES := {"auto": "NETP_ROUTE_AUTO", "lan": "NETP_ROUTE_LAN", "steam": "NETP_ROUTE_STEAM", "nat": "NETP_ROUTE_PUNCH"}
 
 
@@ -284,7 +286,12 @@ static func route_readings(paths: Array) -> String:
 func fit_layout() -> void:
 	if not visible:
 		return
+	var reading := [get_viewport_rect().size, $Frame/Header.get_combined_minimum_size(), $Frame/Footer.get_combined_minimum_size(), $Frame/Body/Layout.get_combined_minimum_size(), get_stylebox("panel").get_minimum_size(), TranslationServer.get_locale()]
+	if reading == _layout_reading:
+		return
 	fit_layout_for_size(get_viewport_rect().size)
+	_layout_reading = [get_viewport_rect().size, $Frame/Header.get_combined_minimum_size(), $Frame/Footer.get_combined_minimum_size(), $Frame/Body/Layout.get_combined_minimum_size(), get_stylebox("panel").get_minimum_size(), TranslationServer.get_locale()]
+	layout_updates += 1
 
 
 func fit_layout_for_size(viewport_size: Vector2) -> void:

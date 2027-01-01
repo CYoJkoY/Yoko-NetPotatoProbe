@@ -398,20 +398,25 @@ func collect_contacts(now: int, poses: Dictionary) -> void:
 	var spawner = _source.get_ref()
 	if not is_instance_valid(spawner) or not spawner.is_inside_tree() or spawner.is_queued_for_deletion() or spawner.get_tree().paused:
 		return
-	var projectiles := bullet_source.active()
 	var active := {}
 	for peer_id in poses:
 		if not _pending_contacts.has(peer_id) and now < poses[peer_id].get("contact_until", 0):
 			active[peer_id] = poses[peer_id]
 	if active.empty():
 		return
+	var region := Rect2()
+	var first := true
+	for peer_id in active:
+		var pose: Dictionary = active[peer_id]
+		var radius: float = pose.circle.radius
+		var bounds := Rect2(pose.transform.origin - Vector2.ONE * radius, Vector2.ONE * (2.0 * radius))
+		region = bounds if first else region.merge(bounds)
+		first = false
 	var target_count := _pending_contacts.size() + active.size()
-	for bullet in projectiles:
-		var power: int = bullet.get_damage()
-		if power > 0 and power <= MAX_DAMAGE:
-			_collect_contacts(bullet._hitbox._collision, bullet_source.birth(bullet), power, active, now, bullet)
-			if _pending_contacts.size() == target_count:
-				return
+	for bullet in bullet_source.active():
+		_collect_contacts(bullet._hitbox._collision, bullet_source.birth(bullet), 0, active, now, bullet, region)
+		if _pending_contacts.size() == target_count:
+			return
 	for enemy in spawner.enemies + spawner.bosses:
 		if not is_instance_valid(enemy) or enemy.dead or enemy._pending_die or enemy.is_queued_for_deletion():
 			continue
@@ -423,11 +428,20 @@ func collect_contacts(now: int, poses: Dictionary) -> void:
 				return
 
 
-func _collect_contacts(shape: CollisionShape2D, birth: int, damage: int, poses: Dictionary, now: int, bullet: Node = null) -> void:
+func _collect_contacts(shape: CollisionShape2D, birth: int, damage: int, poses: Dictionary, now: int, bullet: Node = null, region = null) -> void:
 	var transform := shape.global_transform
 	var radius := -1.0
 	if shape.shape is CircleShape2D:
 		radius = shape.shape.radius * sqrt(transform.x.length_squared() + transform.y.length_squared())
+	if bullet != null:
+		if radius > 0.0 and region != null:
+			var point := transform.origin
+			var end: Vector2 = region.end
+			if point.x + radius < region.position.x or point.y + radius < region.position.y or point.x - radius > end.x or point.y - radius > end.y:
+				return
+		damage = bullet.get_damage()
+		if damage <= 0 or damage > MAX_DAMAGE:
+			return
 	for peer_id in poses:
 		var pose: Dictionary = poses[peer_id]
 		if _pending_contacts.has(peer_id) or now >= pose.get("contact_until", 0):

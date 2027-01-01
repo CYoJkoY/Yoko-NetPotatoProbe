@@ -374,6 +374,8 @@ func test_pooled_bullet(arena: Node) -> bool:
 	assert(stream.bullet_source.sample().empty())
 	assert(spawn_bullet(arena, point, 0) == bullet)
 	stream.collect_contacts(503, {})
+	assert(not stream.bullet_source._births.has(bullet))
+	assert(stream.bullet_source.active().has(bullet))
 	assert(stream.bullet_source.birth(bullet) == 3)
 	bullet.stop()
 	assert(spawn_bullet(arena, point + Vector2(20, 0), 0) == bullet)

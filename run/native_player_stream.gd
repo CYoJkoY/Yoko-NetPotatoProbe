@@ -15,6 +15,7 @@ const INTERVAL_MS := Timeline.INTERVAL_MS
 const CONTACT_MAX_AGE_MS := 250
 const TIMEOUT_MS := 1500
 const MAX_COORD := 1000000
+const APPEARANCE_SCAN_MS := 5000
 
 var checkpoint := ""
 var poses := {}
@@ -23,6 +24,11 @@ var defeated := {}
 var appearances := {}
 var character_names := {}
 var _next_appearance := 0
+var _local_appearance := {}
+var _appearance_payload := ""
+var _appearance_epoch := ""
+var _appearance_delivered := {}
+var _contact_circles := {}
 var ghost_source: WeakRef
 var _source: WeakRef
 var _sequences := {}
@@ -63,6 +69,32 @@ func remove_peer(peer_id: int) -> void:
 	_timelines.erase(peer_id)
 	_appearance_sequences.erase(peer_id)
 	_authority_states.erase(peer_id)
+	_appearance_delivered.erase(peer_id)
+	_contact_circles.erase(peer_id)
+
+
+func mark_appearance_dirty() -> void:
+	_next_appearance = 0
+
+
+func appearance_payload(epoch: String) -> String:
+	if _local_appearance.empty():
+		return ""
+	if _appearance_payload.empty() or _appearance_epoch != epoch:
+		_appearance_epoch = epoch
+		_appearance_delivered.clear()
+		var message := _local_appearance.duplicate()
+		message.epoch = epoch
+		_appearance_payload = JSON.print(message)
+	return _appearance_payload
+
+
+func needs_appearance(peer_id: int) -> bool:
+	return not _local_appearance.empty() and not _appearance_delivered.has(peer_id)
+
+
+func appearance_sent(peer_id: int) -> void:
+	_appearance_delivered[peer_id] = true
 
 
 func enable_movement(local_id: int, authority: int, bounds: Rect2, constrain: bool) -> void:
@@ -134,13 +166,19 @@ func sample(now: int) -> Dictionary:
 		pose["movement"] = movement.packet(Movement.WIRE_COMMANDS)
 		pose.movement["borders"] = _constrain
 	if now >= _next_appearance:
-		_next_appearance = now + 1000
+		_next_appearance = now + APPEARANCE_SCAN_MS
 		var look := Appearance.capture(player)
 		if not look.empty():
-			pose["appearance"] = look
+			var character := ""
 			var run = player.get_node_or_null("/root/RunData")
 			if run != null and run.get_player_count() == 1 and run.get_player_character(0) != null:
-				pose["character"] = run.get_player_character(0).name
+				character = run.get_player_character(0).name
+			if look != _local_appearance.get("appearance", []) or character != _local_appearance.get("character", ""):
+				_local_appearance = {"type": APPEARANCE_PACKET, "checkpoint": checkpoint, "sequence": _sequence, "appearance": look, "character": character}
+				_appearance_payload = ""
+				_appearance_delivered.clear()
+				pose["appearance"] = look
+				pose["character"] = character
 	var shape: CollisionShape2D = player._hurtbox._collision
 	if not player.dead and not shape.disabled and shape.shape is CircleShape2D:
 		pose.hurt = [round(shape.global_position.x), round(shape.global_position.y), round(shape.shape.radius * abs(shape.global_scale.x))]
@@ -170,8 +208,10 @@ func receive(peer_id: int, message: Dictionary, now: int, probe: Reference = nul
 		if not hurt is Array or hurt.size() != 3 or not _valid_coordinate(hurt[0]) or not _valid_coordinate(hurt[1]) or not Store.valid_number(hurt[2], 1) or hurt[2] > 512:
 			return false
 		if age < CONTACT_MAX_AGE_MS and message.alive:
-			var circle := CircleShape2D.new()
-			circle.radius = hurt[2]
+			var circle: CircleShape2D = _contact_circles.get(peer_id)
+			if circle == null or circle.radius != hurt[2]:
+				circle = CircleShape2D.new()
+				circle.radius = hurt[2]
 			pose.circle = circle
 			pose.transform = Transform2D(0.0, Vector2(hurt[0], hurt[1]))
 			pose.contact_until = sampled_at + CONTACT_MAX_AGE_MS
@@ -193,6 +233,8 @@ func receive(peer_id: int, message: Dictionary, now: int, probe: Reference = nul
 		character_names[peer_id] = message.get("character", "")
 		_appearance_sequences[peer_id] = int(message.sequence)
 	_sequences[peer_id] = int(message.sequence)
+	if pose.has("circle"):
+		_contact_circles[peer_id] = pose.circle
 	if message.alive:
 		defeated.erase(peer_id)
 		ghosts.erase(peer_id)
@@ -234,6 +276,8 @@ func prune(now: int) -> void:
 	for peer_id in poses.keys():
 		if now >= poses[peer_id].expires:
 			poses.erase(peer_id)
+			_appearance_delivered.erase(peer_id)
+			_contact_circles.erase(peer_id)
 			_timelines.erase(peer_id)
 			emit_signal("pose_changed", peer_id)
 

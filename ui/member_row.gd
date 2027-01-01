@@ -27,6 +27,8 @@ var border := Color.black
 var flow := ColorRect.new()
 var unknown: Texture
 var empty := true
+var _reading := []
+var refresh_count := 0
 
 
 func configure(target: Object, _seat: int) -> void:
@@ -105,6 +107,11 @@ func configure(target: Object, _seat: int) -> void:
 
 
 func show_empty(seat: int, can_invite := false) -> void:
+	var reading := [seat, can_invite, TranslationServer.get_locale()]
+	if reading == _reading:
+		return
+	_reading = reading
+	refresh_count += 1
 	peer_id = 0
 	empty = true
 	owner_state = false
@@ -125,13 +132,22 @@ func show_empty(seat: int, can_invite := false) -> void:
 
 
 func show_player(member: Dictionary, local: bool, moderator: bool, profiles: Reference, route: String, editable := true) -> void:
+	var identity := int(member.id)
+	var fallback: String = I18n.text("NETP_LAN_ALIAS") % (identity % 0x1000000)
+	var display_name: String = profiles.nickname(identity, fallback) if profiles != null else fallback
+	var avatar: Texture = profiles.avatar(identity) if profiles != null else null
+	var quality: Dictionary = member.get("quality", {})
+	var reading := [identity, member.owner, member.rtt_ms, member.timeout, member.ready, member.get("offline", false), member.get("player_ready", false), quality.get("switching"), quality.get("samples"), quality.get("misses"), quality.get("jitter"), local, moderator, profiles != null, route, editable, display_name, avatar, TranslationServer.get_locale()]
+	if reading == _reading:
+		return
+	_reading = reading
+	refresh_count += 1
 	peer_id = int(member.id)
 	empty = false
 	owner_state = member.owner
-	var fallback: String = I18n.text("NETP_LAN_ALIAS") % (peer_id % 0x1000000)
-	nickname.hint_tooltip = profiles.nickname(peer_id, fallback) if profiles != null else fallback
+	nickname.hint_tooltip = display_name
 	_fit_nickname()
-	portrait.texture = profiles.avatar(peer_id) if profiles != null else null
+	portrait.texture = avatar
 	if portrait.texture == null:
 		portrait.texture = unknown
 	portrait.show()
@@ -144,8 +160,8 @@ func show_player(member: Dictionary, local: bool, moderator: bool, profiles: Ref
 	latency.show()
 	latency.target = ""
 	latency.set_reading(int(member.rtt_ms), bool(member.timeout), bool(member.ready))
-	latency.set_quality(member.get("quality", {}))
 	latency.hint_tooltip = route + "\n" + I18n.text("NETP_MEMBER_RTT")
+	latency.set_quality(quality)
 	var offline: bool = member.get("offline", false) or member.get("timeout", false)
 	var prepared: bool = member.get("player_ready", false) and not offline
 	var state_key := "NETP_SEAT_DISCONNECTED" if offline else ("NETP_SEAT_READY" if prepared else ("NETP_SEAT_NOT_READY" if member.ready else "NETP_VERIFYING"))

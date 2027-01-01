@@ -1306,10 +1306,8 @@ func _poll_enemies(now: int) -> void:
 		var pose: Dictionary = players.sample(now)
 		if not pose.empty():
 			pose.epoch = checkpoints.enemy_stream.epoch()
-			var appearance_payload := ""
+			var appearance_payload: String = players.appearance_payload(pose.epoch)
 			if pose.has("appearance"):
-				var appearance := {"type": NativePlayerStream.APPEARANCE_PACKET, "checkpoint": pose.checkpoint, "epoch": pose.epoch, "sequence": pose.sequence, "appearance": pose.appearance, "character": pose.get("character", "")}
-				appearance_payload = JSON.print(appearance)
 				pose.erase("appearance")
 				pose.erase("character")
 			var pose_payload := JSON.print(pose)
@@ -1321,8 +1319,9 @@ func _poll_enemies(now: int) -> void:
 			for peer_id in checkpoints.peers:
 				var payload := pose_payload if peer_id == checkpoints.enemy_stream.host else presentation_payload
 				send_payload(peer_id, payload, P2P_SEND_UNRELIABLE_NO_DELAY)
-				if not appearance_payload.empty():
-					send_payload(peer_id, appearance_payload, P2P_SEND_RELIABLE)
+				if not appearance_payload.empty() and players.needs_appearance(peer_id):
+					if send_payload(peer_id, appearance_payload, P2P_SEND_RELIABLE):
+						players.appearance_sent(peer_id)
 
 
 func _send_native_motion(message: Dictionary, poses: Dictionary, now: int) -> void:

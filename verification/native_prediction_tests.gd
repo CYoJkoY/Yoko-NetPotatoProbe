@@ -280,6 +280,22 @@ func test_wire_delivery() -> bool:
 	guest.steam.deliver_to(host.steam)
 	host._read_packets(200)
 	assert(host.checkpoints.player_stream.appearances[GUEST].size() == PlayerStream.Appearance.MAX_PARTS)
+	guest.steam.sent_packets.clear()
+	guest._poll_enemies(250)
+	for packet in guest.steam.sent_packets:
+		assert(guest._packet_message(GUEST, packet.data).get("type") != PlayerStream.APPEARANCE_PACKET)
+	guest.checkpoints.player_stream._appearance_delivered.clear()
+	guest.steam.reject_packets = true
+	guest._poll_enemies(300)
+	assert(guest.checkpoints.player_stream.needs_appearance(HOST))
+	guest.steam.reject_packets = false
+	guest.steam.sent_packets.clear()
+	guest._poll_enemies(350)
+	var retry_count := 0
+	for packet in guest.steam.sent_packets:
+		if guest._packet_message(GUEST, packet.data).get("type") == PlayerStream.APPEARANCE_PACKET:
+			retry_count += 1
+	assert(retry_count == 1 and not guest.checkpoints.player_stream.needs_appearance(HOST))
 	assert(not host.checkpoints.player_stream.receive_appearance(GUEST, appearance))
 	appearance.sequence += 1
 	appearance.checkpoint = "wrong checkpoint".sha256_text()
