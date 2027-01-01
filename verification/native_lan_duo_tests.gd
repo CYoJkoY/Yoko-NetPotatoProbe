@@ -144,18 +144,44 @@ func run_tests() -> void:
 	assert(remote_view._sprites[peer_id].get_node("Character").text == tr(session.checkpoints.player_stream.character_names[peer_id]))
 	print("NetPotatoProbe: remote pose and outfit received")
 	var pause_menu = get_current_scene()._pause_menu
+	var local_player: Node2D = current_scene._players[0]
+	var physics_before: bool = local_player.is_physics_processing()
+	var movement_before: bool = local_player._can_move
 	yield(press_escape(), "completed")
 	if not pause_menu._netp_open or paused:
 		printerr("NetPotatoProbe: ESC did not open online menu, paused=", paused, " visible=", pause_menu.visible, " enabled=", pause_menu.enabled)
 		quit(1)
 		return
+	assert(local_player.is_physics_processing() == physics_before)
+	assert(not local_player._can_move)
+	var bonus_before: float = local_player.decaying_bonus_speed
+	local_player.decaying_bonus_speed = 100.0
 	var pause_deadline := OS.get_ticks_msec() + 2200
 	while OS.get_ticks_msec() < pause_deadline:
 		exchange_packets(session, peer_id)
 		yield(self, "idle_frame")
 	assert(progress.netp_run_active() and not session.checkpoints.player_stream.poses.empty())
+	assert(local_player.decaying_bonus_speed < 100.0)
+	local_player.decaying_bonus_speed = bonus_before
 	yield(press_escape(), "completed")
 	assert(not pause_menu._netp_open and not paused and progress.netp_run_active())
+	assert(local_player.is_physics_processing() == physics_before and local_player._can_move == movement_before)
+	local_player._can_move = false
+	local_player.set_physics_process(false)
+	yield(press_escape(), "completed")
+	yield(press_escape(), "completed")
+	assert(not local_player._can_move and not local_player.is_physics_processing())
+	local_player._can_move = movement_before
+	local_player.set_physics_process(physics_before)
+	for flag in ["dead", "cleaning_up"]:
+		local_player._can_move = true
+		pause_menu._set_local_input(false)
+		local_player.set(flag, true)
+		pause_menu._set_local_input(true)
+		assert(not local_player._can_move)
+		local_player.set(flag, false)
+	local_player._can_move = movement_before
+	print("NetPotatoProbe: PASS local pause preserves physics, decaying speed, movement locks and death/cleanup locks")
 	print("NetPotatoProbe: PASS online ESC keeps network and native arena alive; remote appearance received")
 	print("NetPotatoProbe: PASS room button to original character, weapon, difficulty and Main, independent selected weapon")
 	run.players_data[0].gold = 80 if host_side else 120

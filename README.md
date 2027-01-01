@@ -12,6 +12,13 @@ Native selection menus collect votes for **character, map and difficulty**. Each
 
 [Download the release](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/releases/latest) · [Build history](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/actions/workflows/release.yml) · [Report a problem](https://github.com/CYoJkoY/Yoko-NetPotatoProbe/issues)
 
+## Core audit — v0.4.63
+
+- The online pause menu blocks local movement without stopping player physics. Speed decay and combat updates continue; closing the menu preserves earlier movement/physics locks and never re-enables a dead or cleaning-up player.
+- Remote players remain visible as a default potato when all transmitted outfit resources are unavailable locally. Valid outfit parts and character captions are preserved, without changing the transmitted appearance.
+- Remote rendering reuses its removal list, translates character captions only when their key or language changes, and retains the existing avatar and outfit on unchanged frames. These changes do not alter the wire protocol or introduce another worker round trip.
+- Regression coverage includes original Main combat, local pause isolation, remote living/ghost transitions, packet-loss and settlement guards, and two local ENet processes advancing through waves 1–3 with separate shops. See [testing evidence and limitations](docs/testing.md); same-machine checks do not establish cross-device Steam/NAT/LAN performance or universal third-party Mod compatibility.
+
 ## Localization
 
 All player-facing Mod text uses translation keys. `translations/NetPotatoProbe.csv`

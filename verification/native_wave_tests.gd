@@ -47,7 +47,7 @@ class DestinationStore:
 
 
 func run_tests() -> void:
-	if not OS.has_feature("editor") or Engine.has_singleton("Steam") or not OS.get_cmdline_args().has("--disable-mods"):
+	if not OS.has_feature("editor") or Engine.has_singleton("Steam") or OS.get_cmdline_args().has("--disable-mods"):
 		quit(1)
 		return
 	create_timer(18.0).connect("timeout", self, "quit", [1])
@@ -68,6 +68,7 @@ func run_tests() -> void:
 	var host := make_session(HOST, GUEST)
 	var guest := make_session(GUEST, HOST)
 	var adapter: Script = load("res://mods-unpacked/Yoko-NetPotatoProbe/run/solo_run_adapter.gd")
+	assert(progress.netp_begin_isolation(previous))
 	initialize_run(run)
 	for session in [host, guest]:
 		var store := MemoryStore.new()
@@ -156,7 +157,8 @@ func run_tests() -> void:
 	var player_view: Node = arena._entities_container.get_node("RemotePlayers")
 	yield(self, "idle_frame")
 	yield(self, "idle_frame")
-	assert(player_view.get_child_count() == 1 and player_view.get_child(0) is Sprite)
+	assert(player_view.get_child_count() == 1 and player_view.get_child(0) is Node2D)
+	assert(player_view.get_child(0).get_child(1) is Sprite)
 	assert(player_view.get_child(0).global_position == Vector2(pose.x, pose.y))
 	assert(arena._players.size() == 1 and arena._players_ui.size() == 1)
 	var players: Reference = guest.checkpoints.player_stream
@@ -176,9 +178,12 @@ func run_tests() -> void:
 	assert(players.poses[HOST].position == Vector2(pose.x, pose.y))
 	moved.epoch = mirror.epoch()
 	guest._handle_payload(HOST, JSON.print(moved), sample_time)
+	assert(players.poses[HOST].position == Vector2(moved.x, moved.y))
 	while OS.get_ticks_msec() - sample_time < 600:
 		yield(self, "idle_frame")
-	assert(player_view.get_child(0).global_position.distance_to(Vector2(moved.x, moved.y)) < 5.0)
+	var rendered: Vector2 = players.render_position(HOST, OS.get_ticks_msec())
+	assert(player_view.get_child(0).global_position.distance_to(rendered) < 1.0)
+	assert(rendered.x >= moved.x and rendered.distance_to(Vector2(moved.x, moved.y)) <= PlayerStream.Timeline.MAX_LEAD_DISTANCE)
 	players.prune(sample_time + PlayerStream.TIMEOUT_MS)
 	yield(self, "idle_frame")
 	yield(self, "idle_frame")
@@ -206,6 +211,7 @@ func run_tests() -> void:
 	yield(self, "idle_frame")
 	assert(not is_instance_valid(arena) and current_scene == previous and JSON.print(progress.saved_run_state) == original)
 	assert(not run.wave_in_progress and run.wave_timer == null)
+	assert(progress.netp_end_isolation() and not progress.netp_progress_isolated())
 	host.free()
 	guest.free()
 	print("NetPotatoProbe: PASS full Main, solo HUD, native spawns, remote poses and timeout teardown; simulated transport")

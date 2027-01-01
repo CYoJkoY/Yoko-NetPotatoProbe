@@ -1,5 +1,14 @@
 # Testing and cross-device readiness
 
+## v0.4.63 — Native combat boundaries and remote presentation (Issue #89)
+
+- `player_appearance_tests.gd` covers missing/empty/mixed outfits, fallback replacement, transform/flip preservation, unchanged input and caption survival. It also exercises 1,000 render updates without replacing the avatar or outfit, language invalidation, living-to-ghost transitions and cache removal.
+- `native_lan_duo_tests.gd` checks real Escape open/close input without ending the run, active physics and speed decay during the local menu, preservation of earlier physics/movement locks, and death/cleanup guards. Both local ENet processes must reach Main waves 1–3, separate shops and personal save restoration.
+- The previously stale `native_wave_tests.gd` now requires the Mod Loader and enters the same progress isolation boundary as a normal online run. Its rendering assertions cover composite avatars and the bounded extrapolation already present in the player timeline rather than assuming a single Sprite or a motionless final sample.
+- Existing network budget, timing, session and setup-vote regressions remain required. `offline_pause_tests.gd` verifies that normal single-player still pauses globally.
+- Run `lan_transport_tests.gd` and the `native-lan` duo runner sequentially: both bind UDP port 27462. Concurrent runs compete for the same listener and fail the host-open assertion before testing transport behavior.
+- This is local regression evidence, not a new CPU benchmark, a cross-device test, a claim of seamless live combat migration, or a promise that arbitrary third-party Mod state synchronizes automatically. The localized UI and network protocol remain unchanged.
+
 ## v0.4.62 — Owner decisions without a local vote (Issue #87)
 
 - The setup controller now tracks the active original selection page independently of whether the local player has voted. Published owner decisions therefore advance an idle player, while weapon selection remains independent and late submissions for an inactive stage are ignored.
@@ -66,7 +75,8 @@ node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Y
 node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/live_wave_tests.gd
 node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/native_motion_codec_tests.gd
 node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/motion_stage_tests.gd
-node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/native_wave_tests.gd
+node <runner> --project . -- --no-window -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/native_wave_tests.gd
+node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/player_appearance_tests.gd
 node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/network_budget_tests.gd
 node <runner> --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/worker_policy_tests.gd
 ```

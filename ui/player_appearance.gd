@@ -1,6 +1,7 @@
 extends Reference
 
 const MAX_PARTS := 32
+const DEFAULT_TEXTURE = preload("res://entities/units/player/potato.png")
 
 
 static func capture(player: Node) -> Array:
@@ -52,6 +53,7 @@ static func apply(target: Node2D, parts: Array) -> void:
 		if child is Sprite:
 			target.remove_child(child)
 			child.queue_free()
+	var applied := false
 	for part in parts:
 		if not ResourceLoader.exists(part[0]):
 			continue
@@ -68,4 +70,10 @@ static func apply(target: Node2D, parts: Array) -> void:
 		sprite.show_behind_parent = part[9]
 		if part.size() == 11:
 			sprite.rotation = part[10]
+		target.add_child(sprite)
+		applied = true
+	if not applied:
+		var sprite := Sprite.new()
+		sprite.texture = DEFAULT_TEXTURE
+		sprite.offset = Vector2(0, -24)
 		target.add_child(sprite)
