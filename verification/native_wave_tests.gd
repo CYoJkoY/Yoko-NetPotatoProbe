@@ -73,7 +73,7 @@ func run_tests() -> void:
 	for session in [host, guest]:
 		var store := MemoryStore.new()
 		assert(store.configure(run_id, str(session.steam.local_id), [str(HOST), str(GUEST)], manifest))
-		store.state = adapter.encode_current(progress)
+		store.state = JSON.parse(JSON.print(adapter.encode_current(progress))).result
 		assert(not store.state.empty())
 		session.checkpoints.store = store
 		session.checkpoints.prepared_wave = store.identity
@@ -199,7 +199,12 @@ func run_tests() -> void:
 	yield(self, "idle_frame")
 	assert(player_view.get_child_count() == 1 and player_view.get_child(0).modulate == player_view.Spectator.TINT)
 	players.prune(OS.get_ticks_msec() + PlayerStream.TIMEOUT_MS)
-	assert(players.ghosts.empty())
+	assert(players.ghosts.empty() and players.defeated.has(HOST))
+	assert(not players.receive(HOST, pose, OS.get_ticks_msec()) and players.defeated.has(HOST))
+	moved.sequence += 1
+	moved.sample_ms += 100
+	moved.alive = true
+	assert(players.receive(HOST, moved, OS.get_ticks_msec()) and not players.defeated.has(HOST))
 	yield(create_timer(2.5), "timeout")
 	assert(arena._entity_spawner.enemies.empty() and arena._entity_spawner.queue_to_spawn.empty())
 	assert(arena._entity_spawner.active_births == 0 and arena._players.size() == 1)
@@ -298,9 +303,6 @@ func test_finish_barrier(host: Node, guest: Node, checkpoint: String) -> bool:
 	reply = JSON.parse(remote.receive(HOST, request, 10103)).result
 	local.receive(GUEST, reply, 10104)
 	assert(host.shared_checkpoint(10104).id == checkpoint)
-	host.steam.members = [HOST]
-	assert(host.shared_checkpoint(10104).empty())
-	host.steam.members = [HOST, GUEST]
 	host.fail_wave(local, "interrupted settlement")
 	assert(local.finished_epoch.empty() and not local.ready(10104))
 	assert(not remote.finished_epoch.empty())
@@ -308,7 +310,7 @@ func test_finish_barrier(host: Node, guest: Node, checkpoint: String) -> bool:
 		exchange.invalidate_query()
 		exchange.finished_epoch = ""
 		exchange.prepared_wave = checkpoint
-	print("NetPotatoProbe: PASS finish barrier: pending rewards, epoch, timeout, retry and roster change")
+	print("NetPotatoProbe: PASS finish barrier: pending rewards, epoch, timeout and retry")
 	return true
 
 

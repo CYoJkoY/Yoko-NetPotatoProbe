@@ -7,6 +7,8 @@ const RemotePlayers = preload("../ui/remote_players.gd")
 const RemoteTarget = preload("../ui/remote_target.gd")
 const EnemyTargets = preload("native_enemy_targets.gd")
 const LatencyIndicator = preload("../ui/latency_indicator.gd")
+const RunRules = preload("native_run_rules.gd")
+const Results = preload("../ui/run_results.gd")
 
 var _session: Node
 var _checkpoint := ""
@@ -17,6 +19,8 @@ var _exchange: Reference
 var _ending_epoch := ""
 var _deadline := 0
 var _retry := 0
+var _next_team_check := 0
+var _recovering := false
 
 
 func _input(event: InputEvent) -> void:
@@ -56,7 +60,7 @@ func prepare(arena: Node, session: Node, checkpoint: String) -> bool:
 
 func _supported_wave() -> bool:
 	var zone = ZoneService.get_zone_data(RunData.current_zone)
-	return zone != null and not RunData.is_endless_run and RunData.current_wave >= 1 and RunData.current_wave <= min(RunData.nb_of_waves, zone.waves_data.size())
+	return zone != null and RunData.current_wave >= 1 and (RunData.is_endless_run or RunData.current_wave <= min(RunData.nb_of_waves, zone.waves_data.size()))
 
 
 func _ready() -> void:
@@ -68,11 +72,16 @@ func _ready() -> void:
 		return
 	arena.get_node("UI/PauseMenu").set_process_input(false)
 	var spawner := arena.get_node("EntitySpawner")
+	if _session.native_rules != null:
+		_session.native_rules.wave = RunData.current_wave
+		_session.native_rules.final_wave = RunData.nb_of_waves
 	var authority: bool = Adapter.enemy_authority(_session) == _session.local_player_id()
 	if not Adapter.open_enemy_stream(_session, _checkpoint, OS.get_ticks_msec(), spawner if authority else null):
 		arena.queue_free()
 		return
 	_stream = _exchange.enemy_stream
+	_session.native_handover_pending = false
+	_session.connect("native_authority_lost", self, "netp_on_authority_lost")
 	var overlay := CanvasLayer.new()
 	overlay.name = "NetPotatoLatencyHUD"
 	overlay.layer = 20
@@ -108,6 +117,7 @@ func _ready() -> void:
 		_stream.bullet_source.container = arena.get_node("EnemyProjectiles")
 		half_timer.connect("timeout", self, "netp_on_halfway", [], CONNECT_ONESHOT)
 		_stream.connect("damage_requested", self, "netp_apply_hit")
+		_stream.connect("damage_recorded", self, "netp_record_damage")
 	else:
 		half_timer.disconnect("timeout", arena, "_on_HalfWaveTimer_timeout")
 		_stream.connect("wave_clock", self, "netp_on_wave_clock")
@@ -142,15 +152,15 @@ func _abort(reason: String) -> void:
 
 
 func _process(_delta: float) -> void:
-	var now := OS.get_ticks_msec()
+	netp_poll_rewards(OS.get_ticks_msec())
+
+
+func netp_poll_rewards(now: int) -> void:
 	var previous = _previous.get_ref()
 	if not _valid_boundary() or not is_instance_valid(previous) or not previous.is_inside_tree() or previous.is_queued_for_deletion():
 		_abort("NETP_ERR_RUN_CHANGED")
 		return
 	if _deadline == 0:
-		return
-	if now >= _deadline:
-		_abort("NETP_ERR_RUN_TIMEOUT")
 		return
 	if _exchange.ready(now):
 		set_process(false)
@@ -167,7 +177,49 @@ func _process(_delta: float) -> void:
 
 func _physics_process(_delta: float) -> void:
 	if _valid_combat() and _exchange.player_stream != null:
-		_stream.collect_contacts(OS.get_ticks_msec(), _exchange.player_stream.poses)
+		var now := OS.get_ticks_msec()
+		_stream.collect_contacts(now, _exchange.player_stream.poses)
+		if now >= _next_team_check:
+			_next_team_check = now + 250
+			_record_deaths()
+			if _stream.host == _session.local_player_id() and _team_dead():
+				netp_finish_authority()
+
+
+func netp_on_authority_lost() -> void:
+	if _recovering or not _valid_arena():
+		return
+	_recovering = true
+	set_process(false)
+	set_physics_process(false)
+	call_deferred("netp_recover_authority")
+
+
+func netp_recover_authority() -> void:
+	if not _valid_arena():
+		return
+	if _stream.is_connected("closed", get_parent(), "queue_free"):
+		_stream.disconnect("closed", get_parent(), "queue_free")
+	_session.close_enemy_stream()
+	ProgressData.netp_recover_wave(get_parent(), _previous, _session)
+
+
+func _record_deaths() -> void:
+	if _session.native_rules == null or _stream.host != _session.local_player_id():
+		return
+	for peer in _exchange.player_stream.defeated:
+		_session.native_rules.record_death(peer, RunData.current_wave)
+	if get_parent()._players[0].dead:
+		_session.native_rules.record_death(_session.local_player_id(), RunData.current_wave)
+
+
+func _team_dead() -> bool:
+	if not get_parent()._players[0].dead:
+		return false
+	for peer in _exchange.peers:
+		if not _exchange.player_stream.defeated.has(peer):
+			return false
+	return true
 
 
 func _exit_tree() -> void:
@@ -191,10 +243,15 @@ func netp_finish_authority() -> void:
 		return
 	var now := OS.get_ticks_msec()
 	var message: Dictionary = _stream.finish_message(now)
-	_exchange.player_stream.prune(now)
-	if message.empty() or (get_parent()._players[0].dead and _exchange.player_stream.poses.empty()):
+	if message.empty() or _session.native_rules == null:
 		_abort("NETP_ERR_SETTLEMENT")
 		return
+	_record_deaths()
+	var rules: Reference = _session.native_rules
+	rules.wave = RunData.current_wave
+	rules.outcome = RunRules.defeat_result(RunData.current_wave, RunData.nb_of_waves) if _team_dead() else RunRules.completed_result(RunData.current_wave, RunData.nb_of_waves, RunData.is_endless_run, RunData.all_last_wave_bosses_killed)
+	rules.revision += 1
+	message["run_summary"] = rules.snapshot()
 	for peer_id in _exchange.peers:
 		if not _session.send_payload(peer_id, JSON.print(message)):
 			_abort("NETP_ERR_LAUNCH_SEND")
@@ -206,10 +263,16 @@ func netp_finish_wave(epoch: String) -> void:
 	var arena := get_parent()
 	if not active() or not _ending_epoch.empty() or not is_instance_valid(_session) or _session.checkpoints != _exchange or not ProgressData.netp_progress_isolated() or arena != get_tree().current_scene or arena.is_queued_for_deletion():
 		return
+	if _session.native_rules == null or not _session.native_rules.accept(_stream.finish_summary):
+		_abort("NETP_ERR_RUN_CHANGED")
+		return
 	_ending_epoch = epoch
 	_stream.disconnect("closed", arena, "queue_free")
 	_session.close_enemy_stream(_stream)
 	_exchange.prepared_wave = ""
+	if not _session.native_rules.outcome.empty():
+		call_deferred("_show_results")
+		return
 	set_process(true)
 	arena._pause_menu.enabled = false
 	arena._pause_menu.set_process_input(false)
@@ -220,6 +283,19 @@ func netp_finish_wave(epoch: String) -> void:
 		_abort("NETP_ERR_RUN_CHANGED")
 		return
 	arena._on_WaveTimer_timeout()
+
+
+func _show_results() -> void:
+	var previous = _previous.get_ref()
+	if not is_instance_valid(previous) or not is_instance_valid(_session):
+		return
+	var page := Results.new()
+	page.summary = _session.native_rules.snapshot()
+	page.session = _session
+	_exchange.cancel_transition()
+	_session.complete_native_run()
+	ProgressData.netp_retire_arena(get_parent(), _previous)
+	previous.call_deferred("add_child", page)
 
 
 func netp_process_rewards() -> void:
@@ -246,7 +322,7 @@ func netp_rewards_done() -> void:
 	get_parent()._upgrades_ui.hide()
 	_exchange.invalidate_query()
 	_exchange.finished_epoch = _ending_epoch
-	_deadline = OS.get_ticks_msec() + 30000
+	_deadline = 1
 
 
 func netp_isolate_defeat() -> void:
@@ -308,6 +384,11 @@ func netp_on_contact(damage: int) -> void:
 func netp_apply_hit(enemy: Node, damage: int) -> void:
 	if _valid_combat():
 		enemy.take_damage(damage, TakeDamageArgs.new(RunData.DUMMY_PLAYER_INDEX))
+
+
+func netp_record_damage(peer_id: int, amount: int) -> void:
+	if _session.native_rules != null:
+		_session.native_rules.add_damage(peer_id, amount)
 
 
 func netp_drop_materials(position: Vector2, base_value: int, spread: int, guaranteed: bool) -> void:

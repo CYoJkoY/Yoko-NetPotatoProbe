@@ -16,6 +16,8 @@ var netp_initialized := false
 var netp_ready := false
 var netp_saved := ""
 var netp_wave := ""
+var netp_mode_panel: PopupPanel
+var netp_mode_label: Label
 
 
 func fill_shop_items(player_locked_items: Array, player_index: int, just_entered_shop: bool = false) -> void:
@@ -56,6 +58,8 @@ func _ready() -> void:
 		if not netp_guard_signal(popup, event, "_on_" + event):
 			return
 	netp_initialized = true
+	if RunData.current_wave == RunData.nb_of_waves - 1 and netp_session.native_rules != null:
+		netp_build_mode_vote()
 
 
 func update_go_next_button_text() -> void:
@@ -96,16 +100,22 @@ func _on_tree_exited() -> void:
 func _on_GoButton_pressed(player_index: int) -> void:
 	if not netp_can_act(player_index):
 		return
+	if RunData.current_wave == RunData.nb_of_waves - 1 and netp_session.native_rules != null:
+		if not netp_session.native_rules.mode_decided:
+			netp_mode_panel.popup_centered()
+			return
+		RunData.is_endless_run = netp_session.native_rules.endless
 	var reason := SoloRunAdapter.wave_blocker(RunData.players_data[0], RunData.locked_shop_items[0], RunData.current_wave, RunData.nb_of_waves, RunData.is_endless_run, RunData.current_zone)
 	if not reason.empty():
 		_get_go_button(0).hint_tooltip = I18n.resolve(reason)
 		_get_go_button(0).text = I18n.resolve(reason)
 		return
 	var snapshot := SoloRunAdapter.capture_shop(netp_session, self)
+	netp_ready = true
 	if not netp_session.submit_shop_ready(self, snapshot, OS.get_ticks_msec()):
+		netp_ready = false
 		netp_session.fail_shop("NETP_ERR_SHOP_LOAD")
 		return
-	netp_ready = true
 	_get_go_button(0).disabled = true
 	_get_reroll_button(0).disabled = true
 	update_go_next_button_text()
@@ -168,6 +178,57 @@ func netp_on_upgrade(weapon, upgrade) -> void:
 
 func _on_EndlessButton_pressed() -> void:
 	return
+
+
+func netp_build_mode_vote() -> void:
+	netp_mode_panel = PopupPanel.new()
+	add_child(netp_mode_panel)
+	var margin := MarginContainer.new()
+	for edge in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
+		margin.add_constant_override(edge, 20)
+	netp_mode_panel.add_child(margin)
+	var rows := VBoxContainer.new()
+	rows.add_constant_override("separation", 12)
+	margin.add_child(rows)
+	netp_mode_label = Label.new()
+	netp_mode_label.rect_min_size.x = 560
+	netp_mode_label.autowrap = true
+	netp_mode_label.add_font_override("font", preload("res://resources/fonts/actual/base/font_22.tres"))
+	rows.add_child(netp_mode_label)
+	for forced in [false, true]:
+		if forced and not netp_session.is_room_owner():
+			continue
+		var row := HBoxContainer.new()
+		rows.add_child(row)
+		for choice in [false, true]:
+			var button := Button.new()
+			button.add_font_override("font", preload("res://resources/fonts/actual/base/font_22.tres"))
+			button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			button.text = I18n.text(("NETP_MODE_FORCE_ENDLESS" if choice else "NETP_MODE_FORCE_NORMAL") if forced else ("NETP_MODE_ENDLESS" if choice else "NETP_MODE_NORMAL"))
+			button.connect("pressed", self, "netp_vote_mode", [choice, forced])
+			row.add_child(button)
+	netp_session.connect("native_rules_changed", self, "netp_refresh_mode")
+	netp_refresh_mode()
+	if not netp_session.native_rules.mode_decided:
+		netp_mode_panel.call_deferred("popup_centered")
+
+
+func netp_refresh_mode() -> void:
+	var rules: Reference = netp_session.native_rules
+	if rules.mode_decided:
+		RunData.is_endless_run = rules.endless
+		netp_mode_panel.hide()
+		return
+	var count := 0
+	for choice in rules.votes.values():
+		if choice:
+			count += 1
+	netp_mode_label.text = I18n.text("NETP_MODE_PROMPT") + "\n" + I18n.text("NETP_MODE_COUNTS") % [rules.votes.size() - count, count]
+
+
+func netp_vote_mode(choice: bool, forced: bool) -> void:
+	if netp_connected():
+		netp_session.vote_run_mode(choice, forced)
 
 
 func _is_pause_requested(_event: InputEvent, _player_index: int) -> bool:

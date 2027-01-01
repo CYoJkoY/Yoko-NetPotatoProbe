@@ -1,5 +1,18 @@
 # Testing and cross-device readiness
 
+## v0.4.65 — Native run lifecycle (Issue #93)
+
+- `native_run_rules_tests.gd` checks wave-19 voting, majority/tie behavior, the host's explicit choice or abstention, waiting for non-host voters, late/invalid votes, the wave-20 result boundary, bounded statistics, malformed snapshots, exact Steam identities after JSON round trips and death-count idempotency after restoration. Votes operate on connected original members; they are not an authorization mechanism for new participants.
+- `native_lifecycle_tests.gd` loads real `Main` instances for team deaths on waves 19, 20 and 21 and for a surviving normal-mode wave-20 finish. It checks the result view and restored personal save. It also exercises the actual wave-19 shop: ready is blocked until the vote completes, and normal/endless choices each load native wave 20 with the agreed mode restored.
+- The same fixture removes a participant during combat, checks that `Main` and its stream remain alive, and advances the reward-wait clock by 120 seconds after settlement without ending the run. Removing the authority rebuilds a real `Main` from the locally agreed checkpoint. This last case is a controlled single-survivor transport fixture, not a proof of concurrent, multi-survivor recovery across a network partition.
+- `native_wave_tests.gd` separates last-known defeat from expiring ghost presentation: a stale pose cannot resurrect a peer, an accepted live pose can, and disconnect cleanup removes the peer. `private_lobby_session_tests.gd` covers checkpoint, transport and room-state regressions. `offline_pause_tests.gd` still runs original one- and two-player pause/resume paths outside the online mode.
+- `native_lan_duo_tests.gd` passed in two independent processes using real ENet on loopback: original selection menus, separate equipped weapons, online Escape, three actual `Main` scenes and two independent shopping rounds. Both processes agreed on wave-2 and wave-3 checkpoint IDs; their saved gold remained separate (88/127 and 97/134 respectively). The fixture now reports session and checkpoint-store failures. Its registered temporary prefix must keep the complete checkpoint `.pending` path below the runtime's Windows path limit; an overlong test prefix initially failed file creation and was shortened before the successful rerun. This is not a physical-LAN test.
+- `lobby_ui_tests.gd` checks that an invitation avatar arriving after the list opens replaces that row's icon without clearing friend selection. `verification/check_translations.py` verifies all thirteen CSV language columns, runtime keys and generated-resource coverage.
+- The existing Mod Loader `duplicate` diagnostic and engine resource warnings at fixture shutdown are distinguished from script errors and failed assertions. The static analyzer cannot resolve the existing cross-fixture `InvitationTests.InviteSteam` base and emits one warning for that test helper; the UI runtime regression executes it.
+- One UI run encountered Windows clipboard contention (`Unable to open clipboard`) and failed its clipboard assertion; the complete UI rerun passed. This is recorded separately from the avatar-refresh assertions and is not evidence of reliable desktop clipboard access under contention.
+
+Remaining acceptance work: full-length native runs with ordinary and Mod-added rewards; eight real devices; physical LAN and Steam weak-network tests; automatic mid-wave ghost/shop re-entry; simultaneous authority loss with several survivors; partition reconciliation; durable final-result replay. Returning participants must not be described as automatically synchronized merely because their Mod manifests match. The current host-recovery path can roll back to a saved wave boundary and is not advertised as seamless migration. No benchmark in this change demonstrates a CPU or bandwidth reduction.
+
 ## v0.4.64 — Client Escape isolation and invitation seats (Issue #91)
 
 - `invitation_ticket_tests.gd` checks room and recipient binding, expiry, distinct-guest limits, retry idempotency, rejection of wrong-sender grants, manifest-ready queuing, automatic private join preflight, batch friend delivery, failed-send cleanup and revocation. Failed native invitations or admission-grant sends must not consume guest slots. Its Steam interface is simulated.
@@ -118,7 +131,7 @@ Require every expected PASS marker and no `SCRIPT ERROR`/failed assertion. Stati
 
 ## Recorded local evidence
 
-- With Mod Loader enabled, `lobby_ui_tests.gd` checks initialization without Steam or custom launch flags, no sockets on entry, then the main menu and simulated lobby. Seven rows survive twenty refreshes without recreation. Clipboard tests use a substitute, not the desktop clipboard.
+- With Mod Loader enabled, `lobby_ui_tests.gd` checks initialization without Steam or custom launch flags, no sockets on entry, then the main menu and simulated lobby. Seven rows survive twenty refreshes without recreation. Earlier clipboard controls used a substitute; the current invitation-dialog copy check accesses the desktop clipboard and can encounter operating-system contention.
 
 ### LAN memory profiles
 

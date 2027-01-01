@@ -35,6 +35,7 @@ func run_tests() -> void:
 	manifest = SessionTests.new().sample_manifest()
 	var session := Session.new()
 	get_root().add_child(session)
+	session.connect("session_error", self, "_trace_session_error")
 	assert(session.initialize_lan(manifest, HOST if host_side else GUEST))
 	var invitation_path := _shared_folder.plus_file("invitation.txt")
 	if host_side:
@@ -127,6 +128,8 @@ func run_tests() -> void:
 		exchange_packets(session, peer_id)
 		if OS.get_ticks_msec() >= launch_deadline:
 			printerr("NetPotatoProbe: native launch timeout host=", host_side, " launch=", session.native_launch, " checkpoints=", session.checkpoints != null, " setup=", progress.netp_setup_controller() != null, " paused=", paused)
+			if session.checkpoints != null:
+				printerr("NetPotatoProbe: checkpoint store error=", session.checkpoints.store.error, " candidates=", session.checkpoints.store.candidates())
 			var resume := previous.get_node_or_null("NetPotatoResume")
 			if resume != null:
 				printerr("NetPotatoProbe: resume checkpoint=", resume._checkpoint, " committed=", resume._committed, " checkpoint peers=", session.checkpoints.peers)
@@ -242,6 +245,10 @@ func exchange_packets(session: Node, _peer_id: int) -> void:
 		_next_trace = OS.get_ticks_msec() + 5000
 		var barrier: Reference = session.shop_barrier
 		print("NetPotatoProbe: LAN shop progress host=", host_side, " vote=", not barrier.vote.empty(), " saved=", not barrier.saved.empty(), " confirmed=", barrier.confirmed, " next=", not barrier.wave_id.empty(), " receipts=", barrier._receipts.size(), " peers=", session.checkpoints.peers)
+
+
+func _trace_session_error(message: String) -> void:
+	printerr("NetPotatoProbe: native LAN session error host=", host_side, " ", message)
 
 
 func _register_temporary(path: String, kind := "file") -> bool:

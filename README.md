@@ -1,5 +1,15 @@
 # NetPotatoProbe
 
+## Changes in v0.4.65
+
+- The shop after wave 19 holds a normal/endless vote before anyone can ready up. A majority decides after a short host-decision window; a tie keeps the normal run. The host can explicitly choose either outcome or abstain without blocking the other participants' votes. Normal mode finishes after clearing the wave-20 bosses; endless mode can continue beyond that wave.
+- Native combat now distinguishes a completed wave from a completed run. An entire team dying on or before wave 20 loses; dying after wave 20 records a win. A separate results page lists each original participant's recorded enemy damage and deaths, without writing the online run into personal progression. Death counters survive checkpoint reloads without counting the same death again.
+- Finishing one player's rewards no longer starts a 30-second whole-match failure timer. Other players may continue reading or making selections; connection liveness remains a separate check. A sole remaining player can confirm the next wave without waiting for nonexistent peers.
+- A compatible participant leaving no longer automatically destroys native combat. Losing the combat authority restarts from the agreed, locally saved wave checkpoint, including the normal/endless decision and available statistics. **This is a rollback, not seamless mid-combat authority migration.** It can lose progress since the checkpoint. Automatic mid-wave ghost re-entry, automatic re-entry into an already-open shop, split-network recovery and cross-device authority migration are not established capabilities of this release.
+- Steam avatar callbacks update an open invitation list in place, preserving selected friends. New voting and results labels use the existing thirteen-language CSV and generated translation resources, not translated strings in gameplay scripts.
+
+The lifecycle regressions use the real game `Main` and native shop scenes with controlled/local transports. They do not certify a full uninterrupted twenty-wave playthrough, real Steam/NAT connections, or eight physical machines. See [testing and remaining limits](docs/testing.md).
+
 ## Changes in v0.4.64
 
 - Online native combat now owns Escape handling before the original pause menu can process it. Hosts and clients can inspect their inventory without globally pausing or leaving the room; offline pause behavior is unchanged.
