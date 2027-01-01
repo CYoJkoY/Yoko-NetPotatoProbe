@@ -1,5 +1,14 @@
 # NetPotatoProbe
 
+## Changes in v0.4.70
+
+- The lobby follows the supplied portrait-card sketch: four columns and two rows, native game fonts and restrained dark panels. Every vacant portrait contains a small SVG invitation cross that rotates on hover or keyboard focus; the existing Steam-friend and invitation-code dialog remains the entry point. Smaller windows scroll vertically instead of squeezing text or controls outside their cards.
+- Occupied cards show Steam profiles where available. LAN or unknown identities use a question-mark portrait and a short installation-derived guest alias. Names remain single-line and clipped, with the full name in a tooltip. Signal and millisecond text use the same quality color.
+- Readiness is independent of the compatibility handshake. Guests toggle their own status; the host can mark a connected guest ready. Normal-run launch waits for all verified players to be ready and for retained disconnected seats to reconnect or be removed. These controls do not bypass character/map voting, checkpoint validation or original gameplay.
+- Ready cards have green borders and a restrained animated edge highlight. Disconnected cards use red, preserve their seat for 60 seconds from detection, and can be removed earlier by the host. A reconnected guest must ready again. Presence is sampled four times per second and reliable updates are sent only when changed, with retry on failed sends; at most eight seats are retained.
+- The grace period never delays existing host-loss detection or checkpoint recovery. Native mid-wave host recovery is still a checkpoint rollback, **not seamless migration**. Steam/NAT, physical LAN, actual overlay/profile callbacks and cross-device eight-player behavior still require real-device testing.
+- New labels use the thirteen-language CSV and compiled translation resources; no translated UI text is embedded in scripts. Local UI, session and ENet loopback regressions are documented in [Testing](docs/testing.md).
+
 ## Changes in v0.4.69
 
 - Normal `Main` combat keeps local movement immediate. A recorder runs after the original player's physics step and assigns sequence numbers to collision-resolved movement commands. The simulation host confirms those commands, and the client applies the confirmed position plus its still-unconfirmed movements without rerunning damage, collision callbacks, Stats or Mod effects.
@@ -46,7 +55,7 @@ The lifecycle regressions use the real game `Main` and native shop scenes with c
 ## Changes in v0.4.64
 
 - Online native combat now owns Escape handling before the original pause menu can process it. Hosts and clients can inspect their inventory without globally pausing or leaving the room; offline pause behavior is unchanged.
-- The host occupies a tall card on the left. Joined clients occupy square cards in the two-row area to its right. Vacant cards stay hidden; the next available place is an SVG **+** invitation tile, not a separate invitation button.
+- The lobby uses eight equal portrait cards in four columns and two rows, with the host first. Vacant portrait frames contain a small animated SVG **+** for Steam-friend or invitation-code sharing, rather than a separate invitation button. A guest toggles their own readiness; the host can mark a connected guest ready or remove a disconnected seat before its 60-second grace period expires.
 - Hosts can select one or several Steam friends from the invitation chooser. Accepting a Mod-issued invitation automatically obtains permission from the current host and performs the normal compatibility checks, without asking the guest to paste a room key. A cold start queues the invitation until the startup Mod manifest is ready.
 - Shareable Steam invitation codes have a configurable lifetime of 1–1,440 minutes and a limit of 1–7 distinct guests. Retries by the same admitted guest do not consume another place. Friend invitations are bound to their intended recipient. Revoking invitations or changing the host invalidates unused grants. Existing LAN invitation codes retain their original room lifetime; the Steam ticket controls are disabled for LAN rooms.
 - Invitation tickets are temporary bearer credentials, not encrypted messages. Do not post them publicly. Revoking an invitation does not evict an already admitted player; use the seat moderation controls for that. Raw invitations from an external Steam overlay without a Mod-issued grant cannot bypass private-room admission.
@@ -119,7 +128,7 @@ The table below distinguishes observed results from planned or unverified behavi
 | --- | --- |
 | Private lobby creation, eight-seat limit, metadata readback and leaving the room | One Steam client running Brotato 1.2.0.8, Mod Loader 6.3.0 and GodotSteam 3.31 |
 | Private LAN compatibility handshake, independent host/guest practice simulation, RTT probe, guest departure and host port reuse | Two Godot development processes on one machine using `127.0.0.1`; not a physical-LAN test |
-| Idle LAN lobby succession, fresh invitation secret, preserved removals and reconnection UI | Three session instances on loopback, plus the development menu regression; not abrupt-host-loss or mid-combat migration |
+| Idle LAN lobby succession, sudden idle-host disconnect, fresh invitation secret, preserved removals and reconnection UI | Three session instances on loopback, plus the development menu regression; not physical LAN or seamless mid-combat migration |
 | Eight-seat LAN queues, delivery and memory | [Local profiles](docs/testing.md#lan-memory-profiles) separate engine startup from traffic and room teardown. Closing a room clears its counters and sample history. |
 | Compatibility checks, movement, host handover and checkpoint recovery | Local simulations with up to eight participants |
 | Separate path comparison experiment (not enabled in play) | ENet loopback against simulated Steam with injected delay |

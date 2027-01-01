@@ -160,9 +160,56 @@ func test_successor(manifest: Dictionary) -> bool:
 	return true
 
 
+func test_idle_host_loss(manifest: Dictionary) -> bool:
+	var host := Session.new()
+	var next := Session.new()
+	var guest := Session.new()
+	var room := [host, next, guest]
+	for index in range(room.size()):
+		assert(room[index].initialize_lan(manifest, 10000000000000101 + index))
+		room[index]._discovery._loopback = true
+	assert(host.create_private_room())
+	for member in [next, guest]:
+		assert(member.join_lan("127.0.0.1", host.owner_key()))
+	var deadline := OS.get_ticks_msec() + 5000
+	while OS.get_ticks_msec() < deadline and (host.compatible_peers().size() != 2 or next.lan.recovery_offer.empty() or guest.lan.recovery_offer.empty()):
+		poll_room(room)
+	assert(host.compatible_peers().size() == 2 and not next.lan.recovery_offer.empty() and not guest.lan.recovery_offer.empty())
+	var old_room: int = host.lobby_id
+	host.leave_room()
+	deadline = OS.get_ticks_msec() + 5000
+	while OS.get_ticks_msec() < deadline and (next.room_owner_id() != next.local_player_id() or guest.room_owner_id() != next.local_player_id() or next.compatible_peers().size() != 1 or guest.compatible_peers().size() != 1 or next.recovering_native_lan() or guest.recovering_native_lan()):
+		poll_room([next, guest])
+	assert(next.lobby_id > 0 and next.lobby_id != old_room and next.room_owner_id() == next.local_player_id())
+	assert(guest.room_owner_id() == next.local_player_id() and next.compatible_peers().size() == 1 and guest.compatible_peers().size() == 1)
+	assert(not next.recovering_native_lan() and not guest.recovering_native_lan())
+	next.leave_room()
+	guest.leave_room()
+	for participant in room:
+		participant.free()
+	print("NetPotatoProbe: PASS sudden idle LAN host loss recovers before seat grace expiry with compatibility recheck")
+	return true
+
+
 func test_native_launch(room: Array) -> bool:
 	var host = room[0]
 	assert(not room[1].start_native_run())
+	host.lobby_presence.next_sample = 0
+	host.lobby_presence.poll(host, OS.get_ticks_msec())
+	assert(not host.start_native_run())
+	assert(room[1].set_lobby_ready(true))
+	var ready_deadline := OS.get_ticks_msec() + 1500
+	while OS.get_ticks_msec() < ready_deadline and not host.lobby_presence.ready(room[1].local_player_id()):
+		poll_room(room)
+	assert(host.lobby_presence.ready(room[1].local_player_id()))
+	assert(not host.lobby_presence.ready(room[2].local_player_id()) and not host.start_native_run())
+	assert(not room[1].set_lobby_ready(true, room[2].local_player_id()))
+	assert(host.set_lobby_ready(true, room[2].local_player_id()))
+	ready_deadline = OS.get_ticks_msec() + 1500
+	while OS.get_ticks_msec() < ready_deadline and not room[1].lobby_presence.ready(room[2].local_player_id()):
+		poll_room(room)
+	assert(room[1].lobby_presence.ready(room[2].local_player_id()))
+	print("NetPotatoProbe: PASS LAN independent readiness, remote request, owner override and replicated state")
 	assert(host.start_native_run())
 	var deadline := OS.get_ticks_msec() + 1500
 	while OS.get_ticks_msec() < deadline and (room[1].native_launch.empty() or room[2].native_launch.empty()):
@@ -276,7 +323,7 @@ func run() -> void:
 	var group_ok := test_group(host, guest, secret, manifest)
 	guest.close()
 	host.close()
-	if not group_ok or not test_successor(manifest):
+	if not group_ok or not test_successor(manifest) or not test_idle_host_loss(manifest):
 		quit(1)
 		return
 	print("NetPotatoProbe: private LAN transport handshake, manifest check, and payload passed")

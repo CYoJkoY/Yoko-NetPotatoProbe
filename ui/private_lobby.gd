@@ -177,7 +177,8 @@ func refresh() -> void:
 	layout.get_node("MemberNotice").visible = not in_arena and not layout.get_node("MemberNotice").text.empty()
 	layout.get_node("Notice").visible = not in_arena and not layout.get_node("Notice").text.empty()
 	layout.get_node("Actions/Practice").visible = active_wave != null or (state.owner and not state.members.empty())
-	layout.get_node("Actions/Practice").disabled = not state.owner or not session.native_launch.empty() or not session.can_open_checkpoints()
+	layout.get_node("Actions/Practice").disabled = not state.owner or not session.native_launch.empty() or not session.can_open_checkpoints() or not session.can_start_lobby()
+	layout.get_node("Actions/Practice").hint_tooltip = I18n.text("NETP_WAIT_READY") if not session.can_start_lobby() else ""
 	layout.get_node("Actions/Resume").visible = false
 	layout.get_node("Actions/Resume").disabled = session.is_resuming()
 	layout.get_node("Native").visible = _can_open_native()
@@ -230,7 +231,8 @@ func refresh() -> void:
 			seat.show()
 	var source: Reference = profiles if session.lan == null else null
 	var local_seat := 0 if state.owner else 1
-	rows.get_child(local_seat).show_player({"id": state.local_id, "owner": state.owner, "ready": true, "rtt_ms": 0, "quality": {}, "timeout": false}, true, false, source, I18n.text("NETP_LOCAL"))
+	var editable: bool = session.native_launch.empty() and session.checkpoints == null and session.live == null
+	rows.get_child(local_seat).show_player({"id": state.local_id, "owner": state.owner, "ready": true, "player_ready": session.lobby_presence.ready(state.local_id), "rtt_ms": 0, "quality": {}, "timeout": false}, true, false, source, I18n.text("NETP_LOCAL"), editable)
 	if not state.owner:
 		rows.get_child(0).show_empty(1)
 	var index := local_seat + 1
@@ -247,15 +249,14 @@ func refresh() -> void:
 		if position >= session.MAX_PLAYERS:
 			continue
 		var row := rows.get_child(position)
-		row.show_player(member, false, state.owner, source, result)
+		row.show_player(member, false, state.owner, source, result, editable)
 		if member.ready and source != null:
 			row.latency.hint_tooltip += "\n" + route_readings(member.links)
 		if not member.owner:
 			index += 1
 	for remaining in range(index, session.MAX_PLAYERS):
-		rows.get_child(remaining).show_empty(remaining + 1)
-		rows.get_child(remaining).hide()
-	rows.invite.visible = state.owner and state.members.size() < session.MAX_PLAYERS - 1
+		rows.get_child(remaining).show_empty(remaining + 1, state.owner and editable)
+	rows.invite.hide()
 	rows.queue_sort()
 	var local_role := I18n.text("NETP_OWNER" if state.owner else "NETP_MEMBER")
 	layout.get_node("PlayersSection").text = I18n.text("NETP_SEATS_COUNT") % [1 + state.members.size(), session.MAX_PLAYERS]
@@ -613,6 +614,15 @@ func on_native_pressed(create: bool, reduced: bool = false) -> void:
 func on_invite_pressed() -> void:
 	if session.is_room_owner() and session.live == null and session.checkpoints == null:
 		invitation_dialog.open(session, profiles)
+
+
+func on_ready_pressed(row: Control) -> void:
+	if _exiting or row.pressed_peer <= 0 or row.pressed_peer != row.peer_id:
+		return
+	var value: bool = true if row.peer_id != session.local_player_id() else not session.lobby_presence.ready(row.peer_id)
+	row.pressed_peer = 0
+	if session.set_lobby_ready(value, row.peer_id):
+		refresh()
 
 
 func on_moderate(row: Control, permanent: bool) -> void:
