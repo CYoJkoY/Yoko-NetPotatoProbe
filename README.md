@@ -1,5 +1,13 @@
 # NetPotatoProbe
 
+## Changes in v0.4.68
+
+- Native LAN combat no longer immediately discards its checkpoint when the ENet server disappears without a departure announcement. Before a failure, the current server distributes a private recovery reservation to the original combat participants. The designated surviving participant can reopen a LAN room; the other expected survivors rediscover it and must pass the normal compatibility handshake before checkpoint loading resumes.
+- A reservation remains stable while its roster and exclusions are unchanged. Recovery validates the previous room, expected owner and survivor roster, preserves removals, and keeps the original twenty-second deadline across discovery/connection retries. It does not silently start an independent run if the expected survivors fail to reconnect.
+- Local regressions cover a real two-process ENet disconnect during original `Main` combat, loading a replacement `Main` from the confirmed wave checkpoint, a running wave timer and personal-save restoration. A separate three-member ENet test checks both surviving sessions, invalid reservations, compatibility gating, retries and timeout cleanup.
+- The invitation popup now uses the lobby's dark rounded panels, native font and restrained accent colors. Its close action handles pointer release in the popup itself and Escape, and a UI regression clicks the rendered close-button bounds and verifies that the invitation popup closes without leaving the room. This does not claim a manual hardware-mouse or Steam overlay test.
+- This is checkpoint rollback, **not seamless migration**: progress after the confirmed checkpoint can be lost. Physical LAN broadcast/firewall behavior, partitions, simultaneous loss of the designated successor, and automatic ghost/shop re-entry for returning players remain unverified or unfinished under Issue #93. A newly recovered room has a new private invitation; old invitations do not grant access to it. No Steam/NAT migration claim follows from these local tests.
+
 ## Changes in v0.4.67
 
 - Native wave results now remain in an in-memory per-recipient outbox until the recipient confirms acceptance. A failed initial send no longer aborts an otherwise valid local settlement. Retries reuse the frozen room-framed bytes, back off from 250 ms to at most one attempt every two seconds, and stop on acknowledgement, departure, blocking or room exit. The queue survives combat-scene cleanup, not a process crash; restart recovery still uses checkpoints.

@@ -40,6 +40,8 @@ const RouteObservation = preload("route_observation.gd")
 const PracticeRoute = preload("practice_route.gd")
 const LanTransport = preload("lan_transport.gd")
 const LanDiscovery = preload("lan_discovery.gd")
+const NativeLanRecovery = preload("native_lan_recovery.gd")
+var _native_lan_recovery: Reference
 const BattleBackend = preload("battle_backend.gd")
 const NativeMotionCodec = preload("../run/native_motion_codec.gd")
 const NativeMotionInterest = preload("../run/native_motion_interest.gd")
@@ -179,6 +181,10 @@ func poll(now: int = -1) -> void:
 	var realtime := now < 0
 	if realtime:
 		now = OS.get_ticks_msec()
+	if _native_lan_recovery != null and now >= _native_lan_recovery.deadline:
+		leave_room()
+		emit_signal("session_error", "NETP_ERR_MIGRATION")
+		return
 	if lan == null:
 		invitations.poll(self, now)
 	if lan != null:
@@ -201,18 +207,24 @@ func poll(now: int = -1) -> void:
 		if _discovery.socket != null:
 			var address := _discovery.poll(_room_key, now)
 			if not _discovery.error.empty():
+				if _retry_native_lan_discovery(now):
+					return
 				lan.error = _discovery.error
 			elif not address.empty():
 				_discovery.close()
 				if not lan.open(address, lan.local_id, _room_key, local_manifest):
 					lan.error = "NETP_ERR_LAN_CONNECTION"
 		lan.poll(now)
+		if lan.error == "NETP_ERR_LAN_DISCONNECTED" and _begin_native_lan_recovery(now):
+			return
 		if not lan.succession.empty():
 			_resume_lan_lobby(now)
 			return
 		if _expected_lan_owner > 0 and lan.owner > 0 and lan.owner != _expected_lan_owner:
 			lan.error = "NETP_ERR_ROOM_IDENTITY"
 		if not lan.error.empty():
+			if lan.error in ["NETP_ERR_LAN_CONNECTION", "NETP_ERR_LAN_DISCONNECTED"] and _retry_native_lan_discovery(now):
+				return
 			var reason: String = lan.error
 			leave_room()
 			emit_signal("session_error", reason)
@@ -233,6 +245,8 @@ func poll(now: int = -1) -> void:
 		next_refresh = now + 250
 		_refresh_members(now)
 	_read_packets(now, realtime)
+	if _native_lan_recovery != null and _native_lan_recovery.ready(self):
+		_native_lan_recovery = null
 	if not _finish_delivery.pending.empty():
 		_finish_delivery.poll(self, now)
 	mod_state.flush(self, now)
@@ -787,6 +801,8 @@ func _refresh_members(now: int) -> void:
 		if not steam.setLobbyOwner(lobby_id, creator_id):
 			emit_signal("session_error", "NETP_ERR_MIGRATION")
 	_refresh_wave(now)
+	if lan != null and native_rules != null and checkpoints != null and checkpoints.enemy_stream != null and not native_handover_pending:
+		lan.arm_recovery(checkpoints.peers + [local_player_id()])
 
 
 func is_room_owner() -> bool:
@@ -1340,7 +1356,7 @@ func _roster_matches(peers: Array) -> bool:
 
 
 func _checkpoint_roster_valid() -> bool:
-	if checkpoints == null or live != null or is_resuming():
+	if checkpoints == null or live != null or is_resuming() or recovering_native_lan():
 		return false
 	if native_rules == null:
 		return _roster_matches(checkpoints.peers)
@@ -1392,6 +1408,56 @@ func prepare_departure() -> bool:
 	return lan.offer_succession()
 
 
+func recovering_native_lan() -> bool:
+	return _native_lan_recovery != null
+
+
+func _begin_native_lan_recovery(now: int) -> bool:
+	if _native_lan_recovery != null or native_rules == null or checkpoints == null or checkpoints.enemy_stream == null or checkpoints.enemy_stream.checkpoint.length() != 64:
+		return false
+	var attempt := NativeLanRecovery.new()
+	if not attempt.configure(lan, checkpoints.peers, now):
+		return false
+	var player: int = lan.local_id
+	var loopback: bool = _discovery._loopback
+	_native_lan_recovery = attempt
+	lan.close()
+	_discovery.close()
+	_lan_join.close()
+	_room_key = attempt.offer.key
+	lobby_id = 0
+	creator_id = attempt.offer.owner
+	_expected_lan_owner = attempt.offer.owner
+	_forget_peer(attempt.previous_owner)
+	peer_states.clear()
+	_compatible_dirty = true
+	next_refresh = 0
+	var opened := false
+	if player == attempt.offer.owner:
+		opened = lan.open("", player, _room_key, local_manifest) and _discovery.open(_room_key, false, now, loopback)
+		if opened:
+			lan.blocked = attempt.offer.blocked
+			lobby_id = lan.room
+	else:
+		opened = _discovery.open(_room_key, true, now, loopback)
+	if not opened:
+		leave_room()
+		emit_signal("session_error", "NETP_ERR_MIGRATION")
+	return true
+
+
+func _retry_native_lan_discovery(now: int) -> bool:
+	if _native_lan_recovery == null or local_player_id() == _native_lan_recovery.offer.owner or now >= _native_lan_recovery.deadline:
+		return false
+	var loopback: bool = _discovery._loopback
+	lan.close()
+	_lan_join.close()
+	lobby_id = 0
+	peer_states.clear()
+	_compatible_dirty = true
+	return _discovery.open(_room_key, true, now, loopback)
+
+
 func _resume_lan_lobby(now: int, loopback := false) -> void:
 	var offer: Dictionary = lan.succession
 	var eligible: bool = _waiting_lan_lobby() and lan.owner in compatible_peers()
@@ -1412,6 +1478,7 @@ func _resume_lan_lobby(now: int, loopback := false) -> void:
 
 
 func leave_room() -> void:
+	_native_lan_recovery = null
 	_finish_delivery.clear()
 	native_handover_pending = false
 	native_rules = null

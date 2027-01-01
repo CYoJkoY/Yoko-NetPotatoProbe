@@ -364,7 +364,12 @@ func netp_run_test() -> void:
 	assert(abs(session.invitations.tickets[ticket.secret].expires - OS.get_unix_time() - 120) <= 1)
 	var clipboard_available: bool = OS.clipboard == generated_code
 	assert(invitations.notice.text == I18n.text("NETP_CODE_COPIED" if clipboard_available else "NETP_CLIPBOARD_FAILED"))
-	invitations.hide()
+	var invite_close: Button = invitations.get_child(0).get_child(0).get_children().back()
+	yield(self, "idle_frame")
+	yield(netp_click(invite_close), "completed")
+	assert(not invitations.visible)
+	assert(session.lobby_id > 0 and panel.visible)
+	print("NetPotatoProbe: PASS invitation close responds to actual pointer input without leaving the room")
 	if clipboard_available:
 		assert(OS.clipboard == generated_code)
 	else:
