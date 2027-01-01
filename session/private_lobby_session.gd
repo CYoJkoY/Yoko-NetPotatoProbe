@@ -1272,9 +1272,23 @@ func _poll_enemies(now: int) -> void:
 		var pose: Dictionary = players.sample(now)
 		if not pose.empty():
 			pose.epoch = checkpoints.enemy_stream.epoch()
+			var appearance_payload := ""
+			if pose.has("appearance"):
+				var appearance := {"type": NativePlayerStream.APPEARANCE_PACKET, "checkpoint": pose.checkpoint, "epoch": pose.epoch, "sequence": pose.sequence, "appearance": pose.appearance, "character": pose.get("character", "")}
+				appearance_payload = JSON.print(appearance)
+				pose.erase("appearance")
+				pose.erase("character")
 			var pose_payload := JSON.print(pose)
+			var presentation_payload := pose_payload
+			if pose.has("movement") and checkpoints.peers.size() > 1:
+				var presentation := pose.duplicate()
+				presentation.erase("movement")
+				presentation_payload = JSON.print(presentation)
 			for peer_id in checkpoints.peers:
-				send_payload(peer_id, pose_payload, P2P_SEND_UNRELIABLE_NO_DELAY)
+				var payload := pose_payload if peer_id == checkpoints.enemy_stream.host else presentation_payload
+				send_payload(peer_id, payload, P2P_SEND_UNRELIABLE_NO_DELAY)
+				if not appearance_payload.empty():
+					send_payload(peer_id, appearance_payload, P2P_SEND_RELIABLE)
 
 
 func _send_native_motion(message: Dictionary, poses: Dictionary, now: int) -> void:
@@ -1656,9 +1670,17 @@ func _handle_message(peer_id: int, message: Dictionary, now: int = 0, received_a
 			else:
 				checkpoints.enemy_stream.receive(peer_id, message, now, path_probe)
 		return
-	if message.get("type") == NativePlayerStream.PACKET:
+	if message.get("type") in [NativePlayerStream.PACKET, NativePlayerStream.ACK_PACKET, NativePlayerStream.APPEARANCE_PACKET]:
 		if _checkpoint_roster_valid() and checkpoints.player_stream != null and checkpoints.enemy_stream != null and checkpoints.prepared_wave == checkpoints.player_stream.checkpoint and not checkpoints.enemy_stream.epoch().empty() and message.get("epoch") == checkpoints.enemy_stream.epoch():
-			checkpoints.player_stream.receive(peer_id, message, now, path_probe)
+			if message.type == NativePlayerStream.APPEARANCE_PACKET:
+				checkpoints.player_stream.receive_appearance(peer_id, message)
+			elif message.type == NativePlayerStream.ACK_PACKET:
+				checkpoints.player_stream.receive_ack(peer_id, message)
+			elif checkpoints.player_stream.receive(peer_id, message, now, path_probe):
+				var ack: Dictionary = checkpoints.player_stream.movement_ack(peer_id)
+				if not ack.empty():
+					ack.epoch = checkpoints.enemy_stream.epoch()
+					send_payload(peer_id, JSON.print(ack), P2P_SEND_UNRELIABLE_NO_DELAY)
 		return
 	if message.get("type") == PracticeRecovery.PACKET:
 		if state.local_accepted_remote and state.remote_accepted_local and _prepare_recovery():

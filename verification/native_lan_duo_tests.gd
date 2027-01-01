@@ -161,6 +161,29 @@ func run_tests() -> void:
 	var pause_menu = get_current_scene()._pause_menu
 	assert(not pause_menu.is_processing_input())
 	var local_player: Node2D = current_scene._players[0]
+	var movement_recorder := local_player.get_node_or_null("NetPotatoMovementRecorder")
+	assert(movement_recorder != null and movement_recorder.stream == session.checkpoints.player_stream)
+	var network_processing := session.is_processing()
+	var mouse_only: bool = get_root().get_node("ProgressData").settings.mouse_only
+	get_root().get_node("ProgressData").settings.mouse_only = false
+	session.set_process(false)
+	var position_before: Vector2 = local_player.position
+	Input.action_press("button_move_right")
+	var prediction_deadline := OS.get_ticks_msec() + 200
+	while OS.get_ticks_msec() < prediction_deadline:
+		yield(self, "physics_frame")
+	Input.action_release("button_move_right")
+	assert(local_player.position.x > position_before.x)
+	if not host_side:
+		assert(session.checkpoints.player_stream.movement.sequence > 0 and session.checkpoints.player_stream.movement.pending_count() > 0)
+	session.set_process(network_processing)
+	get_root().get_node("ProgressData").settings.mouse_only = mouse_only
+	var acknowledgement_deadline := OS.get_ticks_msec() + 3000
+	while not host_side and session.checkpoints.player_stream.movement.acknowledged == 0 and OS.get_ticks_msec() < acknowledgement_deadline:
+		exchange_packets(session, peer_id)
+		yield(self, "idle_frame")
+	assert(host_side or session.checkpoints.player_stream.movement.acknowledged > 0)
+	print("NetPotatoProbe: PASS original player moves without network polling and guest movement is acknowledged after resuming, host=", host_side)
 	var physics_before: bool = local_player.is_physics_processing()
 	var movement_before: bool = local_player._can_move
 	yield(press_escape(), "completed")

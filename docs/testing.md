@@ -1,5 +1,28 @@
 # Testing and cross-device readiness
 
+## v0.4.69 — Native movement prediction and confirmation (Issue #102)
+
+The native player still executes the installed game's original physics and movement immediately. The added recorder captures collision-resolved displacement after that step. Commands have a generation and monotonic sequence; the host confirms a bounded prefix, and the client rebases onto the confirmed position and replays the outstanding displacement. This does **not** reproduce arbitrary third-party physics on the host, rerun effects or make local movement depend on the practice simulation. Death, revival, teleports and the next wave cannot reuse the previous command generation accidentally. Protocol 10 rejects incompatible older peers before starting.
+
+Focused commands, run through the project-locked 3.x runtime from the game directory:
+
+```powershell
+$runner = 'E:/Scoop/persist/chatgpt/UserProfile/.codex/plugins/cache/azskills/godot-dev/2.5.2/scripts/project-runtime.mjs'
+node $runner --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/native_prediction_tests.gd
+node $runner --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/sync_timing_tests.gd
+node $runner --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/private_lobby_session_tests.gd
+node $runner --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/network_budget_tests.gd
+node $runner --project . -- --no-window -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/native_wave_tests.gd
+```
+
+- `native_prediction_tests.gd`: correction plus pending-command replay; duplicate/lost/out-of-order confirmations; invalid numeric data and foreign generations; teleport, death and revival; eight-frame/100 ms interpolation and stall holding; 128-command storage and eight-command wire batches. Simulated session delivery checks epoch rejection and real packet routing. A maximum 32-part outfit uses a separate reliable packet while a full-history movement snapshot stays within the unreliable packet limit. Appearance duplicates and foreign checkpoints/epochs are rejected.
+- The synthetic seven-peer, 3,600-step soak records elapsed time, p95/p99/worst step cost, maximum pending commands and sampled JSON size. It deliberately drops requests and acknowledgements, sends stale data and holds acknowledgements long enough to exhaust history. This measures the movement helper, not complete game CPU, process memory or real network latency. The fixed rings establish storage bounds but are not a measured process-memory claim.
+- One local debug-runtime run took 299,778 microseconds in total, with p95 310 microseconds, p99 432 microseconds and a worst seven-peer step of 630 microseconds. The maximum retained history was 128 commands and the largest sampled command-only JSON body was 169 bytes with this simple synthetic movement. These numbers are a reproducibility record, not a comparison against the old release or a bound for arbitrary game snapshots. The separate session test checks the actual wrapped motion packet against the transport limit.
+- `sync_timing_tests.gd`: existing clocks, pacing, enemy playback and native player 100 ms interpolation. The native wave regression verifies that old extrapolation is not applied to player presentation.
+- The registered `native-lan` duo runner additionally loads original `Main` waves 1–3, checks the local movement recorder, host confirmation, bounded command history and the remote appearance, then proceeds through separate shops. Both processes preserve pause, speed-decay, movement locks and personal-save restoration.
+
+Real Steam/NAT links, physical LAN, gamepad/keyboard feel at high internet latency and eight-machine CPU/memory profiles remain separate acceptance tests. Existing native mid-wave checkpoint recovery limits remain unchanged. No C# round trip was added to per-physics-step movement: replay is bounded, and another process would add scheduling and serialization overhead.
+
 ## v0.4.68 — Native LAN checkpoint recovery (Issues #93, #99)
 
 - The initial red `native-lan-handover` run reproduced `NETP_ERR_LAN_DISCONNECTED` followed by the guest losing its native checkpoint. The guest now retains that checkpoint and the isolated run while the reserved successor reopens the LAN transport.
