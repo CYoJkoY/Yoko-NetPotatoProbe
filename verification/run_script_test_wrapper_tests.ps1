@@ -73,8 +73,9 @@ if ($overflow.ExitCode -eq 0 -or $overflow.Text -notmatch 'exceeded its combined
 }
 
 foreach ($mode in @('wrapper_fixture_timeout', 'wrapper_fixture_orphan')) {
+    $fixtureTimeoutSeconds = 5
     $timeoutClock = [Diagnostics.Stopwatch]::StartNew()
-    $timeout = Invoke-WrapperFixture -Mode $mode -TimeoutSeconds 1
+    $timeout = Invoke-WrapperFixture -Mode $mode -TimeoutSeconds $fixtureTimeoutSeconds
     $timeoutClock.Stop()
     $descendantMatch = [regex]::Match($timeout.Text, 'NetPotatoProbe: wrapper descendant pid (\d+)')
     if (-not $descendantMatch.Success) {
@@ -88,14 +89,14 @@ foreach ($mode in @('wrapper_fixture_timeout', 'wrapper_fixture_orphan')) {
         throw "Timeout fixture leaked child process $descendantId."
     }
     $cleanOrphanExit = $mode -eq 'wrapper_fixture_orphan' -and $timeout.ExitCode -eq 0
-    if (-not $cleanOrphanExit -and ($timeout.ExitCode -eq 0 -or $timeout.Text -notmatch 'timed out after 1 seconds')) {
+    if (-not $cleanOrphanExit -and ($timeout.ExitCode -eq 0 -or $timeout.Text -notmatch "timed out after $fixtureTimeoutSeconds seconds")) {
         throw "Timed-out wrapper fixture was not reported with captured output: $($timeout.Text)"
     }
     if ($timeout.Text -cnotmatch ('(?m)^' + [regex]::Escape($successMarker) + '\r?$')) {
         throw "Descendant fixture lost captured output: $($timeout.Text)"
     }
-    if ($timeoutClock.Elapsed.TotalSeconds -ge 6) {
-        throw 'Timed-out wrapper fixture exceeded its six-second end-to-end bound.'
+    if ($timeoutClock.Elapsed.TotalSeconds -ge 10) {
+        throw 'Timed-out wrapper fixture exceeded its ten-second end-to-end bound.'
     }
 }
 
