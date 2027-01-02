@@ -386,6 +386,7 @@ func netp_run_test() -> void:
 	assert(steam.invites.size() == 2)
 	invitations.show_code()
 	yield(netp_invitation_numbers(invitations), "completed")
+	yield(netp_invitation_layout(invitations), "completed")
 	invitations.minutes.value = 2
 	invitations.uses.value = 3
 	var generated_code: String = invitations.copy_code()
@@ -395,7 +396,6 @@ func netp_run_test() -> void:
 	var clipboard_available: bool = OS.clipboard == generated_code
 	assert(invitations.notice.text in [I18n.text("NETP_CODE_COPIED"), I18n.text("NETP_CLIPBOARD_FAILED")])
 	var invite_close: Button = invitations.get_child(0).get_child(0).get_children().back()
-	yield(netp_invitation_layout(invitations), "completed")
 	yield(self, "idle_frame")
 	yield(netp_click(invite_close), "completed")
 	assert(not invitations.visible)
@@ -513,13 +513,35 @@ func netp_run_test() -> void:
 	assert(not panel.get_node("Frame/Body/Layout/Native").visible)
 	print("NetPotatoProbe: simulated lobby bounds ", panel.get_global_rect(), " viewport ", get_root().get_visible_rect())
 	assert(netp_rect_contains(get_root().get_visible_rect(), panel.get_global_rect()))
+	var initial_viewport_size := get_root().get_visible_rect().size
+	var live_panel = panel
+	var live_layout = layout
+	var live_members = members
+	var live_copy = copy_invitation
+	var live_rotate = rotate
+	var layout_viewport := Viewport.new()
+	layout_viewport.size = initial_viewport_size
+	get_root().add_child(layout_viewport)
+	panel = load("res://mods-unpacked/Yoko-NetPotatoProbe/ui/private_lobby.tscn").instance()
+	layout_viewport.add_child(panel)
+	panel.bind_session(session)
+	layout = panel.get_node("Frame/Body/Layout")
+	members = layout.get_node("Members")
+	copy_invitation = layout.get_node("OwnerKey/CopyInvitation")
+	rotate = layout.get_node("OwnerKey/Rotate")
+	panel.open_fullscreen()
+	panel.get_node("RestoreTween").remove_all()
+	panel.rect_scale = Vector2.ONE
+	panel.modulate.a = 1.0
 	for viewport_size in [Vector2(800, 600), Vector2(1024, 720), Vector2(1280, 900), Vector2(1920, 1080)]:
+		layout_viewport.size = viewport_size
 		panel.fit_layout_for_size(viewport_size)
 		for iteration in range(4):
 			yield(self, "idle_frame")
 		panel.fit_layout_for_size(viewport_size)
 		yield(self, "idle_frame")
 		print("NetPotatoProbe: inset resize ", viewport_size, " panel=", panel.get_global_rect())
+		assert(netp_rect_contains(Rect2(Vector2.ZERO, viewport_size), panel.get_global_rect()))
 		assert(panel.get_global_rect().get_center().distance_to(viewport_size / 2) <= 1)
 		assert(panel.rect_position.x >= 16 and panel.rect_position.y >= 16)
 		assert(netp_rect_contains(panel.get_global_rect(), panel.get_node("Frame/Footer").get_global_rect()))
@@ -547,6 +569,7 @@ func netp_run_test() -> void:
 	for locale in I18n.LOCALES:
 		TranslationServer.set_locale(locale)
 		for viewport_size in [Vector2(800, 600), Vector2(1280, 900)]:
+			layout_viewport.size = viewport_size
 			panel.fit_layout_for_size(viewport_size)
 			for iteration in range(4):
 				yield(self, "idle_frame")
@@ -559,6 +582,18 @@ func netp_run_test() -> void:
 			assert(abs(copy_invitation.rect_size.x - rotate.rect_size.x) <= 1.0)
 		print("NetPotatoProbe: localized lobby containment passed ", locale)
 	TranslationServer.set_locale(previous_locale)
+	panel.session = null
+	panel.free()
+	layout_viewport.queue_free()
+	panel = live_panel
+	layout = live_layout
+	members = live_members
+	copy_invitation = live_copy
+	rotate = live_rotate
+	panel.open_fullscreen()
+	panel.get_node("RestoreTween").remove_all()
+	panel.rect_scale = Vector2.ONE
+	panel.modulate.a = 1.0
 	panel.fit_layout()
 	for iteration in range(4):
 		yield(self, "idle_frame")
@@ -570,6 +605,18 @@ func netp_run_test() -> void:
 		panel.refresh()
 		panel.fit_layout()
 	assert(panel.layout_updates == layout_updates and row.refresh_count == row_updates)
+	for iteration in range(4):
+		yield(self, "idle_frame")
+	var layout_checks: int = panel.layout_checks
+	for iteration in range(8):
+		panel.refresh()
+		yield(self, "idle_frame")
+	assert(panel.layout_checks == layout_checks)
+	panel.request_layout()
+	panel.request_layout()
+	assert(panel._layout_pending)
+	yield(self, "idle_frame")
+	assert(panel.layout_checks == layout_checks + 1 and not panel._layout_pending)
 	var cached_member := {"id": steam.local_id, "owner": true, "ready": true, "player_ready": false, "rtt_ms": 0, "timeout": false, "quality": {}}
 	row.show_player(cached_member, true, false, panel.profiles, I18n.text("NETP_LOCAL"))
 	row_updates = row.refresh_count
@@ -663,6 +710,10 @@ func netp_run_test() -> void:
 	var original_wave: Reference = session.live
 	yield(netp_click(panel.get_node("Frame/Footer/Close")), "completed")
 	yield(create_timer(0.09), "timeout")
+	if not (panel.visible and not dock.visible and panel.rect_scale.x < 1.0 and panel.rect_scale.x > 0.08):
+		printerr("NetPotatoProbe: collapse did not animate visible=", panel.visible, " dock=", dock.visible, " scale=", panel.rect_scale, " exiting=", panel._exiting, " pending=", panel.native_pending, " button=", panel.get_node("Frame/Footer/Close").get_global_rect(), " mouse=", panel.get_global_mouse_position())
+		quit(1)
+		return
 	assert(panel.visible and not dock.visible and panel.rect_scale.x < 1.0 and panel.rect_scale.x > 0.08)
 	assert(panel.get_global_transform().xform(panel.rect_size * 0.5).x > get_root().get_visible_rect().get_center().x)
 	panel.leave_and_close()
@@ -723,6 +774,10 @@ func netp_run_test() -> void:
 	assert(cached_fingerprint == CompatibilityManifest.fingerprint(lan_session.local_manifest))
 	yield(netp_click(button), "completed")
 	var reopened := scene.get_node("NetPotatoLobby")
+	if reopened == null:
+		printerr("NetPotatoProbe: lobby did not reopen button=", button.get_global_rect(), " visible=", button.is_visible_in_tree(), " disabled=", button.disabled, " scene=", get_current_scene() == scene, " mouse=", button.get_global_mouse_position(), " modal=", get_root().gui_has_modal_stack())
+		quit(1)
+		return
 	assert(reopened.scan == null and entry._manifest_scan == null)
 	assert(CompatibilityManifest.fingerprint(session.local_manifest) == cached_fingerprint and reopened.scan_error.empty())
 	reopened.on_mode_selected(1)

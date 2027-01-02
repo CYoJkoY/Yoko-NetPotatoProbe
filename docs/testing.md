@@ -1,5 +1,32 @@
 # Testing and cross-device readiness
 
+## Unreleased — bounded synchronization (Issue #112)
+
+The network scheduling fixtures, native selection/layout checks and two-process native LAN regression pass locally. The latter completes independent character and weapon selections, explicitly host-confirmed map and difficulty ballots, original Main waves 1–3, remote appearances, online ESC checks, separate shops and personal-save restoration. This is real ENet traffic between two local processes, not a cross-device network test.
+
+### Online selection validation (Issue #113)
+
+- `native_ballot_tests.gd` passes independent character choices, explicit confirmation, random tie resolution, veto, host override and appearance validation.
+- `native_ballot_ui_tests.gd` passes independent character markers with circular avatars and bounded click jitter, host-confirmed two-column map voting, independent weapon progression and voted-only difficulty rows. Its dedicated viewport cases are 800×600, 1024×720 and 1920×1080; maps and difficulty votes scroll vertically, not horizontally. The native grid uses the viewport width rather than its previously expanded content width, and online roots reset their bounds on resize. The fixture checks actual control bounds without altering the game's root stretch configuration.
+- Map choices use enabled native zone IDs, exclude the random pseudo-entry and reject missing/fallback IDs. Map avatar markers stay within each card's bottom-right region.
+- The final focused static check covers 18 changed/new scripts and scenes: zero errors and two base-class-index warnings in test subclasses (`InvitationTests.InviteSteam` and `Session`). Both scripts are project-local test dependencies, not engine classes.
+- Both focused runtime tests exit with code zero and their completion markers. Existing Loader `duplicate` and engine shutdown/resource diagnostics are not claimed fixed. A successful assertion set is not a clean engine log or evidence of cross-device readiness.
+- `run_duo_tests.ps1 -Mode native-lan` passes both clients' complete three-wave markers, rather than only their selection-stage markers. The guest fixture awards enough XP for exactly one real upgrade and asserts it before exercising rewards. Registered temporary save paths must also leave room for checkpoint filenames and their `.pending` suffix within the Windows path limit. The harness supports task-owned directories under either the game root or this Mod checkout. Temporary diagnostic prints have been removed; no new tag is authorized.
+
+Run focused scripts through the project-locked 3.x runner from the Brotato root:
+
+```powershell
+node E:/Scoop/persist/chatgpt/UserProfile/.codex/plugins/cache/azskills/godot-dev/2.5.2/scripts/project-runtime.mjs --project . -- --no-window --disable-mods -s res://mods-unpacked/Yoko-NetPotatoProbe/verification/send_scheduling_tests.gd
+```
+
+- `send_scheduling_tests.gd` checks full motion reassembly through the session decoder, reverse ordering, duplicate and malformed fragments, lost-fragment expiry, expired-serial rejection, monotonic serials across reset, stale/fresh replacements after a stall, bounded peer queues, round-robin progress and sender packet/byte limits. The 1,149-byte ceiling reserves the authenticated direct-route overhead; a 1,180-byte motion frame must fragment even though Steam could send it unfragmented. Wrong-room/unauthorized input is rejected; reliable event frames remain reliable and unfragmented.
+- The same fixture exercises seven recipients and all 32 persistent Mod channels with near-limit state, verifies bounded fanout, JSON escaping, eventual delivery, latest-revision coalescing, cached encoding, reconnect token changes and authority changes. It checks that requesting the Worker does not bypass native per-player interest filtering, and that transport membership is cached only inside a pump. The transports and timestamps are simulated; wall-clock processing budgets are cooperative and are not asserted as hard upper bounds.
+- Re-run `native_motion_codec_tests.gd`, `native_motion_interest_tests.gd`, `worker_policy_tests.gd`, `network_budget_tests.gd`, `peer_route_tests.gd`, `private_lobby_session_tests.gd`, and `sync_timing_tests.gd` with the same runner and `--disable-mods`.
+- Run `lobby_ui_tests.gd` without `--disable-mods`. It asserts that repeated unchanged refreshes do not schedule layout work and multiple explicit requests coalesce. Resize checks temporarily disable the game's fixed 2D stretch and resize the actual test viewport/window, then restore both; changing only the nominal root size is not a valid resize under the native stretch configuration. Invitation clipboard checks run immediately around copying/closing, not across the long localization pass, to avoid unrelated desktop clipboard changes.
+- Run the targeted `check-godot-3x.ts` on changed scripts and `git diff --check`. Require success markers as well as exit codes: this engine can exit with code zero after a script parse error. Existing Loader `duplicate` diagnostics and exit-time resource warnings must not be confused with a newly failing assertion.
+
+These tests establish local protocol/scheduling behavior, not a measured cross-device latency or CPU improvement. Before claiming network readiness, repeat Steam, physical LAN and NAT route-switch tests with loss, duplication, reordering, reconnects and eight independent clients; record p95/p99 frame and network processing time, sent bytes, queue age, recovery time and sustained memory growth.
+
 ## v0.4.73 — Battle and lobby work suppression (Issue #110)
 
 - Run `verification/battle_hotpath_tests.gd` through the project-locked 3.x runner with `--no-window --disable-mods`. It checks appearance changes, per-peer catch-up, removal/expiry, epoch changes and fallback capture; a 60-second unchanged fixture records one publication versus the former 61. Publication counts model the stream's delivery tracking, not observed network traffic. The test also confirms 1,001 accepted poses reuse one same-radius shape while radius changes leave retained poses untouched.

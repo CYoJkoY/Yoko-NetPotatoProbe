@@ -50,7 +50,7 @@ try {
     if ($Mode -in @('shop-wait', 'shop-finish') -and (-not $env:NETPOTATO_TEST_TEMP_HELPER -or -not $env:NETPOTATO_TEST_TEMP_OWNER)) { throw 'Reward wait and finish delivery modes require the temporary manifest helper and owning session.' }
     if ($Mode.StartsWith('native-lan')) {
         if (-not $env:NETPOTATO_TEST_TEMP_HELPER -or -not $env:NETPOTATO_TEST_TEMP_OWNER) { throw 'Native LAN mode requires the temporary manifest helper and owning session.' }
-        if ($CheckpointPrefix -notmatch '^\.tmp_[A-Za-z0-9_-]+$' -or (Test-Path -LiteralPath (Join-Path $projectRoot $CheckpointPrefix))) { throw 'Native LAN mode requires a new registered .tmp_ directory prefix under the game project.' }
+        if ($CheckpointPrefix -notmatch '^(mods-unpacked/Yoko-NetPotatoProbe/)?\.tmp_[A-Za-z0-9_-]+$' -or (Test-Path -LiteralPath (Join-Path $projectRoot $CheckpointPrefix))) { throw 'Native LAN mode requires a new registered .tmp_ directory prefix under the game project or mod checkout.' }
         New-Item -ItemType Directory -Path (Join-Path $projectRoot $CheckpointPrefix) | Out-Null
     }
     if ($Mode.StartsWith('shop')) {
@@ -91,7 +91,12 @@ try {
         if (-not $run.Process.HasExited) { $run.Process.Kill($true); $run.Process.WaitForExit() }
         if ($Mode.StartsWith('native-lan')) {
             $text = $run.Output.Result + $run.Error.Result
+            $text -split "`n" | Where-Object { $_ -match 'SCRIPT ERROR|Assertion failed|at:.*\.gd:' } | Write-Output
             $text -split "`n" | Where-Object { $_ -match 'NetPotatoProbe:|SCRIPT ERROR|Assertion|at:.*\.gd:' } | Select-Object -Last 30 | Write-Output
+            if ($run.Process.ExitCode -ne 0) {
+                Write-Output "$Mode $($run.Role) diagnostic errors:"
+                $text -split "`n" | Select-Object -Last 55 | Write-Output
+            }
         }
         $run.Process.Dispose()
     }

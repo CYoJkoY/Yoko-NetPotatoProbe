@@ -10,12 +10,14 @@ var supported := false
 
 func bind(binding: Object) -> void:
 	steam = binding
-	supported = steam.has_signal("avatar_loaded") and steam.has_method("getPlayerAvatar")
+	supported = steam != null and steam.has_signal("avatar_loaded") and steam.has_method("getPlayerAvatar")
 	if supported:
 		steam.connect("avatar_loaded", self, "on_avatar_loaded")
 
 
 func nickname(peer_id: int, fallback: String) -> String:
+	if steam == null:
+		return fallback
 	var value := ""
 	if peer_id == steam.getSteamID() and steam.has_method("getPersonaName"):
 		value = str(steam.getPersonaName())

@@ -7,12 +7,19 @@ const MAX_BYTES := 8192
 const MAX_CHANNELS := 32
 const MAX_REVISION := 2147483647
 const INTERVAL_MS := 100
+const MAX_FLUSH_BYTES := 32768
+const MAX_FLUSH_MESSAGES := 8
+const MAX_FLUSH_US := 1500
 
 var latest := {}
 var delivered := {}
 var owner := 0
 var next_flush := 0
 var token := RoomKey.generate()
+var _cursor := 0
+var sent_bytes := 0
+var sent_messages := 0
+var budget_yields := 0
 
 
 static func valid_channel(channel, version) -> bool:
@@ -46,6 +53,7 @@ func reset() -> void:
 	owner = 0
 	next_flush = 0
 	token = RoomKey.generate()
+	_cursor = 0
 
 
 func read(channel: String) -> Dictionary:
@@ -70,6 +78,7 @@ func _observe_owner(session) -> void:
 		entry.origin = owner
 		entry.token = token
 		entry.revision = 1
+		entry.erase("wire")
 
 
 func publish(session, channel: String, data: Dictionary) -> bool:
@@ -101,23 +110,53 @@ func flush(session, now: int) -> void:
 		return
 	next_flush = now + INTERVAL_MS
 	var declared: Dictionary = session.local_manifest.get("channels", {})
-	for peer in session.compatible_peers():
+	var peers: Array = session.compatible_peers()
+	var names := latest.keys()
+	var total := peers.size() * names.size()
+	var started := OS.get_ticks_usec()
+	var scanned := 0
+	var attempts := 0
+	var byte_count := 0
+	while scanned < total:
+		if attempts >= MAX_FLUSH_MESSAGES or (scanned > 0 and OS.get_ticks_usec() - started >= MAX_FLUSH_US):
+			next_flush = now + 20
+			budget_yields += 1
+			break
+		_cursor %= total
+		var pair := _cursor
+		_cursor = (_cursor + 1) % total
+		scanned += 1
+		var peer: int = peers[pair % peers.size()]
+		var channel: String = names[int(pair / peers.size())]
 		var challenge = session.peer_states[peer].get("remote_challenge")
-		if challenge == null:
+		if challenge == null or not declared.has(channel):
 			continue
 		if not delivered.has(peer):
 			delivered[peer] = {}
-		for channel in latest:
-			if not declared.has(channel):
-				continue
-			var entry: Dictionary = latest[channel]
-			var receipt: Dictionary = delivered[peer].get(channel, {})
-			if receipt.get("revision") == entry.revision and receipt.get("token") == entry.token and receipt.get("challenge") == challenge:
-				continue
-			var payload := JSON.print({"type": PACKET, "channel": channel, "schema": session.local_manifest.channels[channel],
-				"challenge": challenge, "revision": entry.revision, "token": entry.token, "data": entry.data})
-			if session.send_payload(peer, payload):
-				delivered[peer][channel] = {"revision": entry.revision, "token": entry.token, "challenge": challenge}
+		var entry: Dictionary = latest[channel]
+		var receipt: Dictionary = delivered[peer].get(channel, {})
+		if receipt.get("revision") == entry.revision and receipt.get("token") == entry.token and receipt.get("challenge") == challenge:
+			continue
+		if not entry.has("wire"):
+			var header := JSON.print({"type": PACKET, "channel": channel, "schema": declared[channel], "revision": entry.revision, "token": entry.token})
+			entry.wire = header.substr(0, header.length() - 1) + ',"data":' + entry.encoded + ',"challenge":'
+		var payload: String = entry.wire + JSON.print(challenge) + "}"
+		var size := payload.to_utf8().size() + str(session.lobby_id).length() + 1
+		if byte_count + size > MAX_FLUSH_BYTES:
+			_cursor = pair
+			next_flush = now + 20
+			budget_yields += 1
+			break
+		attempts += 1
+		byte_count += size
+		if session.send_payload(peer, payload):
+			sent_bytes += size
+			sent_messages += 1
+			delivered[peer][channel] = {"revision": entry.revision, "token": entry.token, "challenge": challenge}
+
+
+func stats() -> Dictionary:
+	return {"sent_bytes": sent_bytes, "sent_messages": sent_messages, "budget_yields": budget_yields}
 
 
 func receive(session, peer: int, message: Dictionary) -> void:

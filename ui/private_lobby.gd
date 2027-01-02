@@ -40,6 +40,8 @@ var _exiting := false
 var _disconnecting := false
 var _layout_reading := []
 var layout_updates := 0
+var layout_checks := 0
+var _layout_pending := false
 const ROUTE_NAMES := {"auto": "NETP_ROUTE_AUTO", "lan": "NETP_ROUTE_LAN", "steam": "NETP_ROUTE_STEAM", "nat": "NETP_ROUTE_PUNCH"}
 
 
@@ -74,7 +76,9 @@ func _ready() -> void:
 	var viewport := get_viewport()
 	if not viewport.is_connected("size_changed", self, "on_viewport_size_changed"):
 		viewport.connect("size_changed", self, "on_viewport_size_changed")
-	call_deferred("fit_layout")
+	for path in ["Frame/Header", "Frame/Footer", "Frame/Body/Layout"]:
+		get_node(path).connect("minimum_size_changed", self, "request_layout")
+	request_layout()
 
 
 func _notification(what: int) -> void:
@@ -143,14 +147,13 @@ func bind_session(lobby: Node, manifest_scan: Reference = null, lan_lobby: Node 
 
 
 func refresh() -> void:
-	if _exiting:
+	if _exiting or not is_instance_valid(session):
 		return
 	refresh_after = OS.get_ticks_msec() + 500
 	var state: Dictionary = session.room_status()
 	$Frame/Footer/Leave.visible = state.phase == "lobby"
 	$Frame/Footer/Close.disabled = native_pending
 	$Frame/Footer/Close.text = I18n.text("NETP_COLLAPSE" if state.phase == "lobby" else ("NETP_CLOSE" if state.phase == "idle" else "NETP_CANCEL_CLOSE"))
-	call_deferred("fit_layout")
 	$Frame/Body/Layout/HostLatency.refresh_host()
 	if Engine.has_singleton("Steam"):
 		var report: String = session.diagnostic_status(state)
@@ -283,9 +286,18 @@ static func route_readings(paths: Array) -> String:
 	return I18n.text("NETP_ROUTE_READINGS") % [values.lan, values.steam, values.nat]
 
 
+func request_layout() -> void:
+	if not visible or _layout_pending:
+		return
+	_layout_pending = true
+	call_deferred("fit_layout")
+
+
 func fit_layout() -> void:
+	_layout_pending = false
 	if not visible:
 		return
+	layout_checks += 1
 	var reading := [get_viewport_rect().size, $Frame/Header.get_combined_minimum_size(), $Frame/Footer.get_combined_minimum_size(), $Frame/Body/Layout.get_combined_minimum_size(), get_stylebox("panel").get_minimum_size(), TranslationServer.get_locale()]
 	if reading == _layout_reading:
 		return
@@ -295,6 +307,8 @@ func fit_layout() -> void:
 
 
 func fit_layout_for_size(viewport_size: Vector2) -> void:
+	$Frame.rect_min_size = Vector2.ZERO
+	rect_min_size = Vector2.ZERO
 	var panel_margin: Vector2 = get_stylebox("panel").get_minimum_size()
 	var inset := round(clamp(min(viewport_size.x, viewport_size.y) * 0.045, 16.0, 64.0))
 	var panel_size := viewport_size - Vector2.ONE * (2.0 * inset)
@@ -315,6 +329,7 @@ func fit_layout_for_size(viewport_size: Vector2) -> void:
 
 
 func open_fullscreen(from_dock := false) -> void:
+	$Dock/Return.hide()
 	var viewport_size: Vector2 = get_viewport_rect().size
 	fit_layout_for_size(viewport_size)
 	popup(Rect2(rect_position, rect_size))
@@ -381,6 +396,7 @@ func _begin_exit(disconnect_room: bool) -> void:
 		return
 	_exiting = true
 	_disconnecting = disconnect_room
+	$Dock/Return.hide()
 	set_process_input(true)
 	var tween := $RestoreTween
 	tween.remove_all()
@@ -481,7 +497,7 @@ func _recenter() -> void:
 
 func on_viewport_size_changed() -> void:
 	if visible:
-		call_deferred("fit_layout")
+		request_layout()
 
 
 # ══════════════════════════════════════════ Signals ══════════════════════════════════════════ #
@@ -731,7 +747,7 @@ func on_panel_hidden() -> void:
 	rect_scale = Vector2.ONE
 	rect_pivot_offset = Vector2.ZERO
 	modulate.a = 1.0
-	if native_hidden:
+	if native_hidden or not is_instance_valid(session):
 		return
 	if not _disconnecting and (session.lobby_id > 0 or session.reconnecting_lan()):
 		if active_wave != null:
