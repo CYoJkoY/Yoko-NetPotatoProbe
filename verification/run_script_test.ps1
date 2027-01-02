@@ -10,6 +10,10 @@ $ErrorActionPreference = 'Stop'
 $ProjectRoot = (Resolve-Path -LiteralPath $ProjectRoot).Path
 $RuntimeRunner = (Resolve-Path -LiteralPath $RuntimeRunner).Path
 
+if ([string]::IsNullOrWhiteSpace($SuccessMarker) -or $SuccessMarker.Contains("`n") -or $SuccessMarker.Contains("`r")) {
+    throw 'SuccessMarker must be a non-empty, single-line fixture completion message.'
+}
+
 if ($TestScript -notmatch '^[a-zA-Z0-9_-]+\.gd$') {
     throw "Expected a GDScript filename, got '$TestScript'."
 }
@@ -42,6 +46,6 @@ if ($exitCode -ne 0) {
 if ($text -match 'SCRIPT ERROR|Assertion failed|Parse Error|FAIL:') {
     throw "Godot test '$TestScript' reported a script or assertion failure."
 }
-if ($text -notmatch [regex]::Escape($SuccessMarker)) {
-    throw "Godot test '$TestScript' did not emit its expected success marker."
+if ($text -notmatch ('(?m)^' + [regex]::Escape($SuccessMarker) + '$')) {
+    throw "Godot test '$TestScript' did not emit its exact, line-anchored success marker."
 }
