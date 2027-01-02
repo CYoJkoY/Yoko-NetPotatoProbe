@@ -4,24 +4,24 @@ const marker = 'NetPotatoProbe: wrapper fixture complete'
 const mode = process.env.NETPOTATO_WRAPPER_FIXTURE_MODE
 
 if (mode === 'wrapper_fixture_success') {
-    console.log(marker)
+    process.stdout.write(marker + '\n')
     console.error('NetPotatoProbe: wrapper fixture stderr complete')
 } else if (mode === 'wrapper_fixture_nonzero') {
-    console.log(marker)
+    process.stdout.write(marker + '\n')
     process.exitCode = 7
 } else if (mode === 'wrapper_fixture_missing_marker') {
-    console.log(marker.toUpperCase())
-    console.log(`${marker} is not an exact marker`)
+    process.stdout.write(marker.toUpperCase() + '\n')
+    process.stdout.write(`${marker} is not an exact marker\n`)
 } else if (mode === 'wrapper_fixture_script_error') {
-    console.log(marker)
+    process.stdout.write(marker + '\n')
     console.error('SCRIPT ERROR: Assertion failed.')
 } else if (mode === 'wrapper_fixture_overflow') {
-    console.log(marker)
+    process.stdout.write(marker + '\n')
     process.stdout.write('x'.repeat(300000))
 } else if (mode === 'wrapper_fixture_timeout' || mode === 'wrapper_fixture_orphan') {
-    console.log(marker)
+    process.stdout.write(marker + '\n')
     const descendant = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' })
-    console.log(`NetPotatoProbe: wrapper descendant pid ${descendant.pid}`)
+    process.stdout.write(`NetPotatoProbe: wrapper descendant pid ${descendant.pid}\n`)
     if (mode === 'wrapper_fixture_orphan') process.exit(0)
     setInterval(() => {}, 1000)
 } else {
