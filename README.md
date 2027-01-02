@@ -1,6 +1,6 @@
 # NetPotatoProbe
 
-## Unreleased — independent online choices and bounded delivery
+## Changes in v0.4.74 — independent online choices and bounded delivery
 
 - Characters and starting weapons are personal choices, not room-wide winning votes. The original character grid shows circular Steam avatars on the selected tiles; repeated clicks reposition the marker within the tile's bottom-right area. Unknown avatars use the Mod's fallback image.
 - After everyone selects a character, maps appear in a two-column, vertically scrolling ballot. Voting alone never advances the room: the current host must confirm. The highest vote count wins; tied leaders are chosen randomly unless the host explicitly overrides the result with their own selection.

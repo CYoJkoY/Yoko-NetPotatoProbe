@@ -1,6 +1,6 @@
 # Testing and cross-device readiness
 
-## Unreleased — bounded synchronization (Issue #112)
+## v0.4.74 — bounded synchronization (Issue #112)
 
 The network scheduling fixtures, native selection/layout checks and two-process native LAN regression pass locally. The latter completes independent character and weapon selections, explicitly host-confirmed map and difficulty ballots, original Main waves 1–3, remote appearances, online ESC checks, separate shops and personal-save restoration. This is real ENet traffic between two local processes, not a cross-device network test.
 
