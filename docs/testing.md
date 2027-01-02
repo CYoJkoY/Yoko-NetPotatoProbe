@@ -1,5 +1,15 @@
 # Testing and cross-device readiness
 
+## v0.4.76 — Session test failure reporting
+
+`verification/run_script_test.ps1` runs a GDScript fixture through the configured Godot 3 project runner and returns failure for a nonzero process exit, script/assertion/parse failure text, or a missing fixture-specific success marker. This is necessary because a Godot assertion can report a script error while the process still exits zero. Example:
+
+```powershell
+pwsh -File verification/run_script_test.ps1 -ProjectRoot <Brotato-project> -RuntimeRunner <project-runtime.mjs> -TestScript private_lobby_session_tests.gd -SuccessMarker 'private lobby session tests complete'
+```
+
+The exact simulated 20 ms RTT assertion that failed during the v0.4.75 release recheck passed in 25 consecutive isolated reruns with this failure-aware wrapper. The original timing failure was not reproduced; this evidence does not establish a root cause or replace full lobby/UI and two-account Steam acceptance.
+
 ## v0.4.75 — Online button activation
 
 Release recheck: invitation-ticket and native-menu fixtures pass, as do translation/resource checks and the real C# socket fixture. `private_lobby_session_tests.gd` failed `netp_test_multiclient_exchange` at its exact `member.rtt_ms == 20` assertion (line 900), despite exit 0 and a completion message. Treat this run as failed; the earlier session pass below is historical evidence, not a clean latest run. The broader lobby readiness-click failure also remains open.
