@@ -38,7 +38,7 @@ func netp_update_label() -> void:
 
 
 func netp_open_private_lobby() -> void:
-	if disabled or not is_visible_in_tree() or not is_instance_valid(_netp_entry) or _netp_open_pending:
+	if not active or (disabled and not _is_delay_active) or not is_visible_in_tree() or not is_instance_valid(_netp_entry) or _netp_open_pending:
 		return
 	_netp_open_pending = true
 	call_deferred("netp_finish_open_private_lobby")
@@ -46,7 +46,7 @@ func netp_open_private_lobby() -> void:
 
 func netp_finish_open_private_lobby() -> void:
 	_netp_open_pending = false
-	if not is_visible_in_tree() or not is_instance_valid(_netp_entry):
+	if not active or (disabled and not _is_delay_active) or not is_visible_in_tree() or not is_instance_valid(_netp_entry):
 		return
 	var scene := get_tree().current_scene
 	if scene == null or not scene.is_a_parent_of(self) or get_viewport().gui_has_modal_stack():

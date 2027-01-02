@@ -123,20 +123,28 @@ class FakeSteam:
 	func leaveLobby(room_id: int) -> void:
 		left_lobby = room_id
 
-	func getAvailableP2PPacketSize(_channel: int) -> int:
-		return 0 if incoming.empty() else incoming[0].data.size()
+	func getAvailableP2PPacketSize(channel: int) -> int:
+		for packet in incoming:
+			if packet.get("channel", 19) == channel:
+				return packet.data.size()
+		return 0
 
 	func getP2PSessionState(peer_id: int) -> Dictionary:
 		route_queries.append(peer_id)
 		return connection
 
-	func readP2PPacket(_packet_size: int, _channel: int) -> Dictionary:
-		return incoming.pop_front()
+	func readP2PPacket(_packet_size: int, channel: int) -> Dictionary:
+		for index in range(incoming.size()):
+			if incoming[index].get("channel", 19) == channel:
+				var packet: Dictionary = incoming[index]
+				incoming.remove(index)
+				return packet
+		return {}
 
-	func sendP2PPacket(peer_id: int, data: PoolByteArray, send_type: int, _channel: int) -> bool:
+	func sendP2PPacket(peer_id: int, data: PoolByteArray, send_type: int, channel: int) -> bool:
 		if reject_packets:
 			return false
-		sent_packets.append({"peer_id": peer_id, "data": data, "send_type": send_type})
+		sent_packets.append({"peer_id": peer_id, "data": data, "send_type": send_type, "channel": channel})
 		return true
 
 	func acceptP2PSessionWithUser(_peer_id: int) -> bool:
@@ -154,7 +162,7 @@ class FakeSteam:
 	func deliver_to(receiver: Reference) -> void:
 		for packet in sent_packets:
 			assert(packet.peer_id == receiver.local_id)
-			receiver.incoming.append({"remote_steam_id": local_id, "data": packet.data})
+			receiver.incoming.append({"remote_steam_id": local_id, "data": packet.data, "channel": packet.channel})
 		sent_packets.clear()
 
 
@@ -882,7 +890,7 @@ func netp_test_multiclient_exchange() -> void:
 					assert(RoomEvidence.netp_sample(session).empty())
 			for sender in members:
 				for packet in sessions[sender].steam.sent_packets:
-					sessions[packet.peer_id].steam.incoming.append({"remote_steam_id": sender, "data": packet.data})
+					sessions[packet.peer_id].steam.incoming.append({"remote_steam_id": sender, "data": packet.data, "channel": packet.channel})
 				sessions[sender].steam.sent_packets.clear()
 		var shared := ""
 		var seats := []

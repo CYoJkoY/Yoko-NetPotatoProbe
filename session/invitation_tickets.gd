@@ -15,6 +15,39 @@ var ready := true
 var retry_at := 0
 var deadline := 0
 var prune_at := 0
+var native_room := 0
+var native_joining := false
+
+
+func queue_native(session: Node, room: int) -> bool:
+	if room <= 0:
+		return false
+	if native_room == room:
+		return true
+	if not session._idle_session():
+		return false
+	native_room = room
+	session.emit_signal("steam_invitation_received")
+	return true
+
+
+func begin_member_grant(session: Node, room: int, owner: int, now: int) -> void:
+	if owner <= 0 or owner == session.local_player_id():
+		session.steam.leaveLobby(room)
+		session.report_invitation_error("NETP_ERR_ROOM_IDENTITY")
+		return
+	native_room = room
+	native_joining = true
+	pending = {"room": room, "owner": owner, "secret": "", "nonce": RoomKey.generate(), "joined": true}
+	deadline = now + TIMEOUT_MS
+	retry_at = 0
+
+
+func leave_native(session: Node) -> void:
+	if native_room > 0 and pending.get("joined", false):
+		session.steam.leaveLobby(native_room)
+	native_room = 0
+	native_joining = false
 
 
 func create(session: Node, seconds: int, uses: int, recipient: int = 0) -> String:
@@ -68,6 +101,15 @@ func start(session: Node, invitation: Dictionary) -> bool:
 func poll(session: Node, now: int) -> void:
 	if not ready:
 		return
+	if native_room > 0 and not native_joining:
+		native_joining = true
+		deadline = now + TIMEOUT_MS
+		session.pending_lobby_id = native_room
+		session.steam.joinLobby(native_room)
+	if native_room > 0 and now >= deadline:
+		session.leave_room()
+		session.report_invitation_error("NETP_INVITE_EXPIRED")
+		return
 	if now >= prune_at:
 		prune_at = now + 1000
 		prune(OS.get_unix_time())
@@ -87,7 +129,7 @@ func poll(session: Node, now: int) -> void:
 		elif now >= retry_at:
 			retry_at = now + 1000
 			_send(session, pending.owner, {"type": "invite_request", "room": str(pending.room), "token": pending.secret, "nonce": pending.nonce})
-	if tickets.empty() and pending.empty():
+	if tickets.empty() and pending.empty() and not session.is_room_owner():
 		return
 	for _index in range(8):
 		var size: int = session.steam.getAvailableP2PPacketSize(CHANNEL)
@@ -112,14 +154,16 @@ func receive(session: Node, peer: int, message: Dictionary) -> void:
 	if message.get("type") == "invite_request" and session.is_room_owner() and session.live == null and session.checkpoints == null:
 		var token = message.get("token", "")
 		var nonce = message.get("nonce", "")
-		if not token is String or not RoomKey.valid(nonce) or session._room_members().size() >= session.MAX_PLAYERS or int(room) != session.lobby_id:
+		var member: bool = session._is_lobby_member(peer)
+		if not token is String or not RoomKey.valid(nonce) or (not member and session._room_members().size() >= session.MAX_PLAYERS) or int(room) != session.lobby_id:
 			return
+		var admitted_member: bool = token.empty() and member
 		if token.empty():
 			token = grants.get(peer, "")
 		var now := OS.get_unix_time()
-		if int(room) != session.lobby_id or not accept(token, session.lobby_id, peer, now, false):
+		if not admitted_member and not accept(token, session.lobby_id, peer, now, false):
 			return
-		if not session.steam.inviteUserToLobby(session.lobby_id, peer):
+		if not member and not session.steam.inviteUserToLobby(session.lobby_id, peer):
 			return
 		if _send(session, peer, {"type": "invite_granted", "room": str(session.lobby_id), "nonce": nonce, "key": session.owner_key()}):
 			accept(token, session.lobby_id, peer, now)
@@ -128,6 +172,14 @@ func receive(session: Node, peer: int, message: Dictionary) -> void:
 			return
 		var invitation := pending.duplicate(true)
 		pending.clear()
+		if invitation.get("joined", false):
+			native_room = 0
+			native_joining = false
+			session.pending_lobby_id = invitation.room
+			session.invited_by = invitation.owner
+			session._room_key = message.key
+			session.on_lobby_joined(invitation.room, 0, false, 1)
+			return
 		var reason: String = session.join_invitation_code(Code.steam(invitation.room, invitation.owner, message.key))
 		if not reason.empty():
 			session.report_invitation_error(reason)
@@ -143,3 +195,5 @@ func clear() -> void:
 	pending.clear()
 	queued = ""
 	prune_at = 0
+	native_room = 0
+	native_joining = false

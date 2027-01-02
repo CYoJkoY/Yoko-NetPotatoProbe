@@ -32,7 +32,8 @@ const CompatibilityManifest = preload("compatibility_manifest.gd")
 const RoomKey = preload("room_key.gd")
 const InvitationCode = preload("invitation_code.gd")
 const InvitationTickets = preload("invitation_tickets.gd")
-const OPTIONAL_INVITE_SIGNALS := ["lobby_join_requested", "join_game_requested"]
+const InvitationLaunch = preload("invitation_launch.gd")
+const OPTIONAL_INVITE_SIGNALS := ["lobby_join_requested", "join_game_requested", "new_launch_url_parameters"]
 var invitations := InvitationTickets.new()
 const LanJoin = preload("lan_join.gd")
 const LinkProbe = preload("link_probe.gd")
@@ -420,6 +421,12 @@ func initialize(steam_binding: Object, compatibility_manifest: Dictionary) -> bo
 			steam.connect(signal_name, self, "on_" + signal_name)
 	block_list.select_account(local_player_id())
 	initialized = true
+	var launch_code := InvitationLaunch.from_arguments(Array(OS.get_cmdline_args()))
+	if not launch_code.empty():
+		queue_steam_invitation(launch_code)
+	else:
+		invitations.queue_native(self, InvitationLaunch.lobby_from_arguments(Array(OS.get_cmdline_args())))
+	on_new_launch_url_parameters()
 	return true
 
 
@@ -460,7 +467,7 @@ func join_lan(address: String, secret: String) -> bool:
 
 
 func _idle_session(ignore_invitation := false) -> bool:
-	return initialized and lobby_id == 0 and not creating and not cancelling and checking_lobby_id == 0 and invited_by == 0 and pending_lobby_id == 0 and not _discovery.searching and not _lan_join.active and (lan == null or lan.socket == null) and (ignore_invitation or (invitations.pending.empty() and invitations.queued.empty()))
+	return initialized and lobby_id == 0 and not creating and not cancelling and checking_lobby_id == 0 and invited_by == 0 and pending_lobby_id == 0 and not _discovery.searching and not _lan_join.active and (lan == null or lan.socket == null) and (ignore_invitation or (invitations.pending.empty() and invitations.queued.empty() and invitations.native_room == 0))
 
 
 func update_manifest(manifest: Dictionary) -> bool:
@@ -720,7 +727,8 @@ func invite_friends(peers: Array) -> int:
 		var code := invitations.create(self, 900, 1, peer)
 		if code.empty():
 			continue
-		if steam.inviteUserToGame(peer, code):
+		var launch := InvitationLaunch.command_line(code)
+		if not launch.empty() and steam.inviteUserToGame(peer, launch):
 			sent += 1
 		else:
 			invitations.tickets.erase(invitations.grants.get(peer, ""))
@@ -731,11 +739,29 @@ func invite_friends(peers: Array) -> int:
 
 
 func on_join_game_requested(_peer_id: int, connect_string: String) -> void:
-	queue_steam_invitation(connect_string)
+	var code := InvitationLaunch.from_command_line(connect_string)
+	if not code.empty():
+		queue_steam_invitation(code)
+
+
+func on_new_launch_url_parameters() -> void:
+	if steam == null or not steam.has_method("getLaunchCommandLine"):
+		return
+	var value = steam.getLaunchCommandLine()
+	if value is String:
+		var code := InvitationLaunch.from_command_line(value)
+		if not code.empty():
+			queue_steam_invitation(code)
+		else:
+			invitations.queue_native(self, InvitationLaunch.lobby_from_command_line(value))
 
 
 func queue_steam_invitation(value: String) -> bool:
 	var invitation := InvitationCode.decode(value)
+	if invitation.get("transport", "") == InvitationCode.STEAM and not invitations.pending.empty():
+		return invitation.owner == invitations.pending.owner and invitation.room == invitations.pending.room and invitation.secret == invitations.pending.secret
+	if value == invitations.queued:
+		return not value.empty()
 	if lan != null or not _idle_session() or not invitations.pending.empty() or invitation.empty() or invitation.transport != InvitationCode.STEAM:
 		return false
 	invitations.queued = value
@@ -743,11 +769,12 @@ func queue_steam_invitation(value: String) -> bool:
 	return true
 
 
-func on_lobby_join_requested(room: int, owner: int) -> void:
-	if lan != null or not _idle_session() or room <= 0 or owner <= 0 or owner == local_player_id():
+func on_lobby_join_requested(room: int, _inviter: int) -> void:
+	if lan != null:
 		return
-	if invitations.start(self, {"room": room, "owner": owner, "secret": ""}):
-		emit_signal("steam_invitation_received")
+	if not invitations.pending.empty() and int(invitations.pending.room) == room:
+		return
+	invitations.queue_native(self, room)
 
 
 func block_player(peer_id: int, nickname: String) -> bool:
@@ -1588,6 +1615,7 @@ func leave_room() -> void:
 	_finish_delivery.clear()
 	native_handover_pending = false
 	native_rules = null
+	invitations.leave_native(self)
 	invitations.clear()
 	_lan_join.close()
 	native_launch = {}
@@ -2087,6 +2115,10 @@ func on_lobby_joined(joined_lobby_id: int, _permissions: int, _locked: bool, res
 	if pending_lobby_id <= 0 or joined_lobby_id != pending_lobby_id:
 		return
 	pending_lobby_id = 0
+	var native_invitation: bool = invitations.native_room == joined_lobby_id
+	if native_invitation:
+		invitations.native_room = 0
+		invitations.native_joining = false
 	var expected_owner := invited_by
 	invited_by = 0
 	var key := _room_key
@@ -2104,12 +2136,19 @@ func on_lobby_joined(joined_lobby_id: int, _permissions: int, _locked: bool, res
 		steam.leaveLobby(joined_lobby_id)
 		emit_signal("session_error", "NETP_COMPAT_MISSING")
 		return
-	if expected_owner != steam.getLobbyOwner(joined_lobby_id):
+	if not native_invitation and expected_owner != steam.getLobbyOwner(joined_lobby_id):
 		steam.leaveLobby(joined_lobby_id)
 		emit_signal("session_error", "NETP_ERR_ROOM_IDENTITY")
 		return
 	var mismatch := CompatibilityManifest.lobby_mismatch(local_manifest, steam.getLobbyData(joined_lobby_id, STAMP_KEY))
-	if not RoomKey.matches(RoomKey.stamp(key, joined_lobby_id), steam.getLobbyData(joined_lobby_id, RoomKey.METADATA)):
+	if native_invitation and mismatch.empty():
+		if steam.getLobbyData(joined_lobby_id, BLOCK_PREFIX + str(local_player_id())) == "1":
+			steam.leaveLobby(joined_lobby_id)
+			emit_signal("session_error", "NETP_ERR_REMOVED")
+			return
+		invitations.begin_member_grant(self, joined_lobby_id, steam.getLobbyOwner(joined_lobby_id), OS.get_ticks_msec())
+		return
+	if mismatch.empty() and not RoomKey.matches(RoomKey.stamp(key, joined_lobby_id), steam.getLobbyData(joined_lobby_id, RoomKey.METADATA)):
 		mismatch = "NETP_CODE_INVALID"
 	if not mismatch.empty():
 		steam.leaveLobby(joined_lobby_id)

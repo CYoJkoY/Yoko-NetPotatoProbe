@@ -9,6 +9,64 @@ internal static class BattleWorker
 {
     private const int Limit = 262144;
 
+    internal sealed class PacketBuffer : Stream
+    {
+        private byte[] bytes = new byte[4096];
+        internal byte[] Bytes { get { return bytes; } }
+        internal int Count { get; private set; }
+        internal bool Overflowed { get; private set; }
+        private int maximum;
+
+        public override bool CanRead { get { return false; } }
+        public override bool CanSeek { get { return false; } }
+        public override bool CanWrite { get { return true; } }
+        public override long Length { get { return Count; } }
+        public override long Position
+        {
+            get { return Count; }
+            set { throw new NotSupportedException(); }
+        }
+
+        internal void Reset(int limit)
+        {
+            Count = 4;
+            maximum = limit;
+            Overflowed = false;
+        }
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            if (Overflowed)
+                return;
+            if (count > maximum - Count)
+            {
+                Overflowed = true;
+                return;
+            }
+            int required = Count + count;
+            if (required > bytes.Length)
+                Array.Resize(ref bytes, Math.Min(maximum, Math.Max(required, bytes.Length * 2)));
+            Buffer.BlockCopy(buffer, offset, bytes, Count, count);
+            Count += count;
+        }
+
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
+        public override long Seek(long offset, SeekOrigin origin) { throw new NotSupportedException(); }
+        public override void SetLength(long value) { throw new NotSupportedException(); }
+    }
+
+    internal static int Compress(byte[] frame, int length, PacketBuffer output)
+    {
+        if (length < 320)
+            return 0;
+        int minimumSaving = Math.Max(64, (length + 9) / 10);
+        output.Reset(length - minimumSaving);
+        using (var gzip = new GZipStream(output, CompressionLevel.Fastest, true))
+            gzip.Write(frame, 0, length);
+        return output.Overflowed ? 0 : output.Count - 4;
+    }
+
     private static int Main(string[] arguments)
     {
         int port;
@@ -26,7 +84,7 @@ internal static class BattleWorker
                 client.Connect(IPAddress.Loopback, port);
                 using (var stream = client.GetStream())
                 using (var reader = new BinaryReader(stream))
-                using (var output = new MemoryStream())
+                using (var output = new PacketBuffer())
                 {
                     var nonce = Encoding.ASCII.GetBytes(arguments[1]);
                     stream.Write(nonce, 0, nonce.Length);
@@ -44,12 +102,8 @@ internal static class BattleWorker
                                 return 0;
                             offset += count;
                         }
-                        output.SetLength(0);
-                        output.Position = 4;
-                        using (var gzip = new GZipStream(output, CompressionLevel.Fastest, true))
-                            gzip.Write(frame, 0, length);
-                        int size = output.Length < length ? (int)output.Length - 4 : 0;
-                        var packet = output.GetBuffer();
+                        int size = Compress(frame, length, output);
+                        var packet = output.Bytes;
                         packet[0] = (byte)size;
                         packet[1] = (byte)(size >> 8);
                         packet[2] = (byte)(size >> 16);

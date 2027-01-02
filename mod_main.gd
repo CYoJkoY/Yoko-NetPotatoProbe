@@ -276,10 +276,17 @@ func netp_mount_online_button(menu: Control, anchor: BaseButton) -> Button:
 
 
 func netp_open_lobby(scene: Node) -> PopupPanel:
+	if not is_instance_valid(scene) or not scene.is_inside_tree():
+		return null
 	var existing := scene.get_node_or_null("NetPotatoLobby")
+	if existing != null and existing.is_queued_for_deletion():
+		existing.name = "NetPotatoLobbyClosing"
+		existing = null
 	if existing != null:
-		if not existing.is_queued_for_deletion() and existing.has_method("restore_room"):
+		if existing.get_node("Dock/Return").visible:
 			existing.restore_room()
+		elif not existing.visible:
+			existing.open_fullscreen()
 		return null
 	if not is_instance_valid(_lobby_session) or not _lobby_session.initialized:
 		return null
@@ -331,10 +338,6 @@ func netp_probe_report_steam_api(mods = null) -> void:
 	else:
 		ModLoaderLog.info("Private Steam lobby adapter ready. Select Online Co-op on the main menu.", LOG_NAME)
 	emit_signal("netp_session_changed", true)
-	for argument in OS.get_cmdline_args():
-		if argument.begins_with(PrivateLobbySession.InvitationCode.PREFIX):
-			_lobby_session.queue_steam_invitation(argument)
-			break
 
 
 # ══════════════════════════════════════════ Signals ══════════════════════════════════════════ #
