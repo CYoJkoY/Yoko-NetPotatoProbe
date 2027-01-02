@@ -898,7 +898,7 @@ func netp_test_multiclient_exchange() -> void:
 			assert(session.compatible_peers().size() == count - 1)
 			for member in session.room_status().members:
 				if member.rtt_ms != 20 or member.timeout:
-					push_error("Simulated RTT mismatch: count=%d local=%d peer=%d rtt=%d timeout=%s" % [count, session.local_player_id(), member.peer_id, member.rtt_ms, str(member.timeout)])
+					push_error("Simulated RTT mismatch: count=%d local=%d peer=%d rtt=%d timeout=%s" % [count, session.local_player_id(), member.id, member.rtt_ms, str(member.timeout)])
 				assert(member.rtt_ms == 20 and not member.timeout)
 			var sample := RoomEvidence.netp_sample(session)
 			assert(sample.begins_with("SIMULATED room_sample="))
