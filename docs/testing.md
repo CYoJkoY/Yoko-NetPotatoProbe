@@ -1,5 +1,11 @@
 # Testing and cross-device readiness
 
+## Shop readiness barrier
+
+The native shop's next-wave button reports each party member's ready count, blocks transition until all current members are ready, and remains force-startable by the host. `shop_readiness_tests.gd` checks roster changes, zero/partial/all-ready counts, native-action blockers and host force-start. The native checkpoint fixture checks the real shop button and transition gate. Both are local regression tests, not live Steam multi-account acceptance.
+
+The native checkpoint fixture exits successfully after `NetPotatoProbe: native shop readiness and force button passed`. In the locked local game runtime, four `Can't call non-static function 'duplicate' in script` engine errors and resource-shutdown diagnostics appear after that marker; no script/assertion error precedes it. This is a post-test engine-shutdown diagnostic, not a clean engine-log result, and its source is not established by this fixture. Do not treat the marker as proof that teardown is clean or that live Steam behavior passed.
+
 ## v0.4.75 — Online button activation
 
 Release recheck: invitation-ticket and native-menu fixtures pass, as do translation/resource checks and the real C# socket fixture. `private_lobby_session_tests.gd` failed `netp_test_multiclient_exchange` at its exact `member.rtt_ms == 20` assertion (line 900), despite exit 0 and a completion message. Treat this run as failed; the earlier session pass below is historical evidence, not a clean latest run. The broader lobby readiness-click failure also remains open.
