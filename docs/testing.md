@@ -1,13 +1,5 @@
 # Testing and cross-device readiness
 
-## Shop next-wave readiness (Issue #120)
-
-The online shop's Ready button displays `ready / participants`. Each player readies their current shop state; shopping locks after readiness. When everyone is ready, all clients save and acknowledge their shop checkpoints before the existing next-wave synchronization starts. This is a readiness barrier, not a majority or multiple-choice vote. A new shop starts at zero ready.
-
-Only the current host sees **Host: force next wave**. It asks connected players to ready their current shop state, retries dropped requests, and still waits for checkpoint acknowledgements. It does not bypass save errors, equipment validation or the separate normal/endless rule decision. Disconnected players leave the participant count through the existing roster-recovery path; the host action cannot skip an active failed synchronization.
-
-Run `verification/shop_readiness_tests.gd` with the configured Godot 3 project runner and `--no-window --disable-mods -s <res-path>`. Require exit zero, the exact line `NetPotatoProbe: shop readiness and host force-start tests passed`, and no script/parse/assertion errors. It covers 0/3 through 3/3, checkpoint confirmation, host-only force, stale requests, dropped-force retry, roster change and a fresh shop reset. For a focused native UI check, run `verification/checkpoint_tests.gd --netpotato-shop-test --netpotato-shop-readiness-only` with the same runner and an isolated `--netpotato-test-dir`; require `NetPotatoProbe: native shop readiness and force button passed`. This exercises the loaded native shop scene's count, host force button, pending-upgrade guard and ready-time lock disabling, then exits before unrelated later checkpoint assertions. The full `checkpoint_tests.gd` regression remains a separate check. Run `verification/check_translations.py` for CSV/resource consistency.
-
 ## v0.4.75 — Online button activation
 
 Release recheck: invitation-ticket and native-menu fixtures pass, as do translation/resource checks and the real C# socket fixture. `private_lobby_session_tests.gd` failed `netp_test_multiclient_exchange` at its exact `member.rtt_ms == 20` assertion (line 900), despite exit 0 and a completion message. Treat this run as failed; the earlier session pass below is historical evidence, not a clean latest run. The broader lobby readiness-click failure also remains open.
@@ -19,6 +11,14 @@ The native menu button temporarily sets `disabled = true` during its 50 ms press
 Run through the configured Godot 3 project runner with `--no-window --audio-driver Dummy --disable-mods --script res://mods-unpacked/Yoko-NetPotatoProbe/verification/native_menu_tests.gd`. Require exit 0, no script/assertion errors, and `PASS Online activation through pointer, ui_accept, Enter and joypad button`. The local run passed first mouse opening, native close animation, focus restoration, subsequent accept/Enter/simulated joypad opening, reversed signal order, modal blocking, availability loss before deferred opening, explicitly disabled buttons, hidden reuse and immediate reopen during deletion. Physical controller and Steam overlay testing remain manual.
 
 The broader `lobby_ui_tests.gd` also supports this isolated mount. Its local run passed title injection, manifest reuse, invitation opening and invitation-control checks, but failed the existing readiness-button mouse-click check (`Readiness click failed`); the full suite is **not** passing. The local engine still emits image-loading and shutdown resource-leak diagnostics. Those checks and real two-account Steam acceptance are not certified by the focused Online-button pass. Keep `NETPOTATO_TEST_BLOCK_DIR` pointed to an isolated, registered test location when running the broader suite.
+
+## Shop next-wave readiness (Issue #120)
+
+The online shop's Ready button displays `ready / participants`. Each player readies their current shop state; shopping locks after readiness. When everyone is ready, all clients save and acknowledge their shop checkpoints before the existing next-wave synchronization starts. This is a readiness barrier, not a majority or multiple-choice vote. A new shop starts at zero ready.
+
+Only the current host sees **Host: force next wave**. It asks connected players to ready their current shop state, retries dropped requests, and still waits for checkpoint acknowledgements. It does not bypass save errors, equipment validation or the separate normal/endless rule decision. Disconnected players leave the participant count through the existing roster-recovery path; the host action cannot skip an active failed synchronization.
+
+Run `verification/shop_readiness_tests.gd` with the configured Godot 3 project runner and `--no-window --disable-mods -s <res-path>`. Require exit zero, the exact line `NetPotatoProbe: shop readiness and host force-start tests passed`, and no script/parse/assertion errors. It covers 0/3 through 3/3, checkpoint confirmation, host-only force, stale requests, dropped-force retry, roster change and a fresh shop reset. For a focused native UI check, run `verification/checkpoint_tests.gd --netpotato-shop-test --netpotato-shop-readiness-only` with the same runner and an isolated `--netpotato-test-dir`; require `NetPotatoProbe: native shop readiness and force button passed`. This exercises the loaded native shop scene's count, host force button, pending-upgrade guard and ready-time lock disabling, then exits before unrelated later checkpoint assertions. The full `checkpoint_tests.gd` regression remains a separate check. Run `verification/check_translations.py` for CSV/resource consistency.
 
 ## v0.4.75 — Steam invitation acceptance and C# compression
 
