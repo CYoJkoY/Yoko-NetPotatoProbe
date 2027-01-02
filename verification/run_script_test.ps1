@@ -16,10 +16,10 @@ if ($TestScript -notmatch '^[a-zA-Z0-9_-]+\.gd$') {
 
 $checkoutRoot = Split-Path -Parent $PSScriptRoot
 $loadedRoot = Join-Path $ProjectRoot 'mods-unpacked/Yoko-NetPotatoProbe'
-$runtimeFiles = @('mod_main.gd', 'steam_api_inventory.gd')
+$runtimeFiles = @('manifest.json', 'mod_main.gd', 'steam_api_inventory.gd')
 foreach ($directory in @('extensions', 'run', 'session', 'ui', 'translations', 'verification')) {
     $runtimeFiles += Get-ChildItem -LiteralPath (Join-Path $checkoutRoot $directory) -File -Recurse |
-        Where-Object { $_.Extension -in @('.gd', '.tscn', '.tres', '.csv', '.translation') } |
+        Where-Object { $_.FullName -ne $PSCommandPath } |
         ForEach-Object { [IO.Path]::GetRelativePath($checkoutRoot, $_.FullName) }
 }
 foreach ($relativePath in $runtimeFiles) {
