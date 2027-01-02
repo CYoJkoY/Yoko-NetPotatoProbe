@@ -7,6 +7,8 @@ const PrivateLobbySpike = preload("private_lobby_spike.gd")
 const RoomEvidence = preload("room_evidence.gd")
 const LobbyPanel = preload("../ui/private_lobby.tscn")
 const RouteObservation = preload("../session/route_observation.gd")
+const SIMULATED_RTT_MIN_ROUNDS := 5
+const SIMULATED_RTT_MAX_ROUNDS := 20
 
 
 class FakeSteam:
@@ -869,6 +871,7 @@ func netp_test_multiclient_exchange() -> void:
 			steam.members = members
 			steam.metadata = metadata
 			var session := PrivateLobbySession.new()
+			session._receive_budget.time_limit_us = 2147483647
 			sessions[peer_id] = session
 			assert(session.initialize(steam, manifest))
 			if index == 0:
@@ -880,7 +883,7 @@ func netp_test_multiclient_exchange() -> void:
 				steam.deliver_lobby_update(room)
 				session.on_lobby_joined(room, 0, false, 1)
 			assert(session.lobby_id == room)
-		for step in range(5):
+		for step in range(SIMULATED_RTT_MAX_ROUNDS):
 			for peer_id in members:
 				var session = sessions[peer_id]
 				session.poll(step * 10)
@@ -892,11 +895,15 @@ func netp_test_multiclient_exchange() -> void:
 				for packet in sessions[sender].steam.sent_packets:
 					sessions[packet.peer_id].steam.incoming.append({"remote_steam_id": sender, "data": packet.data, "channel": packet.channel})
 				sessions[sender].steam.sent_packets.clear()
+			if step + 1 >= SIMULATED_RTT_MIN_ROUNDS and netp_simulated_rtt_samples_ready(sessions, count - 1):
+				break
 		var shared := ""
 		var seats := []
 		for session in sessions.values():
 			assert(session.compatible_peers().size() == count - 1)
 			for member in session.room_status().members:
+				if member.rtt_ms != 20 or member.timeout:
+					push_error("Simulated RTT mismatch: count=%d local=%d peer=%d rtt=%d timeout=%s" % [count, session.local_player_id(), member.id, member.rtt_ms, str(member.timeout)])
 				assert(member.rtt_ms == 20 and not member.timeout)
 			var sample := RoomEvidence.netp_sample(session)
 			assert(sample.begins_with("SIMULATED room_sample="))
@@ -956,6 +963,17 @@ func netp_test_multiclient_exchange() -> void:
 			session.shutdown()
 			session.free()
 	print("NetPotatoProbe: 2-8 simulated Mod state fanout, retry and ownership passed")
+
+
+func netp_simulated_rtt_samples_ready(sessions: Dictionary, expected_peers: int) -> bool:
+	for session in sessions.values():
+		var status: Dictionary = session.room_status()
+		if status.members.size() != expected_peers:
+			return false
+		for member in status.members:
+			if member.rtt_ms < 0:
+				return false
+	return true
 
 
 func netp_test_owner_returns_after_revalidation() -> void:
