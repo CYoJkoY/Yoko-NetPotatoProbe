@@ -63,6 +63,10 @@ func _ready() -> void:
 
 
 func update_go_next_button_text() -> void:
+	if not netp_ready and not netp_blocker.empty():
+		var reason := SoloRunAdapter.wave_blocker(RunData.players_data[0], RunData.locked_shop_items[0], RunData.current_wave, RunData.nb_of_waves, RunData.is_endless_run, RunData.current_zone)
+		netp_blocker = I18n.resolve(reason) if not reason.empty() else ""
+		_get_go_button(0).hint_tooltip = netp_blocker
 	var label := I18n.text("NETP_READY")
 	if not netp_wave.empty():
 		label = I18n.text("NETP_NEXT_READY")
@@ -122,6 +126,12 @@ func _on_tree_exited() -> void:
 func _on_GoButton_pressed(player_index: int) -> void:
 	if not netp_can_act(player_index) or _get_item_popup(0).is_choosing_meca_upgrade():
 		return
+	var offers: Control = _get_shop_items_container(0)
+	if offers._is_delay_active:
+		return
+	for offer in offers._shop_items:
+		if offer.ban_button_pressed or UIService._is_in_animation.has(offer._panel):
+			return
 	if RunData.current_wave == RunData.nb_of_waves - 1 and netp_session.native_rules != null:
 		if not netp_session.native_rules.mode_decided:
 			netp_mode_panel.popup_centered()

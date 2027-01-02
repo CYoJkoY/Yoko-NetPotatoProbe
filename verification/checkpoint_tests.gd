@@ -320,6 +320,32 @@ func run_tests() -> void:
 		assert(not online.netp_ready and host.shop_barrier.vote.empty())
 		pending_popup._pending_upgrade = null
 		if OS.get_cmdline_args().has("--netpotato-shop-readiness-only"):
+			var readiness_keys: Node = get_root().get_node("Keys")
+			var readiness_ui: Node = get_root().get_node("UIService")
+			run.players_data[0].effects[readiness_keys.item_hourglass_hash] = 1
+			online.netp_force_ready()
+			assert(not online.netp_ready and not online.netp_blocker.empty())
+			run.players_data[0].effects[readiness_keys.item_hourglass_hash] = 0
+			online.update_go_next_button_text()
+			assert(online.netp_blocker.empty() and online._get_go_button(0).hint_tooltip.empty())
+			assert(online._get_go_button(0).text.ends_with("(0/2)"))
+			var readiness_offers: Control = online._get_shop_items_container(0)
+			var readiness_offer: Control = readiness_offers.get_shop_item_node(0)
+			netp_shop_event(readiness_offer, "dismantle_button_pressed", [readiness_offer])
+			assert(readiness_offers._is_delay_active)
+			online.netp_force_ready()
+			assert(not online.netp_ready and host.shop_barrier.vote.empty())
+			yield(create_timer(0.1), "timeout")
+			assert(not readiness_offers._is_delay_active)
+			readiness_offer.ban_button_pressed = true
+			online.netp_force_ready()
+			assert(not online.netp_ready and host.shop_barrier.vote.empty())
+			readiness_offer.cancel_ban_hold()
+			readiness_ui._ban_item_control(readiness_offer._panel)
+			online.netp_force_ready()
+			assert(not online.netp_ready and host.shop_barrier.vote.empty())
+			yield(create_timer(0.3), "timeout")
+			assert(not readiness_ui._is_in_animation.has(readiness_offer._panel))
 			netp_shop_event(online._endless_button, "pressed")
 			assert(online.netp_ready and host.shop_barrier.force_requested)
 			assert(online._get_go_button(0).disabled and online._get_go_button(0).text.ends_with("(1/2)"))
@@ -327,6 +353,10 @@ func run_tests() -> void:
 			for shop_offer in online._get_shop_items_container(0)._shop_items:
 				assert(shop_offer._lock_button.disabled)
 			assert(host.shop_barrier.saved.empty())
+			var readiness_state := JSON.print(adapter.capture_shop(host, online))
+			for readiness_action in ["buy_button_pressed", "steal_button_pressed", "dismantle_button_pressed", "ban_item_pressed"]:
+				netp_shop_event(readiness_offer, readiness_action, [readiness_offer])
+			assert(JSON.print(adapter.capture_shop(host, online)) == readiness_state)
 			online.queue_free()
 			yield(self, "idle_frame")
 			for session in [host, guest]:
