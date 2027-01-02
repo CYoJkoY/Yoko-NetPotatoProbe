@@ -231,6 +231,8 @@ func test_native_launch(room: Array) -> bool:
 	assert(host.moderate_native("difficulty", "difficulty", "decide"))
 	host.advance_native_ballots(OS.get_ticks_msec())
 	host.advance_native_ballots(host.native_ballots.difficulty.deadline + 1)
+	assert(host.native_ballots.difficulty.result.empty())
+	assert(host.moderate_native("difficulty", "difficulty", "confirm"))
 	deadline = OS.get_ticks_msec() + 1500
 	while OS.get_ticks_msec() < deadline and room[2].native_ballots.difficulty.result.empty():
 		poll_room(room)

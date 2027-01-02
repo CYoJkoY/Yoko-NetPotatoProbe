@@ -47,6 +47,8 @@ var _native_lan_recovery: Reference
 const BattleBackend = preload("battle_backend.gd")
 const NativeMotionCodec = preload("../run/native_motion_codec.gd")
 const NativeMotionInterest = preload("../run/native_motion_interest.gd")
+const MotionDelivery = preload("motion_delivery.gd")
+var _motion_delivery := MotionDelivery.new()
 const CheckpointExchange = preload("../run/checkpoint_exchange.gd")
 const RosterRecovery = preload("../run/roster_recovery.gd")
 const LiveWave = preload("../run/live_wave.gd")
@@ -87,6 +89,11 @@ var _compatible_cache := []
 var _compatible_probes := {}
 var _direct_packets := []
 var _compatible_dirty := true
+var _member_scope := false
+var _member_room := -1
+var _member_cache := []
+var _member_index := {}
+var membership_builds := 0
 var compatible_builds := 0
 var _room_prefix_lobby_id := -1
 var _prefix_text := ""
@@ -168,6 +175,9 @@ func network_stats() -> Dictionary:
 		result["lan_receive"] = lan.receive_stats()
 	if _battle_backend != null:
 		result["worker"] = _battle_backend.stats()
+	result["motion_delivery"] = _motion_delivery.stats()
+	result["mod_state_send"] = mod_state.stats()
+	result["membership_builds"] = membership_builds
 	return result
 
 
@@ -178,6 +188,13 @@ func _exit_tree() -> void:
 # ══════════════════════════════════════════ Methods ══════════════════════════════════════════ #
 
 func poll(now: int = -1) -> void:
+	_member_room = -1
+	_member_scope = true
+	_poll_session(now)
+	_member_scope = false
+
+
+func _poll_session(now: int) -> void:
 	if not initialized or (lan != null and lan.socket == null and not _discovery.searching and not _lan_join.active):
 		return
 	var realtime := now < 0
@@ -273,6 +290,7 @@ func poll(now: int = -1) -> void:
 		_poll_enemies(now)
 	elif live == null and _battle_backend != null:
 		_close_backend()
+	_motion_delivery.pump(self, _room_prefix_bytes(), now)
 	if shop_barrier != null and can_sync_shop():
 		shop_barrier.poll(self, now)
 	if native_rules != null and shop_barrier != null and native_rules.wave == native_rules.final_wave - 1 and local_player_id() == native_rules_authority():
@@ -550,9 +568,18 @@ func _set_room_data(key: String, value: String) -> bool:
 func _room_members() -> Array:
 	if lan != null:
 		return lan.members.duplicate()
+	if _member_scope and _member_room == lobby_id:
+		return _member_cache
 	var result := []
 	for index in range(steam.getNumLobbyMembers(lobby_id)):
 		result.append(steam.getLobbyMemberByIndex(lobby_id, index))
+	membership_builds += 1
+	if _member_scope:
+		_member_room = lobby_id
+		_member_cache = result
+		_member_index.clear()
+		for peer in result:
+			_member_index[peer] = true
 	return result
 
 
@@ -768,6 +795,7 @@ func _blocked(peer_id: int) -> bool:
 
 
 func _forget_peer(peer_id: int) -> void:
+	_motion_delivery.forget(peer_id)
 	mod_state.delivered.erase(peer_id)
 	if _links != null:
 		_links.detach(peer_id)
@@ -992,7 +1020,7 @@ func start_native_run() -> bool:
 
 
 func configure_native_run(zone: int, difficulty: int) -> bool:
-	if not is_room_owner() or native_launch.get("action") != "open" or zone < 0 or difficulty < 0:
+	if not is_room_owner() or native_launch.get("action") != "open" or not NativeBallot.valid_choice("map", {"zone": zone}) or not NativeBallot.valid_choice("difficulty", {"difficulty": difficulty}):
 		return false
 	native_launch["action"] = "configure"
 	native_launch["zone"] = zone
@@ -1028,7 +1056,7 @@ func _receive_native_launch(peer_id: int, message: Dictionary) -> void:
 		var difficulty = message.get("difficulty")
 		if not typeof(zone) in [TYPE_INT, TYPE_REAL] or not typeof(difficulty) in [TYPE_INT, TYPE_REAL]:
 			return
-		if int(zone) != zone or int(difficulty) != difficulty or zone < 0 or zone > 1024 or difficulty < 0 or difficulty > 100:
+		if not NativeBallot.valid_choice("map", {"zone": zone}) or not NativeBallot.valid_choice("difficulty", {"difficulty": difficulty}):
 			return
 		native_launch = {"id": message.id, "action": action, "zone": int(zone), "difficulty": int(difficulty)}
 		emit_signal("native_run_requested")
@@ -1056,7 +1084,14 @@ func vote_native(stage: String, choice: Dictionary) -> bool:
 
 
 func moderate_native(stage: String, field: String, action: String) -> bool:
-	if not is_room_owner() or native_launch.get("action") != "open" or not NativeBallot.moderate(native_ballots, stage, field, local_player_id(), action):
+	if not is_room_owner() or native_launch.get("action") != "open":
+		return false
+	if action == "confirm" and stage == "difficulty":
+		var roster := compatible_peers().duplicate()
+		roster.append(local_player_id())
+		if not NativeBallot.all_voted(native_ballots.difficulty, roster):
+			return false
+	if not NativeBallot.moderate(native_ballots, stage, field, local_player_id(), action):
 		return false
 	_publish_native_ballots()
 	return true
@@ -1096,6 +1131,11 @@ func _receive_native_ballot(peer_id: int, message: Dictionary) -> void:
 			if not ballots.get(stage) is Dictionary:
 				return
 			var round_state: Dictionary = ballots[stage]
+			if not round_state.get("closed") is bool or not round_state.get("revisions") is Dictionary or round_state.revisions.size() > 8:
+				return
+			for revision in round_state.revisions.values():
+				if not typeof(revision) in [TYPE_INT, TYPE_REAL] or is_nan(revision) or is_inf(revision) or revision < 1 or revision > 1000000 or int(revision) != revision:
+					return
 			if not round_state.get("votes") is Dictionary or round_state.votes.size() > 8 or not round_state.get("vetoes") is Dictionary or not round_state.get("decisions") is Dictionary or not round_state.get("result") is Dictionary or not typeof(round_state.get("deadline")) in [TYPE_INT, TYPE_REAL]:
 				return
 			for choice in round_state.votes.values():
@@ -1215,6 +1255,7 @@ func begin_roster_recovery(now: int) -> bool:
 
 func close_enemy_stream(expected: Reference = null) -> void:
 	if checkpoints != null and checkpoints.enemy_stream != null and (expected == null or checkpoints.enemy_stream == expected):
+		_motion_delivery.clear()
 		_close_backend()
 		checkpoints.player_stream = null
 		checkpoints.enemy_stream.close()
@@ -1248,13 +1289,11 @@ func _close_backend() -> void:
 func _broadcast_frame(bytes: PoolByteArray, motion: bool, now: int) -> bool:
 	if bytes.empty():
 		return true
-	var replaceable := motion and bytes.size() <= P2P_UNRELIABLE_LIMIT
-	var delivery := P2P_SEND_UNRELIABLE_NO_DELAY if replaceable else P2P_SEND_RELIABLE
 	for peer_id in checkpoints.peers:
 		var probe := _motion_probe(peer_id)
 		if motion and not probe.allow_motion(now):
 			continue
-		var sent := _send_bytes(peer_id, bytes, delivery)
+		var sent := _send_motion_bytes(peer_id, bytes, now) if motion else _send_bytes(peer_id, bytes, P2P_SEND_RELIABLE)
 		if motion:
 			probe.motion_result(sent, now)
 		elif not sent:
@@ -1285,7 +1324,7 @@ func _poll_enemies(now: int) -> void:
 	if players != null:
 		players.prune(now)
 	var frame: Dictionary = checkpoints.enemy_stream.sample(now)
-	if _managed_requested and checkpoints.enemy_stream.host == local_player_id():
+	if _managed_requested and players == null and checkpoints.enemy_stream.host == local_player_id():
 		_open_backend(-1)
 		if not _broadcast_frame(_battle_backend.poll(not frame.empty()), true, now):
 			return
@@ -1295,7 +1334,7 @@ func _poll_enemies(now: int) -> void:
 		var message: Dictionary = checkpoints.enemy_stream.wire_frame(frame)
 		var motion := NativeEnemyStream.replaceable(frame) and message.has("anchor")
 		_motion_interest.observe(frame.bullets, now)
-		if motion and players != null and (_battle_backend == null or not _battle_backend.ready):
+		if motion and players != null:
 			_send_native_motion(message, players.poses, now)
 		else:
 			var bytes: PoolByteArray = _native_frame_bytes(message, motion)
@@ -1343,7 +1382,14 @@ func _send_native_motion(message: Dictionary, poses: Dictionary, now: int) -> vo
 			packet.append_array(body)
 		else:
 			packet = _native_frame_bytes(selected, true)
-		probe.motion_result(_send_bytes(peer_id, packet, P2P_SEND_UNRELIABLE_NO_DELAY), now)
+		probe.motion_result(_send_motion_bytes(peer_id, packet, now), now)
+
+
+func _send_motion_bytes(peer_id: int, bytes: PoolByteArray, now: int) -> bool:
+	if bytes.size() <= MotionDelivery.DATAGRAM_BYTES:
+		_motion_delivery.outgoing.erase(peer_id)
+		return _send_bytes(peer_id, bytes, P2P_SEND_UNRELIABLE_NO_DELAY)
+	return _motion_delivery.enqueue(peer_id, bytes, now)
 
 
 func _native_frame_bytes(message: Dictionary, motion: bool) -> PoolByteArray:
@@ -1533,6 +1579,10 @@ func _resume_lan_lobby(now: int, loopback := false) -> void:
 
 
 func leave_room() -> void:
+	_motion_delivery.clear()
+	_member_room = -1
+	_member_cache.clear()
+	_member_index.clear()
 	lobby_presence.reset()
 	_native_lan_recovery = null
 	_finish_delivery.clear()
@@ -1600,7 +1650,7 @@ func _packet_text(peer_id: int, bytes: PoolByteArray) -> String:
 	return "" if message.empty() else _room_prefix_text() + JSON.print(message)
 
 
-func _packet_message(peer_id: int, bytes: PoolByteArray) -> Dictionary:
+func _packet_message(peer_id: int, bytes: PoolByteArray, allow_fragments: bool = true) -> Dictionary:
 	if not bytes.empty() and bytes[0] == BattleBackend.MARKER:
 		var native_host: bool = checkpoints != null and checkpoints.enemy_stream != null and peer_id == checkpoints.enemy_stream.host
 		var practice_host: bool = live != null and str(peer_id) == live.host
@@ -1614,6 +1664,15 @@ func _packet_message(peer_id: int, bytes: PoolByteArray) -> Dictionary:
 		if bytes[index] != prefix[index]:
 			return {}
 	var body := bytes.subarray(prefix.size(), bytes.size() - 1)
+	if not body.empty() and body[0] == MotionDelivery.MARKER:
+		var authorized: bool = checkpoints != null and checkpoints.enemy_stream != null and peer_id == checkpoints.enemy_stream.host
+		if not allow_fragments or not authorized or not peer_id in compatible_peers():
+			return {}
+		var assembled := _motion_delivery.receive(peer_id, body, prefix.size(), OS.get_ticks_msec())
+		if assembled.empty():
+			return {}
+		var message := _packet_message(peer_id, assembled, false)
+		return message if _is_motion(message) else {}
 	if not body.empty() and body[0] == NativeMotionCodec.MARKER:
 		var message = NativeMotionCodec.decode(body)
 		return message if message is Dictionary else {}
@@ -1888,6 +1947,11 @@ func _send_bytes(peer_id: int, bytes: PoolByteArray, send_type: int) -> bool:
 func _is_lobby_member(peer_id: int) -> bool:
 	if lobby_id <= 0 or peer_id <= 0:
 		return false
+	if lan != null:
+		return peer_id in lan.members
+	if _member_scope:
+		_room_members()
+		return _member_index.has(peer_id)
 	return peer_id in _room_members()
 
 

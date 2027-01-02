@@ -1,6 +1,7 @@
 extends "native_duo_tests.gd"
 
 const SMG := "res://weapons/ranged/smg/1/smg_data.tres"
+const GUEST_CHARACTER := "res://items/characters/ranger/ranger_data.tres"
 var _shared_folder := ""
 var _next_trace := 0
 
@@ -67,8 +68,21 @@ func run_tests() -> void:
 	panel.native_folder = folder
 	panel.bind_session(session)
 	panel.open_fullscreen()
+	var ready_deadline := OS.get_ticks_msec() + 10000
+	while not session.can_start_lobby():
+		exchange_packets(session, 0)
+		if not session.native_launch.empty():
+			break
+		if session.lobby_presence.seats.has(session.local_player_id()):
+			assert(session.set_lobby_ready(true))
+		if OS.get_ticks_msec() >= ready_deadline:
+			printerr("NetPotatoProbe: lobby readiness timed out")
+			quit(1)
+			return
+		yield(self, "idle_frame")
 	if host_side:
 		panel.on_practice_pressed()
+		assert(not session.native_launch.empty())
 	print("NetPotatoProbe: LAN setup waiting, host=", host_side, " launch=", session.native_launch)
 	while progress.netp_setup_controller() == null:
 		exchange_packets(session, 0)
@@ -91,21 +105,26 @@ func run_tests() -> void:
 		printerr("NetPotatoProbe: character ballot must be active before the local player votes")
 		quit(1)
 		return
-	if host_side:
-		selection._player_characters[0] = load(CHARACTER)
-		selection._on_selections_completed()
-		assert(session.moderate_native("character", "character", "decide"))
-		assert(session.moderate_native("character", "zone", "decide"))
+	var selected_character := CHARACTER if host_side else GUEST_CHARACTER
+	selection._player_characters[0] = load(selected_character)
+	selection._on_selections_completed()
 	while setup._selection == selection:
 		exchange_packets(session, GUEST if host_side else HOST)
+		yield(self, "idle_frame")
+	assert(setup._voting_stage == "map")
+	assert(session.vote_native("map", {"zone": setup._maps[0]}))
+	while setup._voting_stage == "map":
+		exchange_packets(session, GUEST if host_side else HOST)
+		if host_side and session.native_ballots.map.votes.size() == 2:
+			assert(session.moderate_native("map", "zone", "confirm"))
 		yield(self, "idle_frame")
 	selection = setup._selection
 	print("NetPotatoProbe: LAN setup weapon scene, host=", host_side, " path=", selection.filename)
 	assert(selection.filename == get_root().get_node("MenuData").weapon_selection_scene)
 	assert(setup._voting_stage.empty())
-	assert(run.get_player_character(0).resource_path == CHARACTER)
-	if not host_side:
-		assert(not session.native_ballots.character.votes.has(str(session.local_player_id())))
+	assert(run.get_player_character(0).resource_path == selected_character)
+	assert(session.native_ballots.character.votes.has(str(session.local_player_id())))
+	assert(session.native_ballots.character.votes[str(GUEST if host_side else HOST)].character != selected_character)
 	selection._player_weapons[0] = [load(PISTOL if host_side else SMG)]
 	selection._on_selections_completed()
 	selection = setup._selection
@@ -113,19 +132,19 @@ func run_tests() -> void:
 	assert(selection.filename == get_root().get_node("MenuData").difficulty_selection_scene)
 	assert(setup._voting_stage == "difficulty")
 	yield(self, "idle_frame")
-	if host_side:
-		var selected := false
-		for element in selection._inventory1.get_children():
-			if element.item.value == 0:
-				selection._on_element_pressed(element, 0)
-				selected = true
-				break
-		assert(selected)
-		assert(session.moderate_native("difficulty", "difficulty", "decide"))
+	var selected := false
+	for element in selection._inventory1.get_children():
+		if element.item.value == 0:
+			selection._on_element_pressed(element, 0)
+			selected = true
+			break
+	assert(selected)
 	var peer_id := GUEST if host_side else HOST
 	var launch_deadline := OS.get_ticks_msec() + 45000
 	while current_scene == previous:
 		exchange_packets(session, peer_id)
+		if host_side and session.native_ballots.difficulty.votes.size() == 2 and not session.native_ballots.difficulty.closed:
+			assert(session.moderate_native("difficulty", "difficulty", "confirm"))
 		if OS.get_ticks_msec() >= launch_deadline:
 			printerr("NetPotatoProbe: native launch timeout host=", host_side, " launch=", session.native_launch, " checkpoints=", session.checkpoints != null, " setup=", progress.netp_setup_controller() != null, " paused=", paused)
 			if session.checkpoints != null:
@@ -137,18 +156,22 @@ func run_tests() -> void:
 			return
 		yield(self, "idle_frame")
 	assert(current_scene.filename == "res://main.tscn" and run.wave_in_progress and progress.netp_run_active())
-	if not host_side:
-		assert(not session.native_ballots.difficulty.votes.has(str(session.local_player_id())))
-	print("NetPotatoProbe: PASS owner decisions progress original menus without a guest vote")
+	assert(session.native_ballots.difficulty.votes.size() == 2)
+	print("NetPotatoProbe: PASS independent menus and explicit host-confirmed LAN ballots")
 	print("NetPotatoProbe: original Main started, host=", host_side)
 	assert(not debug.disable_saving and session.live == null and not run.is_coop_run)
 	assert(run.get_player_count() == 1 and current_scene._players.size() == 1 and current_scene._players_ui.size() == 1)
+	assert(run.get_player_character(0).resource_path == selected_character)
 	assert(run.get_player_weapons(0)[0].weapon_id == load(PISTOL if host_side else SMG).weapon_id)
 	current_scene._wave_manager.set_physics_process(false)
 	var appearance_deadline := OS.get_ticks_msec() + 5000
-	while not session.checkpoints.player_stream.appearances.has(peer_id) and OS.get_ticks_msec() < appearance_deadline:
+	while (not session.checkpoints.player_stream.appearances.has(peer_id) or not session.checkpoints.player_stream.poses.has(peer_id)) and OS.get_ticks_msec() < appearance_deadline:
 		exchange_packets(session, peer_id)
 		yield(self, "idle_frame")
+	if not session.checkpoints.player_stream.appearances.has(peer_id) or session.checkpoints.player_stream.poses.empty() or not session.checkpoints.player_stream.ghosts.empty():
+		printerr("NetPotatoProbe: remote actor did not initialize host=", host_side, " looks=", session.checkpoints.player_stream.appearances.keys(), " poses=", session.checkpoints.player_stream.poses, " ghosts=", session.checkpoints.player_stream.ghosts)
+		quit(1)
+		return
 	assert(session.checkpoints.player_stream.appearances.has(peer_id))
 	assert(not session.checkpoints.player_stream.poses.empty() and session.checkpoints.player_stream.ghosts.empty())
 	yield(self, "idle_frame")
@@ -229,6 +252,7 @@ func run_tests() -> void:
 		yield(test_native_lan_loss(session, previous, run, progress), "completed")
 	else:
 		for wave in range(1, 3):
+			print("NetPotatoProbe: LAN wave boundary host=", host_side, " expected=", wave, " actual=", run.current_wave, " scene=", current_scene)
 			assert(run.current_wave == wave)
 			var passed = yield(test_wave_shop(session, peer_id, current_scene, previous, run, progress), "completed")
 			assert(passed == true)
@@ -354,13 +378,18 @@ func _register_temporary(path: String, kind := "file") -> bool:
 	var helper := OS.get_environment("NETPOTATO_TEST_TEMP_HELPER")
 	var owner := OS.get_environment("NETPOTATO_TEST_TEMP_OWNER")
 	var relative := path.trim_prefix("res://")
+	var task_root := "res://"
+	var mod_prefix := "mods-unpacked/Yoko-NetPotatoProbe/"
+	if relative.begins_with(mod_prefix):
+		relative = relative.trim_prefix(mod_prefix)
+		task_root += mod_prefix
 	if helper.empty() or owner.empty() or not relative.begins_with(".tmp_"):
 		printerr("NetPotatoProbe: temporary manifest helper, owner and project-relative path are required")
 		quit(1)
 		return false
 	var output := []
 	var script := "process.chdir(process.argv.splice(2,1)[0]); await import((await import('node:url')).pathToFileURL(process.argv[1]));"
-	var result := OS.execute("node", ["--input-type=module", "-e", script, helper, ProjectSettings.globalize_path("res://"), "add", owner, relative, kind], true, output, true)
+	var result := OS.execute("node", ["--input-type=module", "-e", script, helper, ProjectSettings.globalize_path(task_root), "add", owner, relative, kind], true, output, true)
 	if result != 0:
 		printerr("NetPotatoProbe: temporary path registration failed: ", path, " ", output)
 		quit(1)

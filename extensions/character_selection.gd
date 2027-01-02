@@ -1,18 +1,24 @@
 extends "res://ui/menus/run/character_selection.gd"
 
-var _netp_approved := false
-
-
 func _on_selections_completed() -> void:
 	var setup = ProgressData.netp_setup_controller() if ProgressData.has_method("netp_setup_controller") else null
-	if setup == null or _netp_approved:
+	if setup == null:
 		._on_selections_completed()
 		return
 	if _player_characters.empty() or _player_characters[0] == null:
 		return
-	if ProgressData.settings.zone_is_random and _random_zone_index > 0:
-		_setup_zone(_zone_selection_button.get_item_id(randi() % _random_zone_index))
-	setup.submit_vote("character", {"character": _player_characters[0].resource_path, "zone": RunData.current_zone})
+	var selected = _player_characters[0]
+	if selected is InventoryElement:
+		selected = selected.item
+	setup.submit_vote("character", {"character": netp_character_vote_path(selected)})
+	_has_player_selected[0] = false
+
+
+func netp_character_vote_path(character: CharacterData) -> String:
+	for candidate in ItemService.characters:
+		if candidate.my_id == character.my_id:
+			return candidate.resource_path
+	return ""
 
 
 func netp_apply_character_vote(result: Dictionary) -> void:
@@ -21,20 +27,13 @@ func netp_apply_character_vote(result: Dictionary) -> void:
 		if candidate.resource_path == result.character:
 			character = candidate
 			break
-	var valid_zone := false
-	for zone in ZoneService.zones:
-		if zone.my_id == int(result.zone):
-			valid_zone = true
-	if character == null or not valid_zone:
+	if character == null:
 		ProgressData.netp_setup_controller().cancel("NETP_ERR_SELECTION_MOD")
 		return
 	_player_characters[0] = character
-	_setup_zone(int(result.zone))
-	_netp_approved = true
-	var random_zone: bool = ProgressData.settings.zone_is_random
+	RunData.add_character(character, 0)
 	ProgressData.settings.zone_is_random = false
-	_on_selections_completed()
-	ProgressData.settings.zone_is_random = random_zone
+	ProgressData.netp_setup_controller().open_map_vote(self)
 
 
 func _go_back() -> void:
