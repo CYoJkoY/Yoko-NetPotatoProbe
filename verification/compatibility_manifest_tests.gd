@@ -12,7 +12,8 @@ const MANIFEST_FIXTURE_FILES := {
 	"nested/payload.gd": "extends Node\n",
 	".metadata.gd": "metadata before",
 	".azflow/state.json": "metadata before",
-	"nested/.cache/state.json": "metadata before"
+	"nested/.cache/state.json": "metadata before",
+	"nested/.azflow/state.json": "metadata before"
 }
 
 
@@ -114,19 +115,19 @@ func netp_test_metadata_changes() -> void:
 		var path := folder.plus_file(relative)
 		if directory.file_exists(path) and directory.remove(path) != OK:
 			error += " Cannot remove fixture file: " + relative
-	for relative in ["nested/.cache", "nested", ".azflow", ""]:
+	for relative in ["nested/.cache", "nested/.azflow", "nested", ".azflow", ""]:
 		var path := folder.plus_file(relative)
 		if directory.dir_exists(path) and directory.remove(path) != OK:
 			error += " Cannot remove fixture directory: " + relative
 	if not error.empty():
 		printerr("Manifest metadata fixture failed: ", error)
 	assert(error.empty())
-	print("NetPotatoProbe: PASS root and nested metadata preserve content digest; ordinary payload changes invalidate it")
+	print("NetPotatoProbe: PASS root development metadata preserves digest; hidden and ordinary payload changes invalidate it")
 
 
 func netp_check_manifest_metadata(folder: String) -> String:
 	var directory := Directory.new()
-	for relative in [".azflow", "nested/.cache"]:
+	for relative in [".azflow", "nested/.cache", "nested/.azflow"]:
 		if directory.make_dir_recursive(folder.plus_file(relative)) != OK:
 			return "Cannot create fixture directory: " + relative
 	for relative in MANIFEST_FIXTURE_FILES:
@@ -135,7 +136,7 @@ func netp_check_manifest_metadata(folder: String) -> String:
 	var baseline := netp_manifest_fixture_digest(folder)
 	if not baseline.error.empty():
 		return baseline.error
-	for relative in [".metadata.gd", ".azflow/state.json", "nested/.cache/state.json"]:
+	for relative in [".azflow/state.json"]:
 		if netp_write_manifest_fixture(folder.plus_file(relative), "metadata after") != OK:
 			return "Cannot change fixture metadata: " + relative
 	var metadata := netp_manifest_fixture_digest(folder)
@@ -143,6 +144,16 @@ func netp_check_manifest_metadata(folder: String) -> String:
 		return metadata.error
 	if metadata.digest != baseline.digest:
 		return "Metadata-only changes altered the content digest."
+	for relative in [".metadata.gd", "nested/.cache/state.json", "nested/.azflow/state.json"]:
+		if netp_write_manifest_fixture(folder.plus_file(relative), "hidden runtime content changed") != OK:
+			return "Cannot change hidden runtime content: " + relative
+		var hidden_runtime := netp_manifest_fixture_digest(folder)
+		if not hidden_runtime.error.empty():
+			return hidden_runtime.error
+		if hidden_runtime.digest == baseline.digest:
+			return "Hidden runtime payload changes did not alter the content digest: " + relative
+		if netp_write_manifest_fixture(folder.plus_file(relative), MANIFEST_FIXTURE_FILES[relative]) != OK:
+			return "Cannot restore hidden runtime content: " + relative
 	if netp_write_manifest_fixture(folder.plus_file("nested/payload.gd"), "extends Reference\n") != OK:
 		return "Cannot change fixture payload."
 	var payload := netp_manifest_fixture_digest(folder)
@@ -189,7 +200,7 @@ func netp_test_content_checks() -> void:
 	assert(listed._list_files(mod_data["Yoko-Active"].dir_path, ""))
 	assert("manifest.json" in listed.pending and "session/" in listed.pending)
 	for relative in listed.pending:
-		assert(not relative.begins_with("."))
+		assert(not relative in [".azflow/", ".git/"])
 	var scan := ManifestScan.new(local, mod_data)
 	while not scan.advance():
 		pass
