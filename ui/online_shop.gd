@@ -18,6 +18,7 @@ var netp_saved := ""
 var netp_wave := ""
 var netp_mode_panel: PopupPanel
 var netp_mode_label: Label
+var netp_blocker := ""
 
 
 func fill_shop_items(player_locked_items: Array, player_index: int, just_entered_shop: bool = false) -> void:
@@ -38,7 +39,6 @@ func _ready() -> void:
 		RunData.locked_shop_items = netp_locks
 		netp_locks = []
 		_update_visual_locks()
-	_endless_button.disabled = true
 	_pause_menu.enabled = false
 	var offers: Control = _get_shop_items_container(0)
 	var popup: Control = _get_item_popup(0)
@@ -70,7 +70,12 @@ func update_go_next_button_text() -> void:
 		label = I18n.text("NETP_NEXT_CHECK")
 	elif netp_ready:
 		label = I18n.text("NETP_WAIT_TEAM")
+	if not netp_ready and not netp_blocker.empty():
+		label = netp_blocker
+	if is_instance_valid(netp_session) and netp_session.shop_barrier != null:
+		label += " (%d/%d)" % [netp_session.shop_barrier.ready_count(), netp_session.checkpoints.peers.size() + 1]
 	_get_go_button(0).text = label
+	_get_go_button(0).disabled = netp_ready
 
 
 func netp_connected() -> bool:
@@ -83,6 +88,23 @@ func _process(_delta: float) -> void:
 		set_process_input(false)
 		queue_free()
 		emit_signal("netp_session_lost")
+	elif netp_connected():
+		update_go_next_button_text()
+		_update_endless_button()
+
+
+func _update_endless_button() -> void:
+	var owner: bool = is_instance_valid(netp_session) and netp_session.is_room_owner()
+	var active: bool = owner and netp_session.shop_barrier != null and netp_saved.empty() and not netp_session.shop_barrier.force_requested
+	var neighbour: NodePath = _endless_button.get_path() if active else NodePath()
+	if _go_button.focus_neighbour_top != neighbour:
+		_go_button.focus_neighbour_top = neighbour
+		_stats_container.focus_neighbour_bottom = _endless_button.get_path() if active else _go_button.get_path()
+		_stats_container.set_focus_neighbours()
+	_endless_button.text = I18n.text("NETP_FORCE_NEXT_WAVE")
+	_endless_button.icon = null
+	_endless_button.visible = owner
+	_endless_button.disabled = not active
 
 
 func netp_can_act(player_index: int) -> bool:
@@ -98,7 +120,7 @@ func _on_tree_exited() -> void:
 
 
 func _on_GoButton_pressed(player_index: int) -> void:
-	if not netp_can_act(player_index):
+	if not netp_can_act(player_index) or _get_item_popup(0).is_choosing_meca_upgrade():
 		return
 	if RunData.current_wave == RunData.nb_of_waves - 1 and netp_session.native_rules != null:
 		if not netp_session.native_rules.mode_decided:
@@ -106,6 +128,7 @@ func _on_GoButton_pressed(player_index: int) -> void:
 			return
 		RunData.is_endless_run = netp_session.native_rules.endless
 	var reason := SoloRunAdapter.wave_blocker(RunData.players_data[0], RunData.locked_shop_items[0], RunData.current_wave, RunData.nb_of_waves, RunData.is_endless_run, RunData.current_zone)
+	netp_blocker = I18n.resolve(reason) if not reason.empty() else ""
 	if not reason.empty():
 		_get_go_button(0).hint_tooltip = I18n.resolve(reason)
 		_get_go_button(0).text = I18n.resolve(reason)
@@ -118,6 +141,9 @@ func _on_GoButton_pressed(player_index: int) -> void:
 		return
 	_get_go_button(0).disabled = true
 	_get_reroll_button(0).disabled = true
+	set_process_input(false)
+	for offer in _get_shop_items_container(0)._shop_items:
+		offer._lock_button.disabled = true
 	update_go_next_button_text()
 	emit_signal("netp_ready_requested")
 
@@ -177,7 +203,15 @@ func netp_on_upgrade(weapon, upgrade) -> void:
 
 
 func _on_EndlessButton_pressed() -> void:
-	return
+	if not netp_connected() or not netp_session.is_room_owner():
+		return
+	netp_force_ready()
+	if netp_connected() and netp_ready:
+		netp_session.shop_barrier.request_force(netp_session)
+
+
+func netp_force_ready() -> void:
+	_on_GoButton_pressed(0)
 
 
 func netp_build_mode_vote() -> void:

@@ -1,5 +1,13 @@
 # Testing and cross-device readiness
 
+## Shop next-wave readiness (Issue #120)
+
+The online shop's Ready button displays `ready / participants`. Each player readies their current shop state; shopping locks after readiness. When everyone is ready, all clients save and acknowledge their shop checkpoints before the existing next-wave synchronization starts. This is a readiness barrier, not a majority or multiple-choice vote. A new shop starts at zero ready.
+
+Only the current host sees **Host: force next wave**. It asks connected players to ready their current shop state, retries dropped requests, and still waits for checkpoint acknowledgements. It does not bypass save errors, equipment validation or the separate normal/endless rule decision. Disconnected players leave the participant count through the existing roster-recovery path; the host action cannot skip an active failed synchronization.
+
+Run `verification/shop_readiness_tests.gd` with the configured Godot 3 project runner and `--no-window --disable-mods -s <res-path>`. Require exit zero, the exact line `NetPotatoProbe: shop readiness and host force-start tests passed`, and no script/parse/assertion errors. It covers 0/3 through 3/3, checkpoint confirmation, host-only force, stale requests, dropped-force retry, roster change and a fresh shop reset. For a focused native UI check, run `verification/checkpoint_tests.gd --netpotato-shop-test --netpotato-shop-readiness-only` with the same runner and an isolated `--netpotato-test-dir`; require `NetPotatoProbe: native shop readiness and force button passed`. This exercises the loaded native shop scene's count, host force button, pending-upgrade guard and ready-time lock disabling, then exits before unrelated later checkpoint assertions. The full `checkpoint_tests.gd` regression remains a separate check. Run `verification/check_translations.py` for CSV/resource consistency.
+
 ## v0.4.75 — Online button activation
 
 Release recheck: invitation-ticket and native-menu fixtures pass, as do translation/resource checks and the real C# socket fixture. `private_lobby_session_tests.gd` failed `netp_test_multiclient_exchange` at its exact `member.rtt_ms == 20` assertion (line 900), despite exit 0 and a completion message. Treat this run as failed; the earlier session pass below is historical evidence, not a clean latest run. The broader lobby readiness-click failure also remains open.

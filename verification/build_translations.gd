@@ -1,7 +1,6 @@
 extends SceneTree
 
 const Catalog = preload("../translations/catalog.gd")
-const CSV := "res://mods-unpacked/Yoko-NetPotatoProbe/translations/NetPotatoProbe.csv"
 
 
 func _init() -> void:
@@ -10,8 +9,10 @@ func _init() -> void:
 
 func run() -> void:
 	get_root().get_node("CursorManager").set_process(false)
+	var mod_root: String = get_script().resource_path.get_base_dir().get_base_dir()
+	var csv: String = mod_root + "/translations/NetPotatoProbe.csv"
 	var source := File.new()
-	if source.open(CSV, File.READ) != OK:
+	if source.open(csv, File.READ) != OK:
 		quit(1)
 		return
 	var header := source.get_csv_line()
@@ -41,14 +42,14 @@ func run() -> void:
 				return
 			resources[column - 1].add_message(row[0], row[column])
 	source.close()
-	var snapshot := {"translations/NetPotatoProbe.csv": source.get_sha256(CSV)}
+	var snapshot := {"translations/NetPotatoProbe.csv": source.get_sha256(csv)}
 	for resource in resources:
-		var path: String = Catalog.ROOT + resource.get_locale() + ".translation"
+		var path: String = mod_root + "/translations/NetPotatoProbe." + resource.get_locale() + ".translation"
 		if ResourceSaver.save(path, resource) != OK:
 			quit(1)
 			return
 		snapshot["translations/NetPotatoProbe." + resource.get_locale() + ".translation"] = source.get_sha256(path)
-	if source.open("res://mods-unpacked/Yoko-NetPotatoProbe/verification/translation_resources.json", File.WRITE) != OK:
+	if source.open(mod_root + "/verification/translation_resources.json", File.WRITE) != OK:
 		quit(1)
 		return
 	source.store_string(JSON.print(snapshot, "  ") + "\n")

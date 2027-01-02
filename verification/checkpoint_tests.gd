@@ -311,6 +311,30 @@ func run_tests() -> void:
 		var completed := JSON.print(progress.challenges_completed)
 		var online: Control = adapter.open_shared_shop(host, 104, scene)
 		assert(online != null and progress.netp_shop_active())
+		online.update_next_wave_ui()
+		assert(online._get_go_button(0).text == preload("../translations/catalog.gd").text("NETP_READY") + " (0/2)")
+		assert(online._endless_button.visible and not online._endless_button.disabled)
+		var pending_popup: Control = online._get_item_popup(0)
+		pending_popup._pending_upgrade = pistol
+		online.netp_force_ready()
+		assert(not online.netp_ready and host.shop_barrier.vote.empty())
+		pending_popup._pending_upgrade = null
+		if OS.get_cmdline_args().has("--netpotato-shop-readiness-only"):
+			netp_shop_event(online._endless_button, "pressed")
+			assert(online.netp_ready and host.shop_barrier.force_requested)
+			assert(online._get_go_button(0).disabled and online._get_go_button(0).text.ends_with("(1/2)"))
+			assert(not online.is_processing_input())
+			for shop_offer in online._get_shop_items_container(0)._shop_items:
+				assert(shop_offer._lock_button.disabled)
+			assert(host.shop_barrier.saved.empty())
+			online.queue_free()
+			yield(self, "idle_frame")
+			for session in [host, guest]:
+				session.shutdown()
+				session.free()
+			print("NetPotatoProbe: native shop readiness and force button passed")
+			quit(0)
+			return
 		assert(adapter.open_shared_shop(guest, 104, scene) == null)
 		assert(adapter.restore_shared_shop(guest, 104).empty())
 		assert(adapter.save_wave_boundary(host, 4, "fourth".sha256_text(), saved_shop.id).empty())
@@ -380,7 +404,7 @@ func run_tests() -> void:
 		online.on_paused()
 		online.on_unpaused()
 		online.update_next_wave_ui()
-		assert(online._get_go_button(0).text == preload("../translations/catalog.gd").text("NETP_READY"))
+		assert(online._get_go_button(0).text == preload("../translations/catalog.gd").text("NETP_READY") + " (0/2)")
 		online.connect("netp_ready_requested", self, "netp_on_ready")
 		online.connect("netp_shop_saved", self, "netp_on_saved")
 		online.connect("netp_wave_ready", self, "netp_on_wave")
@@ -403,6 +427,10 @@ func run_tests() -> void:
 		netp_shop_event(online._get_reroll_button(0), "pressed")
 		assert(ready_requests == 1 and run.current_wave == 4 and current_scene == scene)
 		assert(online.netp_ready and online._reroll_count[0] == 6 and saved_events.empty())
+		assert(online._get_go_button(0).disabled and online._get_go_button(0).text.ends_with("(1/2)"))
+		assert(not online.is_processing_input())
+		for shop_offer in online._get_shop_items_container(0)._shop_items:
+			assert(shop_offer._lock_button.disabled)
 		assert(not host.open_checkpoints(run_id, folder) and not host.start_practice())
 		var sessions := {HOST: host, GUEST: guest}
 		var now := OS.get_ticks_msec() + 12000

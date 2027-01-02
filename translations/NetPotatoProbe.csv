@@ -1,4 +1,5 @@
 key,en,zh,zh_TW,fr,de,es,it,pt,ru,pl,tr,ja,ko
+NETP_FORCE_NEXT_WAVE,Host: force next wave,房主：强制进入下一波,房主：強制進入下一波,Hôte : lancer la vague,Host: nächste Welle erzwingen,Anfitrión: forzar siguiente oleada,Host: forza prossima ondata,Anfitrião: forçar próxima onda,Хозяин: начать следующую волну,Gospodarz: wymuś kolejną falę,Ev sahibi: sonraki dalgayı zorla,ホスト：次のウェーブを強制開始,방장: 다음 웨이브 강제 시작
 NETP_RESULT_WON,Team victory,团队胜利,團隊勝利,Victoire de l'équipe,Teamsieg,Victoria del equipo,Vittoria della squadra,Vitória da equipe,Победа команды,Zwycięstwo drużyny,Takım zaferi,チーム勝利,팀 승리
 NETP_RESULT_LOST,Team defeated,团队失败,團隊失敗,Équipe vaincue,Team besiegt,Equipo derrotado,Squadra sconfitta,Equipe derrotada,Команда побеждена,Porażka drużyny,Takım yenildi,チーム敗北,팀 패배
 NETP_RESULT_PLAYER,Player,玩家,玩家,Joueur,Spieler,Jugador,Giocatore,Jogador,Игрок,Gracz,Oyuncu,プレイヤー,플레이어
