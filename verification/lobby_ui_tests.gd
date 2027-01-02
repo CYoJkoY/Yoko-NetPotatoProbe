@@ -71,6 +71,14 @@ func netp_capture(path: String) -> void:
 func netp_click(button: Button) -> void:
 	yield(self, "idle_frame")
 	yield(self, "idle_frame")
+	var ancestor := button.get_parent()
+	while ancestor != null:
+		if ancestor is ScrollContainer:
+			ancestor.ensure_control_visible(button)
+			yield(self, "idle_frame")
+			yield(self, "idle_frame")
+			assert(ancestor.get_global_rect().has_point(button.get_global_rect().get_center()))
+		ancestor = ancestor.get_parent()
 	for pressed in [true, false]:
 		var event := InputEventMouseButton.new()
 		event.button_index = BUTTON_LEFT
@@ -432,6 +440,8 @@ func netp_run_test() -> void:
 	var prepared_row := members.get_child(1)
 	assert(session.lobby_presence.seats.has(prepared_row.peer_id))
 	var readiness_button: Button = prepared_row.status
+	var body: ScrollContainer = panel.get_node("Frame/Body")
+	print("NetPotatoProbe: readiness pointer target before scrolling ", readiness_button.get_global_rect(), " within ", body.get_global_rect())
 	yield(netp_click(readiness_button), "completed")
 	panel.refresh()
 	if not session.lobby_presence.ready(prepared_row.peer_id):
@@ -444,6 +454,7 @@ func netp_run_test() -> void:
 	assert(prepared_row.status.disabled)
 	assert(not prepared_row.status.has_focus())
 	assert(prepared_row.status.get_stylebox("disabled") == preload("res://resources/themes/button_styles/button_normal.tres"))
+	print("NetPotatoProbe: PASS scrolled readiness pointer input, green state, native disabled style and released focus")
 	session.lobby_presence.seats[prepared_row.peer_id].offline_since = OS.get_ticks_msec()
 	panel.refresh()
 	assert(prepared_row.border == prepared_row.RED and prepared_row.flow.visible)

@@ -62,10 +62,11 @@ func _list_files(path: String, relative: String) -> bool:
 		return false
 	var filename := directory.get_next()
 	while not filename.empty():
-		if directory.current_is_dir():
-			pending.append(relative + filename + "/")
-		elif filename.get_extension().to_lower() in EXTENSIONS:
-			pending.append(relative + filename)
+		if not filename.begins_with("."):
+			if directory.current_is_dir():
+				pending.append(relative + filename + "/")
+			elif filename.get_extension().to_lower() in EXTENSIONS:
+				pending.append(relative + filename)
 		filename = directory.get_next()
 	directory.list_dir_end()
 	return true
