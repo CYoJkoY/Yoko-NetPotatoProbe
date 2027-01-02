@@ -5,7 +5,7 @@
 `verification/run_script_test.ps1` runs a GDScript fixture through the configured Godot 3 project runner and returns failure for a nonzero process exit, script/assertion/parse failure text, or a missing fixture-specific success marker. This is necessary because a Godot assertion can report a script error while the process still exits zero. Example:
 
 ```powershell
-pwsh -File verification/run_script_test.ps1 -ProjectRoot <Brotato-project> -RuntimeRunner <project-runtime.mjs> -TestScript private_lobby_session_tests.gd -SuccessMarker 'private lobby session tests complete'
+pwsh -File verification/run_script_test.ps1 -ProjectRoot <Brotato-project> -RuntimeRunner <project-runtime.mjs> -TestScript private_lobby_session_tests.gd -SuccessMarker 'NetPotatoProbe: private lobby session tests complete'
 ```
 
 The multi-member fake-network fixture advances a simulated clock by 10 ms per tick, while the receive budget normally yields after 2 ms of real CPU time. A slow machine can therefore defer a packet to another simulated tick and change its measured RTT. This fixture disables only the real-time receive limit, retaining the production packet/byte limits, five polling rounds, and exact 20 ms assertion. Production receive limits are unchanged. Failed assertions include local and remote peer context. This validates the fake-network test only, not a live Steam session.
