@@ -1,5 +1,18 @@
 # NetPotatoProbe
 
+## Changes in v0.4.75 — Online button activation
+
+- Online activation no longer depends on whether the native 50 ms press-delay handler runs before the Mod's handler. An unavailable session still cannot open the panel.
+- Reopening handles both hidden panels and panels waiting for deletion; unrelated modal dialogs still block activation.
+- A real title-screen fixture checks mouse, Enter, `ui_accept`, simulated joypad input, focus return and both pressed-signal orders. See [the verification record](docs/testing.md#v0475--online-button-activation). Known test failures: the broader lobby readiness-click check and the simulated multi-client exact-20-ms RTT assertion. Real two-account Steam acceptance remains outstanding.
+
+### Steam invitation acceptance and bounded C# compression
+
+- Handle accepting invitations while running or after a Steam launch: ticket-based friend-picker and native lobby invitations now have explicit receive paths, including refreshed launch parameters.
+- Native invitations use Steam's private-lobby admission, then request the room key from the current owner. The inviter need not be the owner. Duplicate callbacks preserve the pending request; manifest validation still gates joining.
+- The existing C# worker now applies the minimum-savings policy before returning compressed data and reuses a bounded output buffer. GDScript retains response validation and raw fallback. This limits compression-buffer growth, not proven whole-game memory or frame time.
+- See [the test record](docs/testing.md#v0475--steam-invitation-acceptance-and-c-compression) and [双机验收步骤](docs/testing.zh-CN.md#0475steam-邀请与-c-压缩). Real two-account Steam acceptance remains required.
+
 ## Changes in v0.4.74 — independent online choices and bounded delivery
 
 - Characters and starting weapons are personal choices, not room-wide winning votes. The original character grid shows circular Steam avatars on the selected tiles; repeated clicks reposition the marker within the tile's bottom-right area. Unknown avatars use the Mod's fallback image.

@@ -136,6 +136,20 @@ jobs:
         run: |
           ./verification/build_battle_worker.ps1
           ./verification/test_battle_worker.ps1
+      - name: Verify bounded managed compression
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+          $test = Join-Path $env:RUNNER_TEMP 'NetPotato.Worker.Tests.exe'
+          try {
+            & $compiler /nologo /target:exe /main:WorkerCompressionTests /optimize+ /warnaserror+ "/out:$test" "$PWD\managed\BattleWorker.cs.txt" "$PWD\verification\worker_compression_tests.cs.txt"
+            if ($LASTEXITCODE -ne 0) { throw 'Compression test compilation failed' }
+            & $test
+            if ($LASTEXITCODE -ne 0) { throw 'Compression tests failed' }
+          } finally {
+            if (Test-Path -LiteralPath $test) { Remove-Item -LiteralPath $test }
+          }
       - uses: actions/upload-artifact@v6
         with:
           name: tested-worker
@@ -166,4 +180,4 @@ jobs:
           sha256sum --check "$ZIP.sha256"
           gh release create "$TAG" "$ZIP" "$ZIP.sha256" --repo "$GITHUB_REPOSITORY" \
             --verify-tag --generate-notes --title "NetPotatoProbe $TAG" \
-            --notes "Install the same $ZIP through Mod Loader on each PC. Use Online Co-op to share a private invitation. Steam rooms can mix optional LAN/NAT motion routes with independent RTT; Steam remains the reliable control path and fallback. Windows hosts automatically try the bundled compression worker. Real-network and arbitrary-Mod compatibility limits are documented in the [setup guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md)."
+            --notes "Install the same $ZIP through Mod Loader on each PC. This update fixes Online button activation during the native press cooldown and panel reopening, completes Steam invitation receive paths, and bounds the optional C# compression worker's output buffer. Focused title-screen activation, invitation-ticket and real C# socket fixtures pass locally. Known test failures: the broader lobby UI readiness-button mouse-click check and the simulated multi-client exact-20-ms RTT assertion. Real two-account Steam joining and physical controller acceptance remain outstanding. See the [setup guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md) and [verification record](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/testing.md)."

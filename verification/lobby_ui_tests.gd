@@ -100,6 +100,9 @@ func netp_accept(pressed: bool) -> void:
 
 func netp_run_test() -> void:
 	create_timer(60.0).connect("timeout", self, "quit", [1])
+	get_root().get_node("DebugService").disable_saving = true
+	if OS.get_cmdline_args().has("--disable-mods"):
+		load("res://mods-unpacked/Yoko-NetPotatoProbe/verification/isolated_ui_fixture.gd").mount(self)
 	var scene := Control.new()
 	get_root().add_child(scene)
 	set_current_scene(scene)

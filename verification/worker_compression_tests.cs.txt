@@ -1,0 +1,114 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+
+internal static class WorkerCompressionTests
+{
+    private const int Limit = 262144;
+
+    private static void Require(bool condition, string message)
+    {
+        if (!condition)
+            throw new InvalidOperationException(message);
+    }
+
+    private static int Legacy(byte[] frame, MemoryStream output)
+    {
+        output.SetLength(0);
+        output.Position = 4;
+        using (var gzip = new GZipStream(output, CompressionLevel.Fastest, true))
+            gzip.Write(frame, 0, frame.Length);
+        return output.Length < frame.Length ? (int)output.Length - 4 : 0;
+    }
+
+    private static void Check(byte[] frame, BattleWorker.PacketBuffer output)
+    {
+        int size = BattleWorker.Compress(frame, frame.Length, output);
+        if (size == 0)
+        {
+            using (var reference = new MemoryStream())
+            {
+                int referenceSize = Legacy(frame, reference);
+                int saving = frame.Length - referenceSize - 4;
+                Require(frame.Length < 320 || referenceSize == 0 || saving < Math.Max(64, (frame.Length + 9) / 10), "discarded useful packet");
+            }
+            return;
+        }
+        Require(size + 4 <= frame.Length - Math.Max(64, (frame.Length + 9) / 10), "insufficient savings");
+        using (var input = new MemoryStream(output.Bytes, 4, size))
+        using (var gzip = new GZipStream(input, CompressionMode.Decompress))
+        using (var decoded = new MemoryStream())
+        {
+            gzip.CopyTo(decoded);
+            byte[] bytes = decoded.ToArray();
+            Require(bytes.Length == frame.Length, "round-trip size");
+            for (int index = 0; index < bytes.Length; index++)
+                Require(bytes[index] == frame[index], "round-trip content");
+        }
+    }
+
+    private static int Main()
+    {
+        var random = new Random(1947);
+        using (var output = new BattleWorker.PacketBuffer())
+        using (var legacy = new MemoryStream())
+        {
+            foreach (int length in new[] { 0, 1, 319, 320, 641, 4096, 65536, Limit })
+            {
+                byte[] frame = new byte[length];
+                random.NextBytes(frame);
+                Check(frame, output);
+                Array.Clear(frame, 0, frame.Length);
+                Check(frame, output);
+            }
+            byte[] noise = new byte[Limit];
+            random.NextBytes(noise);
+            BattleWorker.Compress(noise, noise.Length, output);
+            Legacy(noise, legacy);
+            Require(output.Bytes.Length <= Limit, "unbounded managed output");
+            Require(output.Bytes.Length < legacy.Capacity, "output capacity regression");
+            Console.WriteLine("Output buffer capacity: legacy={0}, managed={1} bytes; input buffer unchanged ({2} bytes)", legacy.Capacity, output.Bytes.Length, Limit);
+
+            byte[] tiny = new byte[128];
+            byte[] repetitive = new byte[65536];
+            var timer = Stopwatch.StartNew();
+            for (int iteration = 0; iteration < 1000; iteration++)
+                Legacy(tiny, legacy);
+            timer.Stop();
+            double legacyTiny = timer.Elapsed.TotalMilliseconds;
+            timer.Restart();
+            for (int iteration = 0; iteration < 1000; iteration++)
+                Require(BattleWorker.Compress(tiny, tiny.Length, output) == 0, "tiny packet bypass");
+            timer.Stop();
+            Console.WriteLine("1000 tiny packets: legacy={0:F3}ms, managed={1:F3}ms (worker kernel only)", legacyTiny, timer.Elapsed.TotalMilliseconds);
+
+            timer.Restart();
+            for (int iteration = 0; iteration < 100; iteration++)
+            {
+                Legacy(repetitive, legacy);
+                Legacy(noise, legacy);
+            }
+            timer.Stop();
+            double legacyMixed = timer.Elapsed.TotalMilliseconds;
+            timer.Restart();
+            for (int iteration = 0; iteration < 100; iteration++)
+            {
+                BattleWorker.Compress(repetitive, repetitive.Length, output);
+                BattleWorker.Compress(noise, noise.Length, output);
+            }
+            timer.Stop();
+            Console.WriteLine("200 mixed useful/noise packets: legacy={0:F3}ms, managed={1:F3}ms (worker kernel only; no IPC)", legacyMixed, timer.Elapsed.TotalMilliseconds);
+
+            for (int iteration = 0; iteration < 100; iteration++)
+            {
+                Check(repetitive, output);
+                Check(noise, output);
+                Check(tiny, output);
+            }
+            Require(output.Bytes.Length <= Limit, "retained capacity after repeated reuse");
+        }
+        Console.WriteLine("PASS: bounded compression, savings policy, round trips and mixed-size reuse");
+        return 0;
+    }
+}
