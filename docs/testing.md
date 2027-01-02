@@ -8,7 +8,7 @@
 pwsh -File verification/run_script_test.ps1 -ProjectRoot <Brotato-project> -RuntimeRunner <project-runtime.mjs> -TestScript private_lobby_session_tests.gd -SuccessMarker 'private lobby session tests complete'
 ```
 
-The exact simulated 20 ms RTT assertion that failed during the v0.4.75 release recheck passed in 25 consecutive isolated reruns with this failure-aware wrapper. The original timing failure was not reproduced; this evidence does not establish a root cause or replace full lobby/UI and two-account Steam acceptance.
+At eight simulated members, the fixed five polling rounds did not always allow each peer's first ping/pong exchange to finish, so an `rtt_ms == 20` assertion could observe the valid not-yet-measured `-1` state. Extending the bounded fake-network drain to 20 rounds preserves the exact 20 ms measured-RTT assertion and prints peer context on failure. The test then passed 25 consecutive isolated reruns through the failure-aware wrapper. This validates the fake-network test only, not a live Steam session.
 
 ## v0.4.75 — Online button activation
 
