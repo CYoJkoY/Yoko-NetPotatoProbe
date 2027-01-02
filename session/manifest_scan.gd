@@ -58,14 +58,15 @@ func advance() -> bool:
 
 func _list_files(path: String, relative: String) -> bool:
 	var directory := Directory.new()
-	if directory.open(path) != OK or directory.list_dir_begin(true, true) != OK:
+	if directory.open(path) != OK or directory.list_dir_begin(true, false) != OK:
 		return false
 	var filename := directory.get_next()
 	while not filename.empty():
-		if directory.current_is_dir():
-			pending.append(relative + filename + "/")
-		elif filename.get_extension().to_lower() in EXTENSIONS:
-			pending.append(relative + filename)
+		if not (relative.empty() and filename in [".azflow", ".git"]):
+			if directory.current_is_dir():
+				pending.append(relative + filename + "/")
+			elif filename.get_extension().to_lower() in EXTENSIONS:
+				pending.append(relative + filename)
 		filename = directory.get_next()
 	directory.list_dir_end()
 	return true

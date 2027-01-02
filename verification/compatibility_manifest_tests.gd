@@ -6,6 +6,15 @@ const PrivateLobbySession = preload("../session/private_lobby_session.gd")
 const ManifestScan = preload("../session/manifest_scan.gd")
 const NetPotatoApi = preload("../session/netpotato_api.gd")
 const I18n = preload("../translations/catalog.gd")
+const MANIFEST_FIXTURE_FILES := {
+	"manifest.json": "{}",
+	"mod_main.gd": "extends Node\n",
+	"nested/payload.gd": "extends Node\n",
+	".metadata.gd": "metadata before",
+	".azflow/state.json": "metadata before",
+	"nested/.cache/state.json": "metadata before",
+	"nested/.azflow/state.json": "metadata before"
+}
 
 
 class FakeModData:
@@ -26,6 +35,7 @@ func _initialize() -> void:
 	netp_test_game_version_mismatch_is_rejected()
 	netp_test_protocol_version_mismatch_is_rejected()
 	netp_test_mod_version_mismatch_is_rejected()
+	netp_test_metadata_changes()
 	netp_test_content_checks()
 	netp_test_missing_or_invalid_mod_manifest_is_rejected()
 	netp_test_inactive_mods_are_excluded()
@@ -94,6 +104,82 @@ func netp_test_mod_version_mismatch_is_rejected() -> void:
 	assert(I18n.message("NETP_COMPAT_ENABLED", ["Yoko-Other"]) in reasons)
 
 
+func netp_test_metadata_changes() -> void:
+	var folder := "user://netp-manifest-%s-%s" % [OS.get_process_id(), OS.get_ticks_usec()]
+	if not OS.get_environment("NETPOTATO_TEST_MANIFEST_DIR").empty():
+		folder = OS.get_environment("NETPOTATO_TEST_MANIFEST_DIR")
+	var directory := Directory.new()
+	assert(not directory.dir_exists(folder))
+	var error := netp_check_manifest_metadata(folder)
+	for relative in MANIFEST_FIXTURE_FILES:
+		var path := folder.plus_file(relative)
+		if directory.file_exists(path) and directory.remove(path) != OK:
+			error += " Cannot remove fixture file: " + relative
+	for relative in ["nested/.cache", "nested/.azflow", "nested", ".azflow", ""]:
+		var path := folder.plus_file(relative)
+		if directory.dir_exists(path) and directory.remove(path) != OK:
+			error += " Cannot remove fixture directory: " + relative
+	if not error.empty():
+		printerr("Manifest metadata fixture failed: ", error)
+	assert(error.empty())
+	print("NetPotatoProbe: PASS root development metadata preserves digest; hidden and ordinary payload changes invalidate it")
+
+
+func netp_check_manifest_metadata(folder: String) -> String:
+	var directory := Directory.new()
+	for relative in [".azflow", "nested/.cache", "nested/.azflow"]:
+		if directory.make_dir_recursive(folder.plus_file(relative)) != OK:
+			return "Cannot create fixture directory: " + relative
+	for relative in MANIFEST_FIXTURE_FILES:
+		if netp_write_manifest_fixture(folder.plus_file(relative), MANIFEST_FIXTURE_FILES[relative]) != OK:
+			return "Cannot write fixture file: " + relative
+	var baseline := netp_manifest_fixture_digest(folder)
+	if not baseline.error.empty():
+		return baseline.error
+	for relative in [".azflow/state.json"]:
+		if netp_write_manifest_fixture(folder.plus_file(relative), "metadata after") != OK:
+			return "Cannot change fixture metadata: " + relative
+	var metadata := netp_manifest_fixture_digest(folder)
+	if not metadata.error.empty():
+		return metadata.error
+	if metadata.digest != baseline.digest:
+		return "Metadata-only changes altered the content digest."
+	for relative in [".metadata.gd", "nested/.cache/state.json", "nested/.azflow/state.json"]:
+		if netp_write_manifest_fixture(folder.plus_file(relative), "hidden runtime content changed") != OK:
+			return "Cannot change hidden runtime content: " + relative
+		var hidden_runtime := netp_manifest_fixture_digest(folder)
+		if not hidden_runtime.error.empty():
+			return hidden_runtime.error
+		if hidden_runtime.digest == baseline.digest:
+			return "Hidden runtime payload changes did not alter the content digest: " + relative
+		if netp_write_manifest_fixture(folder.plus_file(relative), MANIFEST_FIXTURE_FILES[relative]) != OK:
+			return "Cannot restore hidden runtime content: " + relative
+	if netp_write_manifest_fixture(folder.plus_file("nested/payload.gd"), "extends Reference\n") != OK:
+		return "Cannot change fixture payload."
+	var payload := netp_manifest_fixture_digest(folder)
+	if not payload.error.empty():
+		return payload.error
+	return "Payload changes did not alter the content digest." if payload.digest == baseline.digest else ""
+
+
+func netp_write_manifest_fixture(path: String, contents: String) -> int:
+	var file := File.new()
+	var error := file.open(path, File.WRITE)
+	if error != OK:
+		return error
+	file.store_string(contents)
+	error = file.get_error()
+	file.close()
+	return error
+
+
+func netp_manifest_fixture_digest(folder: String) -> Dictionary:
+	var scan := ManifestScan.new(sample_manifest(), {"Yoko-Active": {"dir_path": folder}})
+	while not scan.advance():
+		pass
+	return {"error": scan.error, "digest": scan.manifest.mods[0].content}
+
+
 func netp_test_content_checks() -> void:
 	var local := sample_manifest()
 	var other := sample_manifest()
@@ -110,6 +196,11 @@ func netp_test_content_checks() -> void:
 	assert(I18n.message("NETP_COMPAT_FILES", ["Yoko-Active"]) in result.reasons)
 	assert("NETP_COMPAT_DLC" in result.reasons and "NETP_COMPAT_UPDATES" in result.reasons)
 	var mod_data := {"Yoko-Active": {"dir_path": "res://mods-unpacked/Yoko-NetPotatoProbe"}}
+	var listed := ManifestScan.new(local, mod_data)
+	assert(listed._list_files(mod_data["Yoko-Active"].dir_path, ""))
+	assert("manifest.json" in listed.pending and "session/" in listed.pending)
+	for relative in listed.pending:
+		assert(not relative in [".azflow/", ".git/"])
 	var scan := ManifestScan.new(local, mod_data)
 	while not scan.advance():
 		pass
