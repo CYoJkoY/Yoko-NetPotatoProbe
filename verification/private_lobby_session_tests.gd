@@ -869,6 +869,7 @@ func netp_test_multiclient_exchange() -> void:
 			steam.members = members
 			steam.metadata = metadata
 			var session := PrivateLobbySession.new()
+			session._receive_budget.time_limit_us = 2147483647
 			sessions[peer_id] = session
 			assert(session.initialize(steam, manifest))
 			if index == 0:
@@ -880,7 +881,7 @@ func netp_test_multiclient_exchange() -> void:
 				steam.deliver_lobby_update(room)
 				session.on_lobby_joined(room, 0, false, 1)
 			assert(session.lobby_id == room)
-		for step in range(20):
+		for step in range(5):
 			for peer_id in members:
 				var session = sessions[peer_id]
 				session.poll(step * 10)

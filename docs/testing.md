@@ -8,7 +8,9 @@
 pwsh -File verification/run_script_test.ps1 -ProjectRoot <Brotato-project> -RuntimeRunner <project-runtime.mjs> -TestScript private_lobby_session_tests.gd -SuccessMarker 'private lobby session tests complete'
 ```
 
-At eight simulated members, the fixed five polling rounds did not always allow each peer's first ping/pong exchange to finish, so an `rtt_ms == 20` assertion could observe the valid not-yet-measured `-1` state. Extending the bounded fake-network drain to 20 rounds preserves the exact 20 ms measured-RTT assertion and prints peer context on failure. The test then passed 25 consecutive isolated reruns through the failure-aware wrapper. This validates the fake-network test only, not a live Steam session.
+The multi-member fake-network fixture advances a simulated clock by 10 ms per tick, while the receive budget normally yields after 2 ms of real CPU time. A slow machine can therefore defer a packet to another simulated tick and change its measured RTT. This fixture disables only the real-time receive limit, retaining the production packet/byte limits, five polling rounds, and exact 20 ms assertion. Production receive limits are unchanged. Failed assertions include local and remote peer context. This validates the fake-network test only, not a live Steam session.
+
+The wrapper also checks runtime source hashes against the checkout containing the wrapper. A worktree invocation fails before starting Godot if the canonical Mod directory contains different sources. For branch acceptance, stage the exact reviewed runtime files in the canonical Mod directory, run the wrapper, then restore those files; do not count a run against another checkout as branch evidence. Repeated-run results must be recorded after this check passes.
 
 ## v0.4.75 — Online button activation
 
